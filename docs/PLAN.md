@@ -1,0 +1,159 @@
+# Batdog firmware plan
+
+Status: design discussion, updated 2026-10-17. Confirmed decisions and remaining proposals are distinguished below. Implementation and installation have not started.
+
+## Requested outcome
+
+Monitor Redodo Bluetooth batteries described by the user as 12.8 V, 100 Ah, RG24. Serve a small local HTTP interface that lists registered batteries and their state of charge, discovers and adds batteries, refreshes readings, and shows all supported attributes for an individual battery. Design the monitoring layer to support periodic polling and MQTT publishing later.
+
+Initial hardware: TTGO T8 v1.8 on COM4. Subsequent hardware: M5Stack Stamp Pico v1.0, identified by the user during discussion. Future hardware: an M5Stack ESP32-C3 board, not yet owned.
+
+Confirmed scale and clients: support at least five registered batteries, with a design and validation target of ten. The web interface must work on iPhone Safari and regular laptop browsers with responsive layouts and touch-friendly controls. The user currently reads the batteries with the Redodo iPhone app. One reported battery serial prefix is `BDR12100-BNN-B6Q...`; this is not a verified BLE name or address.
+
+## Confirmed decisions
+
+- C++ application using ESP-IDF, with container builds and isolated native Windows USB tools. No Docker Desktop; the user will install/update WSL and reboot before setup proceeds. Proposed runtime is `wslc` first, with Docker Engine inside a WSL 2 distribution as fallback, subject to the first build check.
+- Trusted-LAN HTTP monitoring without a login.
+- USB serial Wi-Fi provisioning is preferred. No setup hotspot in the initial scope. A local credentials file is acceptable to the user as an alternative, but serial provisioning is the recommendation.
+- OTA is a separate phase after the main monitoring functionality works; updates use USB until then.
+- Make the T8 work first, then roll out to Stamp Pico. The user has the required USB-to-TTL programmer for the Pico.
+- At least five registered batteries, design target ten, with iPhone and laptop browser support.
+
+## Proposed technology
+
+- Confirmed C++/ESP-IDF; proposed ESP-NimBLE BLE host, built-in HTTP server, and NVS configuration storage.
+- Build in the official ESP-IDF container image pinned to a supported release and image digest; flash and communicate with COM4 through a small isolated Windows Python environment with pinned esptool/serial dependencies. Full native ESP-IDF installation and Docker Desktop are unnecessary for this workflow.
+- Runtime recommendation: try the built-in WSL container CLI `wslc.exe` after the user installs/updates WSL and reboots. Microsoft documents WSL 2.9.3 or later as the requirement; the feature does not require assuming a separate WSL 3 VM architecture. First verify CLI availability, the pinned ESP-IDF image's entrypoint/toolchain, workspace mounting, generated artifacts visible to Windows, and a clean build. Keep runtime-specific commands in the host build wrapper rather than in firmware source.
+- Fallback: Docker Engine inside a named WSL 2 Linux distribution. Invoke it from Windows through `wsl.exe -d <distro> -- docker ...`; the Windows agent does not need a Windows Docker daemon or an exposed TCP Docker API. Verify actual command access after reboot. The Windows workspace can be reached through the WSL mount path, and build artifacts must remain available to host flash tools. Do not move the project to a different filesystem without a demonstrated need; address performance if measured builds justify it.
+- Alternative: install the pinned ESP-IDF SDK/tools in a dedicated directory with its own Python environment and activate its PATH only in the development shell. Avoid changes to global Python packages and system PATH. Save a reproducible installation configuration if this option is selected.
+- Either workflow records dependency locks, target defaults, partition layout, exact SDK/tool versions, and scripted build/flash/monitor commands. Use generated flashing metadata rather than hard-coded offsets. Keep USB flashing, serial console, provisioning, and ping/pong checks on the Windows host; only one process owns COM4 at a time. A host serial helper must close the port before flashing. Container builds must not include Wi-Fi credentials.
+- Target a 4 MB flash device without requiring external PSRAM. Verify actual T8 hardware in the first stage.
+- Small embedded HTML/CSS/JavaScript page, without a frontend build framework or CDN. Serve JSON endpoints for data and actions. Embed assets in the application so OTA updates firmware and UI together.
+
+C++/ESP-IDF was selected by the user. Earlier alternatives were MicroPython for interactive prototyping and PlatformIO/Arduino for initial setup convenience. Future tooling changes must preserve a reproducible build and direct host USB diagnostics.
+
+## Proposed user experience
+
+1. Open the overview and immediately see the latest in-memory readings, each with its age and last-attempt result. After a restart, values are unknown until read successfully; never display invented zero values.
+2. Request a refresh automatically on page load, subject to a short freshness threshold, and offer Refresh all and per-battery Refresh. The page stays responsive while batteries are read. The threshold is to be selected after measuring real read latency.
+3. Add battery starts a bounded BLE scan. Show advertised name, address and signal strength, identify likely supported devices, and let the user explicitly choose one. Validate its protocol with a telemetry read before reporting it as supported. Do not silently register nearby devices.
+4. Save a friendly name and battery identity in configuration. Support renaming and removal. Configuration survives a reboot; frequently changing telemetry does not need flash persistence.
+5. Open a battery detail view in the same page. Show supported pack, cell, temperature, capacity, cycle, health, and protection data with units and availability. The exact list depends on the protocol found on these batteries.
+6. Distinguish registration, active BLE connection, last successful read, and last failed attempt. A registered battery remains visible when it is unreachable.
+
+The recommendation is to connect, query, and disconnect one battery at a time, rather than maintain a BLE connection to every registered battery. Confirm this policy against observed battery behavior and desired latency.
+
+Five to ten registered batteries do not require five to ten simultaneous BLE connections. Fleet size primarily determines total refresh latency, per-battery deadlines, queue sizing, and snapshot storage. Show each battery's result as it arrives and fleet progress during Refresh all. Measure successful read duration and timeout behavior before setting a refresh-time expectation.
+
+## Proposed architecture
+
+```text
+Browser -> HTTP API -> bounded operation queue -> battery worker
+                          ^                        |
+                          |                        v
+                    future timer             BLE transport
+                                                   |
+                                             Redodo decoder
+                                                   |
+                                                   v
+Browser <- HTTP API <- telemetry store <- validated sample
+                            |
+                            v
+                     future MQTT publisher
+```
+
+- BLE transport owns discovery, connection, service discovery, notification subscription, request delivery, disconnects, deadlines, and cleanup.
+- A protocol module owns framing, integrity validation, decoding, and normalization. It must tolerate notification fragmentation within bounded buffers and reject incomplete or invalid data. Confirm framing rules against captured responses before implementing them.
+- One worker owns battery operations. HTTP handlers enqueue work and return immediately. Scans, reads, refreshes from multiple browser tabs, and future scheduled reads share the same coordination path.
+- Deduplicate refreshes for a battery that already has an operation queued or running. Bound retries and queue capacity so one unreachable battery cannot stall the others indefinitely. HTTP clients can poll operation status briefly while a job is running.
+- Keep normalized telemetry, per-field availability, sample time/age, last-attempt result, and operation state separate. Retain the previous valid sample after a failed read, with an explicit stale/error indication.
+- Use monotonic time for timeouts and sample age. Add wall-clock timestamps when time synchronization is available; lack of internet must not prevent local monitoring.
+- Keep configuration storage separate from transient samples. Store the BLE address type as well as the address; verify whether battery identity is stable across restarts before choosing its persistent key.
+- Future periodic scheduling feeds the same queue. Future MQTT consumes validated samples independently of HTTP requests. Neither requires a browser to be open. MQTT outages must not block BLE reads or the UI.
+- Keep GPIOs, LEDs, buttons, serial transport, and target settings in board-specific configuration. Avoid assumptions about two CPU cores or external PSRAM.
+
+## Wi-Fi provisioning and local access
+
+Use a USB serial setup flow for first connection and later credential changes. Proposed commands are `wifi setup`, `wifi status`, and `wifi forget`, alongside the initial `ping` command. Exact command spelling is an implementation detail; this is a small application console, not a dependency on the separate ESP-AT firmware. If an AT-style alias becomes desirable, it can invoke the same configuration service.
+
+Provide a host helper that prompts for SSID and password, hides password input, and sends credentials over the local serial port. Firmware must not echo the password or include it in serial logs/status. Avoid credential-bearing command-line arguments, console history, and recorded serial transcripts. Bound input lengths and clear transient credential buffers when practical. Save credentials in NVS so reboots and ordinary USB/application updates retain them. NVS persistence alone is not protection against physical flash extraction; encrypted storage/secure boot can be considered separately if that threat becomes relevant.
+
+Normal deployment is standalone: the ESP32 is supplied with 5 V and has no USB data connection or attached computer. On every boot it reads saved Wi-Fi credentials, reconnects, and starts the monitor automatically. USB configuration is a one-time setup or recovery operation, not a runtime dependency. Explicit credential removal, a full flash erase, or an incompatible storage change can remove the saved setup; ordinary power cycles must not.
+
+Without credentials, remain available over serial with an explicit unconfigured message; do not create a fallback access point. On connection failure, report the reason, retry with bounded backoff, and preserve USB setup access. Failed Wi-Fi authentication must not permanently lock out configuration. `wifi status` may show SSID, connection state, and IP, but never the password. Expose no Wi-Fi credential read/write endpoint over HTTP in v1.
+
+The overview and details are available over HTTP without a login on the trusted LAN. Normal scan/register/refresh operations are also proposed to use that same LAN trust boundary; firmware upload is absent from the initial version. Battery control/configuration commands are outside the monitoring scope; only allow known telemetry requests. A local build credentials file remains an optional fallback, not the normal workflow: it must be ignored by source control and would place secrets in firmware/build artifacts.
+
+## Later OTA phase
+
+After core monitoring works, provide an authenticated firmware-upload flow with a user-set administrator password, no shared default credential, bounded uploads, target/image validation, and an inactive application slot. Reject unauthorized uploads before accepting firmware data. Reserve two application partitions and OTA metadata from the first firmware layout, although the upload UI and endpoint are deferred.
+
+Enable ESP-IDF application rollback with a bounded local startup check. Battery availability or internet access must not be required to confirm a healthy firmware boot. Keep configuration compatible with rollback. Verify the complete build fits each application slot with useful headroom.
+
+Password authentication over plain HTTP does not provide transport confidentiality. Select the OTA transport/authentication and password recovery details when that phase begins, before exposing an upload endpoint. The user's preference for secure credential setup should guide this choice. No OTA implementation is needed to finish the initial monitor. Do not put Wi-Fi or administrator passwords in documentation or source control.
+
+## Delivery stages and acceptance criteria
+
+### 1. Reproducible setup and COM4 ping/pong
+
+The user first installs/updates WSL and reboots. Then verify `wsl --version`, `wslc version`, and container workspace/artifact access. Attempt the pinned ESP-IDF image/build through `wslc`; if it cannot support this build reliably, use Docker Engine inside a named WSL 2 distribution. Record observed runtime behavior separately from documented capability. Do not install Docker Desktop or switch to native ESP-IDF without agreement.
+
+After design agreement and runtime validation, provision isolated host USB tools, recording exact versions. Read chip identity, flash capacity, and board markings as available. Build and flash minimal firmware, before adding Wi-Fi or BLE. Verify that generated firmware and flash metadata can be consumed by native Windows tools without a network serial bridge.
+
+At 115200 baud, print a boot banner with firmware/build identity, chip/flash summary, reset reason, and an explicit ready message. Accept `ping` and return `pong`, ideally echoing a request token. Provide a small host check that sends multiple requests, validates replies, and records a short serial transcript. Reboot and repeat to verify recovery and host reconnect behavior.
+
+Done when a clean build flashes to the T8 on COM4 and bidirectional serial debugging works reliably. Record actual results in README.md and docs/NOTES.md.
+
+### 2. Verify one real battery's BLE protocol
+
+The official phone app is Redodo on iPhone; it does not expose a technical Bluetooth name to the user. Discover advertised names using the stage-2 ESP32 scanner rather than requiring the user to find them beforehand. Log name (or unnamed), BLE address/type, RSSI, and advertised service UUIDs. The reported serial prefix may help identify the model but must not be assumed to equal the advertised name or encode its BLE address. Establish which physical battery each device represents before registering it.
+
+Disconnect/close the Redodo app before the ESP32 test; temporarily disable phone Bluetooth through Settings if the phone keeps reconnecting. Use the app or manufacturer instructions to wake Bluetooth if needed. Start close to one battery, run a bounded scan, select its identity, discover GATT services, subscribe, and issue only the verified telemetry request. Do not require Windows Bluetooth pairing unless the actual GATT security behavior requires it.
+
+Compare readings with the phone app in separate sessions, especially SOC, voltage, current sign, cell count, and temperatures. Capture representative complete responses and notification boundaries for decoder verification. Repeat across both nearby batteries to identify revisions or differences. Check upstream licenses before reusing implementation code.
+
+Done when reads are repeatable, decoded values agree within sampling differences, invalid/truncated data is rejected, and timeouts/disconnects leave the worker usable.
+
+### 3. Persistent registration, Wi-Fi, and web UI
+
+Implement USB serial Wi-Fi provisioning, persistent battery registry, responsive overview/detail views, scan/add/rename/remove, operation queue, and manual refresh. Add refresh on page load after measuring latency. Log the LAN address and optionally advertise a local hostname with mDNS. Verify credential persistence, failed-authentication recovery, and absence of password echo/logging. The trusted-LAN monitoring page needs no login; no OTA endpoint is present.
+
+Done when both nearby batteries can be registered and read, the browser remains responsive during a timeout, failed reads keep clearly dated previous data, concurrent browser refreshes do not duplicate BLE work, and configuration survives a power cycle.
+
+Explicitly test deployment on a standalone 5 V power supply with no computer/USB data connection: Wi-Fi reconnects and the monitor is reachable from iPhone/laptop using the stored configuration.
+
+Validate overview/detail/add/refresh flows on iPhone Safari and a laptop browser. Exercise registry, queue, and UI behavior with five and ten battery fixtures, including mixed success and timeout results. Keep fixture-based scale verification distinct from physical BLE validation; only the nearby real batteries can establish radio behavior and actual polling times until more hardware is available.
+
+### 4. Validate the M5Stack Pico target and finish core monitoring docs
+
+Only after core monitoring works on the T8, confirm the physical Stamp Pico and use the user's USB-to-TTL programmer for its first flash. Repeat serial, provisioning, Wi-Fi/BLE coexistence, and all web flows on that hardware. Record firmware/RAM sizes and a sustained monitoring/refresh run. Document installation, battery wake/connection steps, troubleshooting, log levels, and USB recovery. Complete these main functionality checks before beginning the OTA phase.
+
+### 5. Authenticated OTA after core monitoring
+
+Implement the agreed authentication and transport policy, firmware upload, image validation, and boot confirmation. Pause conflicting BLE operations during an upload if measurements justify it.
+
+Done when an authorized update works, unauthorized/invalid/wrong-target uploads fail, configuration survives, and an interrupted upload preserves the running app. Verify rollback using a controlled failed-boot test with USB recovery available.
+
+Repeat update/recovery checks on both T8 and Stamp Pico and add firmware-upload, password management, and rollback instructions to the user documentation.
+
+### Later: periodic monitoring, MQTT, and C3
+
+Add configurable periodic reads, MQTT configuration and publishing, freshness/availability reporting, and reconnect behavior. Select MQTT topics and payload details when the broker/consumer requirements are known. C3 gets its own build target, pin/serial settings, memory-budget checks, and physical verification; do not claim hardware support based only on compilation.
+
+## Debugging and documentation
+
+Use consistent serial logs with timestamp/uptime, severity, subsystem, battery alias, and operation identifier. Log state transitions, scan/connect/read durations, specific failures, retry decisions, Wi-Fi status, firmware identity, and reset reason. Keep routine output compact and raw BLE frames behind an explicit debug level. Never log passwords or future MQTT credentials.
+
+README.md is for actual user setup and operation. docs/NOTES.md records verified protocol behavior, architectural decisions and their reasons, hardware observations, and test evidence. This plan becomes the agreed reference after discussion; proposals must not be recorded as confirmed decisions prematurely.
+
+## Open questions
+
+- Runtime recommendation is `wslc` first, Docker Engine inside WSL 2 as fallback. Confirm availability and build/artifact behavior after the user's WSL installation and reboot; no Docker Desktop.
+- Advertised BLE names and any pairing/PIN behavior, to be discovered during stage 2. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
+- No additional up-front hardware question: the user has the Stamp Pico programmer. Verify the module and wiring before its rollout.
+- Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.
+- OTA transport/authentication details are deliberately deferred to that later phase.
+
+## Research references
+
+See docs/NOTES.md for official hardware/tooling references and candidate protocol implementations. Compatibility with the user's individual batteries remains unverified.
