@@ -1,6 +1,6 @@
 # Batdog firmware plan
 
-Status: design baseline ready for review, updated 2026-10-17. Confirmed requirements and implementation recommendations are distinguished below. Firmware implementation has not started. The user installed WSL/wslc; runtime checks from the agent found an access problem, documented below.
+Status: phase 1 complete, updated 2026-10-17. The T8 firmware was built through the user's normal wslc terminal, flashed on COM4 by the agent, and passed serial ping/pong, input recovery, software reboot, port reopen, and a repeat after a physical USB power cycle. Manual commands are documented in README.md. Later phases have not started. Agent container execution remains restricted, so subsequent builds currently need the documented manual command.
 
 ## Requested outcome
 
@@ -124,7 +124,9 @@ Password authentication over plain HTTP does not provide transport confidentiali
 
 ### 1. Reproducible setup and COM4 ping/pong
 
-WSL installation/reboot is complete. Agent checks: `wsl --version` and `wslc version` both report 3.0.3.0; `wsl --list --verbose` returns `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`; `wslc image list` and `wslc run --rm hello-world` return `ERROR_FILE_NOT_FOUND`. WslService/vmcompute are running, and COM4 is enumerated. The user ran the exact hello-world command in their normal terminal and confirmed success. This establishes a difference between user-terminal and agent execution, not a failed host installation. Workspace mounts, container-to-host artifact writes, and ESP-IDF builds have not been validated.
+Completed: ESP-IDF v5.5.6 project, UART smoke-test firmware, dual-slot 4 MB partition table, wslc build/image-lock script, isolated host setup/dependency-lock script, flash/serial helper, and manual commands in README.md. Ten host helper tests and Python/PowerShell syntax checks pass. The user successfully ran build.ps1 and setup-host.ps1; generated image and dependency locks plus build-environment.json were inspected. The agent probed ESP32-D0WD revision 1.0 / 4 MB flash on COM4, flashed at 460800 baud with all image hashes verified, and ran successful smoke checks before and after a user-confirmed physical unplug/reconnect. Each check includes twenty tokenized pings, malformed-input recovery, software reboot/boot banner, and COM port reopen. Initial free heap: 301,508 bytes; app image: 185,456 bytes. Details and fingerprint are in docs/NOTES.md.
+
+WSL installation/reboot is complete. Agent checks: `wsl --version` and `wslc version` both report 3.0.3.0; `wsl --list --verbose` returns `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`; `wslc image list` and `wslc run --rm hello-world` return `ERROR_FILE_NOT_FOUND`. WslService/vmcompute are running. The user successfully ran the container build in a normal terminal, and the agent consumed its Windows-visible artifacts for flashing. This validates the selected container workflow while preserving the distinction that autonomous container execution from the agent remains unavailable.
 
 Resolve agent command access before autonomous build validation, or explicitly use user-run build commands while the agent prepares/reviews artifacts. Do not change runtimes or reinstall WSL merely in response to the restricted-shell failures. Docker Engine inside WSL is a fallback for a demonstrated wslc build incompatibility, not an established fix for agent access. Do not disable restrictions or install Docker Desktop as an automatic workaround.
 
@@ -178,7 +180,7 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 
 ## Remaining validation and later decisions
 
-- Agent access to the working host wslc runtime, then ESP-IDF workspace mount/artifact/build verification. See stage 1; no additional firmware-design decision is required to investigate this.
+- Agent access to the working host wslc runtime remains unresolved. ESP-IDF image, workspace mount, artifacts, and build have been verified using the user's normal terminal. The documented user-run build command is the current working path.
 - Advertised BLE names and any pairing/PIN behavior, to be discovered during stage 2. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
 - No additional up-front hardware question: the user has the Stamp Pico programmer. Verify the module and wiring before its rollout.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.

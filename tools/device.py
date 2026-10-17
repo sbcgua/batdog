@@ -1,0 +1,232 @@
+"""Native Windows flash/serial tools. Run using .tools/venv/Scripts/python.exe."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BUILD = ROOT / "build" / "ttgo-t8"
+MAX_LINE_BYTES = 4096
+
+
+def flash_arguments(build_dir: Path, port: str, baud: int) -> list[str]:
+    """Translate generated flash metadata into host paths, without shell quoting."""
+    build_dir = build_dir.resolve()
+    metadata = json.loads((build_dir / "flasher_args.json").read_text())
+    chip = metadata.get("extra_esptool_args", {}).get("chip")
+    if chip != "esp32":
+        raise ValueError(f"Expected an ESP32 build, found {chip!r}")
+    settings = metadata["flash_settings"]
+    if settings["flash_size"].upper() != "4MB":
+        raise ValueError("Expected the 4 MB TTGO T8 build")
+    arguments = ["--chip", chip, "--port", port, "--baud", str(baud),
+                 "--before", "default-reset", "--after", "hard-reset", "write-flash",
+                 "--flash-mode", settings["flash_mode"],
+                 "--flash-freq", settings["flash_freq"],
+                 "--flash-size", settings["flash_size"]]
+    files = metadata["flash_files"]
+    if not files:
+        raise ValueError("Generated metadata contains no images to flash")
+    previous_end = 0
+    for offset, filename in sorted(files.items(), key=lambda item: int(item[0], 0)):
+        image = (build_dir / filename).resolve()
+        if not image.is_relative_to(build_dir):
+            raise ValueError(f"Flash image lies outside the build directory: {filename}")
+        if not image.is_file():
+            raise FileNotFoundError(image)
+        address = int(offset, 0)
+        end = address + image.stat().st_size
+        if address < previous_end or end > 4 * 1024 * 1024:
+            raise ValueError(f"Overlapping or out-of-range flash image at {offset}")
+        previous_end = end
+        arguments.extend([offset, str(image)])
+    return arguments
+
+
+class Transcript:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = path.open("w", encoding="utf-8", buffering=1)
+        self.record("HOST", f"Started {datetime.now(timezone.utc).isoformat()}")
+
+    def record(self, direction: str, line: str):
+        text = f"{datetime.now(timezone.utc).isoformat()} {direction} {line}"
+        print(text, flush=True)
+        self.file.write(text + "\n")
+
+    def close(self):
+        self.file.close()
+
+
+class SerialSession:
+    """Keep a bounded buffer so partial USB/UART reads do not lose protocol lines."""
+    def __init__(self, connection, transcript: Transcript):
+        self.connection = connection
+        self.transcript = transcript
+        self.buffer = bytearray()
+
+    def line_until(self, deadline: float) -> str:
+        while True:
+            newline = self.buffer.find(b"\n")
+            if newline >= 0:
+                if newline > MAX_LINE_BYTES:
+                    raise ValueError("Device emitted an oversized serial line")
+                data = bytes(self.buffer[:newline])
+                del self.buffer[:newline + 1]
+                line = data.rstrip(b"\r").decode("utf-8", errors="replace")
+                self.transcript.record("RX", line)
+                return line
+            if len(self.buffer) > MAX_LINE_BYTES:
+                raise ValueError("Device emitted an oversized serial line")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out waiting for a serial response")
+            self.buffer.extend(self.connection.read(min(self.connection.in_waiting, 512) or 1))
+
+    def wait_for(self, predicate, timeout: float = 3.0) -> str:
+        deadline = time.monotonic() + timeout
+        while True:
+            line = self.line_until(deadline)
+            if predicate(line):
+                return line
+
+    def send(self, text: str):
+        self.transcript.record("TX", text)
+        self.connection.write((text + "\n").encode("ascii"))
+        self.connection.flush()
+
+    def request(self, text: str, expected: str, timeout: float = 3.0):
+        self.send(text)
+        return self.wait_for(lambda line: line == expected, timeout)
+
+
+def open_serial(port: str):
+    # Import lazily: host-independent helpers/tests do not require pyserial installed.
+    import serial
+    connection = serial.Serial(port=None, baudrate=115200, timeout=0.1, write_timeout=2)
+    connection.dtr = False
+    connection.rts = False
+    connection.port = port
+    connection.open()
+    return connection
+
+
+def synchronize(session: SerialSession):
+    # The USB bridge may briefly reset the board while opening. Each attempt uses
+    # a new token, so boot noise and an earlier reply cannot count as success.
+    for attempt in range(3):
+        token = "sync-" + secrets.token_hex(6)
+        try:
+            session.request(f"ping {token}", f"pong {token}")
+            return
+        except TimeoutError:
+            if attempt == 2:
+                raise
+
+
+def ping_batch(session: SerialSession, count: int, label: str):
+    for index in range(count):
+        token = f"{label}-{index}-{secrets.token_hex(6)}"
+        session.request(f"ping {token}", f"pong {token}")
+
+
+def smoke(port: str, count: int, transcript: Transcript):
+    with open_serial(port) as connection:
+        session = SerialSession(connection, transcript)
+        synchronize(session)
+        session.request("ping", "pong")
+        session.send("status")
+        status = session.wait_for(lambda line: line.startswith("status "))
+        if not re.fullmatch(r"status board=ttgo-t8 uptime_ms=\d+ heap_free=\d+ heap_min=\d+", status):
+            raise ValueError(f"Unexpected T8 status: {status!r}")
+        ping_batch(session, count, "before")
+        session.request("invalid-command", "error unknown_command")
+        session.request("ping invalid token", "error invalid_ping_token")
+        session.request("x" * 160, "error line_too_long")
+        # A rejected/oversized request must not leave the parser wedged.
+        session.request("ping recovered", "pong recovered")
+        session.request("reboot", "rebooting")
+        ready = session.wait_for(lambda line: line.startswith("ready "), timeout=10)
+        if not re.fullmatch(r"ready board=ttgo-t8 firmware=\S+ protocol=1", ready):
+            raise ValueError(f"Unexpected boot banner: {ready!r}")
+        ping_batch(session, count, "after")
+
+    # Release the port and open it again, as a separate monitor/debugger would.
+    with open_serial(port) as connection:
+        session = SerialSession(connection, transcript)
+        synchronize(session)
+        session.request("ping reopened", "pong reopened")
+    transcript.record("PASS", f"{count * 2} tokenized pings, parser recovery, software reboot, and port reopen")
+
+
+def monitor(port: str, transcript: Transcript):
+    with open_serial(port) as connection:
+        session = SerialSession(connection, transcript)
+        synchronize(session)
+        # Reboot to capture hardware/firmware diagnostics even if initial boot was missed.
+        session.request("reboot", "rebooting")
+        transcript.record("HOST", "Watching 115200 baud output; Ctrl+C to close the port")
+        while True:
+            try:
+                session.line_until(time.monotonic() + 1)
+            except TimeoutError:
+                pass
+
+
+def run_esptool(arguments: list[str]):
+    return subprocess.run([sys.executable, "-m", "esptool", *arguments], check=True)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["ports", "info", "flash", "smoke", "monitor"])
+    parser.add_argument("--port", default="COM4")
+    parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
+    parser.add_argument("--flash-baud", type=int, default=460800)
+    parser.add_argument("--count", type=int, default=10, help="Pings before and after software reboot")
+    parser.add_argument("--log", type=Path)
+    args = parser.parse_args(argv)
+    if not 1 <= args.count <= 1000 or args.flash_baud <= 0:
+        parser.error("count must be 1..1000 and flash-baud must be positive")
+    transcript = None
+    try:
+        if args.command == "ports":
+            from serial.tools.list_ports import comports
+            for device in comports():
+                print(f"{device.device}: {device.description} [{device.hwid}]")
+        elif args.command == "info":
+            run_esptool(["--port", args.port, "--baud", "115200", "flash-id"])
+        elif args.command == "flash":
+            run_esptool(flash_arguments(args.build_dir, args.port, args.flash_baud))
+        else:
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+            log_path = args.log or (args.build_dir / f"serial-{args.command}-{timestamp}.log")
+            transcript = Transcript(log_path)
+            transcript.record("HOST", f"command={args.command} port={args.port} baud=115200 log={log_path}")
+            if args.command == "smoke":
+                smoke(args.port, args.count, transcript)
+            else:
+                monitor(args.port, transcript)
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except Exception as error:
+        message = f"{type(error).__name__}: {error}"
+        if transcript:
+            transcript.record("FAIL", message)
+        else:
+            print(message, file=sys.stderr)
+        return 1
+    finally:
+        if transcript:
+            transcript.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

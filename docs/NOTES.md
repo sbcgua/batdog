@@ -72,3 +72,58 @@ Observed from the agent's default restricted Windows shell, using PowerShell wit
 The user then confirmed that the exact `wslc run --rm hello-world` command prints success in their normal Windows terminal. This is direct evidence of a user-terminal versus agent-execution difference. The agent cannot currently claim container access, bind mounts, returned artifacts, or ESP-IDF build compatibility. An agent-shell access limitation is suspected; the precise cause of the wslc error has not been established. Do not tell the user to reinstall WSL or claim wslc itself is broken on this evidence. Do not treat switching to Docker Engine in WSL as a proven fix for the same access boundary.
 
 No escalation approval was requested and no automatic approval rejection occurred. No service, ACL, sandbox policy, or system configuration was changed. Continue planning independently; actual autonomous builds need accessible runtime execution. A user-run build workflow is an explicit alternative if required, not something already chosen by the user.
+
+## Phase 1 implementation, 2026-10-17
+
+The user authorized phase 1 and requested that build commands be documented for manual use. Work is confined to the T8 smoke test and development tooling; no Wi-Fi/BLE/web monitoring or Pico flashing has started. One session restart interrupted preparation before any code was written; a subsequent workspace check confirmed only the committed docs existed, then implementation continued.
+
+Implemented:
+
+- ESP-IDF C++ project with explicit firmware version 0.1.0, ESP32 target, UART0 at 115200 baud, DIO/40 MHz flash settings, no required PSRAM, and a custom 4 MB partition table. NVS, OTA metadata, PHY data, and two 0x1e0000-byte (1.875 MiB) application slots are reserved. OTA itself and boot rollback are not enabled in this phase.
+- Boot diagnostics for firmware/SDK/build identity, chip model/revision/cores, physical versus configured flash size, reset reason, and heap. UART commands are ping with optional token, status, help, and software reboot. Input size/character validation discards malformed lines through newline without echoing their contents.
+- tools/build.ps1 uses the official espressif/idf:v5.5.6 image and requires a captured immutable digest before running a build. tools/container_build.py checks the actual SDK version, builds into build/ttgo-t8, and records build-environment.json. The image lock is generated on first successful pull/inspect, not invented or checked in without validation.
+- tools/setup-host.ps1 creates .tools/venv, installs esptool 5.1.0 and pyserial 3.5, and records all resolved dependencies on first successful setup. Both lock files should be committed after successful verification. Python 3.14 is currently the only interpreter enumerated; package compatibility with this installation has not yet been tested.
+- tools/device.py uses generated flasher_args.json to construct native esptool arguments and validates target, image containment/existence, flash bounds, and overlap. Its serial checker handles fragmented/noisy responses and stale tokens, tests parser recovery, software reboot, and COM port close/reopen, and saves timestamped transcripts. Monitor mode requests a reboot before displaying logs. README.md documents all commands and effects.
+
+Verified from the agent shell:
+
+- Ten unittest cases pass for host flash-plan validation and serial framing/correlation/timeouts. Python sources compile with compileall. Both PowerShell scripts parse using System.Management.Automation.Language.Parser. git diff --check passes.
+- COM4 can be opened at 115200 8N1 using System.IO.Ports.SerialPort with DTR/RTS false, then closed/disposed. No unsolicited output arrived in a 500 ms window. This demonstrates port access, not a firmware response, chip identity, or a completed ping/pong test.
+- wslc system info/image list still fail with ERROR_FILE_NOT_FOUND. A direct outbound registry request from host Python fails with WinError 10013 (socket access forbidden). No dependency download, container pull, firmware compilation, or flash write has succeeded or been claimed.
+
+Pending: user-run tools/build.ps1 result (requested asynchronously); host setup with network access; image and dependency locks; actual chip/flash probe; compile/link/size evidence; USB flash; serial smoke transcript and a manual power-cycle check. Do not mark phase 1 complete until these hardware/build checks actually pass.
+
+API references checked during implementation: [ESP-IDF v5.5.6 release](https://github.com/espressif/esp-idf/releases/tag/v5.5.6), [UART driver](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-reference/peripherals/uart.html), [SPI flash physical/configured size distinction](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32/api-reference/peripherals/spi_flash/index.html), and [esptool 5.1.0 metadata](https://pypi.org/project/esptool/5.1.0/). SDK version selection is a supported bugfix release choice; it does not imply a claim that it is the newest ESP-IDF major/minor release.
+
+## Phase 1 verified and complete, 2026-10-17
+
+This supersedes the pending build/hardware status in the preceding historical checkpoints. The user ran tools/build.ps1 and tools/setup-host.ps1 in a normal Windows terminal and reported both succeeded. The agent inspected the resulting lock files, build metadata, and flash images, then performed the chip probe, flash, and serial checks directly through native COM4 access.
+
+Reproducible build evidence:
+
+- SDK: ESP-IDF v5.5.6, target esp32, board ttgo-t8, firmware 0.1.0.
+- Immutable image: `espressif/idf@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84`, captured in tools/idf-image.lock.json and build/ttgo-t8/build-environment.json.
+- App binary: 185,456 bytes of a 1,966,080-byte slot; SHA-256 `a0fa4864daae1a4693b5deb0b6c9d0185d59339343d4d71641d4d0e360e26de3` for build/ttgo-t8/batdog.bin. Bootloader: 26,000 bytes.
+- Native host environment: Python 3.14 with esptool 5.1.0 and pyserial 3.5; all resolved packages are recorded in tools/host-requirements.lock.txt. `pip check` reports no broken requirements.
+- First manual command attempt in Git Bash consumed unquoted Windows backslashes before PowerShell received the script path. README now uses quoted forward-slash script paths; flash/serial examples also use forward slashes.
+
+Actual attached hardware, measured with esptool rather than inferred from a product page: ESP32-D0WD revision v1.0, dual core, 40 MHz crystal, 4 MB flash, USB CP210x bridge (VID:PID 10C4:EA60). The module's PSRAM capacity has not been probed. Firmware uses the default 160 MHz CPU setting, DIO/40 MHz flash, and no required PSRAM. It reports physical and configured flash limits as 4,194,304 bytes and initial free/minimum heap as 301,508 bytes.
+
+Flash succeeded at 460800 baud on COM4, writing generated bootloader/partition/OTA-initialization/app images with each write hash-verified. No full-chip erase was performed. The serial checker passed at 115200 8N1: plain ping, twenty unique tokenized pings split around a software reboot, unknown-command/invalid-token/overlong-line rejection and recovery, an explicit ready banner after reboot, then COM4 close/reopen and another correlated ping. The user physically unplugged/reconnected the T8 USB cable, confirmed completion, and the agent reran the full checker successfully against the application retained in flash. Total batched tokenized pings across the two runs: forty, plus synchronization and recovery checks.
+
+Representative captured responses:
+
+```text
+status board=ttgo-t8 uptime_ms=3800 heap_free=301508 heap_min=301508
+pong recovered
+rebooting
+ready board=ttgo-t8 firmware=0.1.0 protocol=1
+pong reopened
+PASS 20 tokenized pings, parser recovery, software reboot, and port reopen
+```
+
+Local evidence (ignored build output): build/ttgo-t8/flash-phase1.log, build/ttgo-t8/serial-phase1.log, and build/ttgo-t8/serial-phase1-power-cycle.log. The initial power-on banner after physically reconnecting was not captured because the host attached afterward; successful pre-reboot pings and status establish that the app booted before the checker requested its subsequent software reset.
+
+Observed diagnostic detail: one ESP-IDF startup SPI-flash line is cut short where UART0 is reconfigured before the application banner. Application diagnostics, ready, and command/reply lines are intact and all checks pass. For a later firmware revision, consider draining the ROM console TX before changing UART configuration if preserving every early SDK log line is useful. No phase-1 functionality depends on that early partial SDK line.
+
+Remaining environment limitation: agent wslc execution is still unavailable, but user-run builds are now verified, their artifacts are accessible to the agent, and native flashing/serial debugging works. No need to reinstall WSL or change runtime on this evidence. Phase 2 BLE/battery protocol work has not started, and the next firmware will still need the documented manual build unless agent container access changes.

@@ -1,0 +1,6 @@
+{
+  "idf_version": "v5.5.6",
+  "image_tag": "espressif/idf:v5.5.6",
+  "target": "esp32",
+  "board": "ttgo-t8"
+}
