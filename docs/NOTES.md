@@ -42,4 +42,33 @@ Unknown until hardware tests: advertised name, address stability/type, GATT layo
 
 ## Decision status
 
-Confirmed by the user: C++/ESP-IDF; Wi-Fi provisioning preferably over USB serial (local file also acceptable); standalone operation on 5 V without USB data; monitoring over HTTP on a trusted LAN with no login; OTA as a separate phase after main functionality; T8 first, Stamp Pico later with an available USB-to-TTL programmer. At least five batteries are required, and ten is the current scale target. User wants WSL-hosted containers without Docker Desktop and will install WSL/reboot first. Runtime recommendation is `wslc` first with Docker Engine inside WSL 2 as fallback, validated after reboot. Keep native Windows USB tools isolated; no full native ESP-IDF install is required.
+Confirmed by the user: C++/ESP-IDF; Wi-Fi provisioning preferably over USB serial (local file also acceptable); standalone operation on 5 V without USB data; monitoring over HTTP on a trusted LAN with no login; OTA as a separate phase after main functionality; T8 first, Stamp Pico later with an available USB-to-TTL programmer. At least five batteries are required, and ten is the current scale target. User wants WSL-hosted containers without Docker Desktop and has completed WSL installation/reboot. Intended runtime is `wslc`, with Docker Engine inside WSL 2 only as a compatibility fallback. Keep native Windows USB tools isolated; no full native ESP-IDF install is required. See post-reboot evidence below for outstanding agent access.
+
+## Resume checkpoint before WSL installation/reboot
+
+The user initialized Git and committed the current artifacts. A subsequent `git status --short --branch` showed clean `master` before this checkpoint was added. This checkpoint itself is a documentation change; no commit was created by the agent.
+
+No firmware code, SDK/container installation, flashing, serial exchange, or real BLE test has been performed. No background task or open serial session needs preserving. COM4 was enumerated earlier; recheck its identity after reboot.
+
+Resume in this workspace by reading README.md, docs/PLAN.md, this file, and any newly applicable AGENTS.md. The task has been design/planning only so far; do not interpret this checkpoint as permission to implement the whole firmware. The user plans to install/update WSL and reboot. When they return ready to continue, validate WSL and `wslc` versions, ability to run the pinned official ESP-IDF image, workspace mounts, and Windows-visible build artifacts. Prefer `wslc`; use Docker Engine inside WSL 2 if required. Do not install Docker Desktop. Keep flashing/debug/provisioning on the Windows host in an isolated environment.
+
+Finalize any remaining design discussion and the plan status before implementation. The first implementation milestone is the T8 COM4 ping/pong firmware and verified serial transcript, followed by battery BLE protocol verification, core web monitoring, Pico rollout, and later authenticated OTA. MQTT/periodic polling and C3 hardware validation remain later work. Preserve all confirmed requirements above and in docs/PLAN.md.
+
+Suggested message after reboot: "WSL is installed and I have rebooted. Read docs/PLAN.md and the resume checkpoint in docs/NOTES.md, then continue with runtime validation and the first ping/pong milestone."
+
+## Post-reboot runtime check, 2026-10-17
+
+The user returned after installing WSL/wslc and asked to check access, then continue planning. Firmware implementation remains unstarted and no flash operation is authorized by this runtime-check request.
+
+Observed from the agent's default restricted Windows shell, using PowerShell without the login profile:
+
+- `wsl --version`: WSL 3.0.3.0, kernel 6.18.54.1-1; version read succeeds.
+- `wslc version`: 3.0.3.0; CLI help also succeeds.
+- `wsl --list --verbose`: `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`.
+- `wslc image list` and `wslc run --rm hello-world`: `ERROR_FILE_NOT_FOUND` before any successful container output.
+- WslService and vmcompute are running. COM4 is still enumerated.
+- Git is on master; the pre-reboot resume note was already an uncommitted docs/NOTES.md change before this turn's edits. Preserve it.
+
+The user then confirmed that the exact `wslc run --rm hello-world` command prints success in their normal Windows terminal. This is direct evidence of a user-terminal versus agent-execution difference. The agent cannot currently claim container access, bind mounts, returned artifacts, or ESP-IDF build compatibility. An agent-shell access limitation is suspected; the precise cause of the wslc error has not been established. Do not tell the user to reinstall WSL or claim wslc itself is broken on this evidence. Do not treat switching to Docker Engine in WSL as a proven fix for the same access boundary.
+
+No escalation approval was requested and no automatic approval rejection occurred. No service, ACL, sandbox policy, or system configuration was changed. Continue planning independently; actual autonomous builds need accessible runtime execution. A user-run build workflow is an explicit alternative if required, not something already chosen by the user.

@@ -1,6 +1,6 @@
 # Batdog firmware plan
 
-Status: design discussion, updated 2026-10-17. Confirmed decisions and remaining proposals are distinguished below. Implementation and installation have not started.
+Status: design baseline ready for review, updated 2026-10-17. Confirmed requirements and implementation recommendations are distinguished below. Firmware implementation has not started. The user installed WSL/wslc; runtime checks from the agent found an access problem, documented below.
 
 ## Requested outcome
 
@@ -12,18 +12,36 @@ Confirmed scale and clients: support at least five registered batteries, with a 
 
 ## Confirmed decisions
 
-- C++ application using ESP-IDF, with container builds and isolated native Windows USB tools. No Docker Desktop; the user will install/update WSL and reboot before setup proceeds. Proposed runtime is `wslc` first, with Docker Engine inside a WSL 2 distribution as fallback, subject to the first build check.
+- C++ application using ESP-IDF, with container builds and isolated native Windows USB tools. No Docker Desktop. The user installed WSL/wslc and rebooted; both report 3.0.3.0. The user confirmed `wslc run --rm hello-world` succeeds in a normal terminal. Use `wslc` as the intended runtime, subject to ESP-IDF image/build verification and resolving agent command access.
 - Trusted-LAN HTTP monitoring without a login.
 - USB serial Wi-Fi provisioning is preferred. No setup hotspot in the initial scope. A local credentials file is acceptable to the user as an alternative, but serial provisioning is the recommendation.
 - OTA is a separate phase after the main monitoring functionality works; updates use USB until then.
 - Make the T8 work first, then roll out to Stamp Pico. The user has the required USB-to-TTL programmer for the Pico.
 - At least five registered batteries, design target ten, with iPhone and laptop browser support.
 
+## Design at a glance
+
+| Area | Baseline |
+| --- | --- |
+| Runtime | ESP32 C++ application using ESP-IDF; standalone 5 V power |
+| Browser UI | One embedded responsive page, plain HTML/CSS/JavaScript |
+| Overview | SOC percentage and charging/discharging/idle state when available; sample age and read result |
+| Refresh | Show cached data immediately; enqueue stale readings on load; Refresh all and individual Refresh |
+| Battery connections | One BLE operation at a time, normally connect/query/disconnect |
+| Adding a battery | Explicit scan, user selection, protocol validation, friendly name, persistent registration |
+| Details | Every supported, understood telemetry field with units; unsupported values shown as unavailable |
+| Wi-Fi | One-time USB serial setup; credentials in NVS; automatic reconnect after reboot |
+| HTTP access | Trusted LAN, no login for monitoring; no Wi-Fi credential endpoint |
+| Build/debug | Pinned ESP-IDF container via wslc; native Windows flash/serial tools |
+| Later work | Pico rollout after T8; authenticated OTA after core monitoring; periodic polling/MQTT and C3 later |
+
+The table summarizes the recommended implementation of the confirmed requirements. Read latency, protocol details, and precise memory limits require hardware measurements rather than further up-front user decisions.
+
 ## Proposed technology
 
 - Confirmed C++/ESP-IDF; proposed ESP-NimBLE BLE host, built-in HTTP server, and NVS configuration storage.
 - Build in the official ESP-IDF container image pinned to a supported release and image digest; flash and communicate with COM4 through a small isolated Windows Python environment with pinned esptool/serial dependencies. Full native ESP-IDF installation and Docker Desktop are unnecessary for this workflow.
-- Runtime recommendation: try the built-in WSL container CLI `wslc.exe` after the user installs/updates WSL and reboots. Microsoft documents WSL 2.9.3 or later as the requirement; the feature does not require assuming a separate WSL 3 VM architecture. First verify CLI availability, the pinned ESP-IDF image's entrypoint/toolchain, workspace mounting, generated artifacts visible to Windows, and a clean build. Keep runtime-specific commands in the host build wrapper rather than in firmware source.
+- Intended runtime: built-in WSL container CLI `wslc.exe`. Installed version is 3.0.3.0, verified after reboot. Still verify the pinned ESP-IDF image's entrypoint/toolchain, workspace mounting, generated artifacts visible to Windows, and a clean build once command access works. Keep runtime-specific commands in the host build wrapper rather than in firmware source.
 - Fallback: Docker Engine inside a named WSL 2 Linux distribution. Invoke it from Windows through `wsl.exe -d <distro> -- docker ...`; the Windows agent does not need a Windows Docker daemon or an exposed TCP Docker API. Verify actual command access after reboot. The Windows workspace can be reached through the WSL mount path, and build artifacts must remain available to host flash tools. Do not move the project to a different filesystem without a demonstrated need; address performance if measured builds justify it.
 - Alternative: install the pinned ESP-IDF SDK/tools in a dedicated directory with its own Python environment and activate its PATH only in the development shell. Avoid changes to global Python packages and system PATH. Save a reproducible installation configuration if this option is selected.
 - Either workflow records dependency locks, target defaults, partition layout, exact SDK/tool versions, and scripted build/flash/monitor commands. Use generated flashing metadata rather than hard-coded offsets. Keep USB flashing, serial console, provisioning, and ping/pong checks on the Windows host; only one process owns COM4 at a time. A host serial helper must close the port before flashing. Container builds must not include Wi-Fi credentials.
@@ -42,6 +60,8 @@ C++/ESP-IDF was selected by the user. Earlier alternatives were MicroPython for 
 6. Distinguish registration, active BLE connection, last successful read, and last failed attempt. A registered battery remains visible when it is unreachable.
 
 The recommendation is to connect, query, and disconnect one battery at a time, rather than maintain a BLE connection to every registered battery. Confirm this policy against observed battery behavior and desired latency.
+
+Here, "registered" means saved in the monitor, while "connected" means an active BLE link during a read. The overview lists all registered batteries, including unreachable ones, and must not imply that cached readings are a live BLE connection. Refresh all shows progress and updates each row independently. SOC uses the BMS-reported value; do not estimate LiFePO4 SOC solely from pack voltage. Validate current direction and status flags before labelling charging/discharging.
 
 Five to ten registered batteries do not require five to ten simultaneous BLE connections. Fleet size primarily determines total refresh latency, per-battery deadlines, queue sizing, and snapshot storage. Show each battery's result as it arrives and fleet progress during Refresh all. Measure successful read duration and timeout behavior before setting a refresh-time expectation.
 
@@ -72,6 +92,14 @@ Browser <- HTTP API <- telemetry store <- validated sample
 - Future periodic scheduling feeds the same queue. Future MQTT consumes validated samples independently of HTTP requests. Neither requires a browser to be open. MQTT outages must not block BLE reads or the UI.
 - Keep GPIOs, LEDs, buttons, serial transport, and target settings in board-specific configuration. Avoid assumptions about two CPU cores or external PSRAM.
 
+### Module and API boundaries
+
+Organize the firmware into board configuration, Wi-Fi/configuration storage, BLE transport, Redodo framing/decoder, battery registry/worker, telemetry store, and HTTP/UI components. Keep the pure framing/decoder code independent of ESP-IDF so captured protocol fixtures can verify lengths, integrity, units, signs, and malformed data without needing a battery for every check. MQTT and scheduled polling are later modules; add the shared sample/queue interfaces now without implementing an unused MQTT service.
+
+Suggested API contract: GET overview/detail endpoints return cached state only; POST scan/refresh endpoints return an operation identifier immediately; GET operation status reports queued/running/completed/error and per-battery results. Registration, rename, and removal use explicit mutating requests. Exact URL spelling is an implementation detail. Opening multiple browsers must not duplicate an already queued battery read. Poll operation progress only while needed; refreshing the browser does not create a continuous background battery polling service in v1.
+
+Start with a configurable registry capacity of ten, bounded sample/frame buffers, bounded operation queue and timeouts, and no required PSRAM. Choose actual frame limits from verified protocol captures and enforce them before decoding. Check binary size against both reserved OTA slots and observe free heap during combined Wi-Fi/BLE/HTTP activity on the Pico-class memory budget. Do not promise a Refresh all duration until reads and unreachable-device behavior have been measured.
+
 ## Wi-Fi provisioning and local access
 
 Use a USB serial setup flow for first connection and later credential changes. Proposed commands are `wifi setup`, `wifi status`, and `wifi forget`, alongside the initial `ping` command. Exact command spelling is an implementation detail; this is a small application console, not a dependency on the separate ESP-AT firmware. If an AT-style alias becomes desirable, it can invoke the same configuration service.
@@ -96,7 +124,9 @@ Password authentication over plain HTTP does not provide transport confidentiali
 
 ### 1. Reproducible setup and COM4 ping/pong
 
-The user first installs/updates WSL and reboots. Then verify `wsl --version`, `wslc version`, and container workspace/artifact access. Attempt the pinned ESP-IDF image/build through `wslc`; if it cannot support this build reliably, use Docker Engine inside a named WSL 2 distribution. Record observed runtime behavior separately from documented capability. Do not install Docker Desktop or switch to native ESP-IDF without agreement.
+WSL installation/reboot is complete. Agent checks: `wsl --version` and `wslc version` both report 3.0.3.0; `wsl --list --verbose` returns `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`; `wslc image list` and `wslc run --rm hello-world` return `ERROR_FILE_NOT_FOUND`. WslService/vmcompute are running, and COM4 is enumerated. The user ran the exact hello-world command in their normal terminal and confirmed success. This establishes a difference between user-terminal and agent execution, not a failed host installation. Workspace mounts, container-to-host artifact writes, and ESP-IDF builds have not been validated.
+
+Resolve agent command access before autonomous build validation, or explicitly use user-run build commands while the agent prepares/reviews artifacts. Do not change runtimes or reinstall WSL merely in response to the restricted-shell failures. Docker Engine inside WSL is a fallback for a demonstrated wslc build incompatibility, not an established fix for agent access. Do not disable restrictions or install Docker Desktop as an automatic workaround.
 
 After design agreement and runtime validation, provision isolated host USB tools, recording exact versions. Read chip identity, flash capacity, and board markings as available. Build and flash minimal firmware, before adding Wi-Fi or BLE. Verify that generated firmware and flash metadata can be consumed by native Windows tools without a network serial bridge.
 
@@ -146,9 +176,9 @@ Use consistent serial logs with timestamp/uptime, severity, subsystem, battery a
 
 README.md is for actual user setup and operation. docs/NOTES.md records verified protocol behavior, architectural decisions and their reasons, hardware observations, and test evidence. This plan becomes the agreed reference after discussion; proposals must not be recorded as confirmed decisions prematurely.
 
-## Open questions
+## Remaining validation and later decisions
 
-- Runtime recommendation is `wslc` first, Docker Engine inside WSL 2 as fallback. Confirm availability and build/artifact behavior after the user's WSL installation and reboot; no Docker Desktop.
+- Agent access to the working host wslc runtime, then ESP-IDF workspace mount/artifact/build verification. See stage 1; no additional firmware-design decision is required to investigate this.
 - Advertised BLE names and any pairing/PIN behavior, to be discovered during stage 2. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
 - No additional up-front hardware question: the user has the Stamp Pico programmer. Verify the module and wiring before its rollout.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.

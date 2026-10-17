@@ -11,7 +11,7 @@ The design targets up to ten registered batteries (at least five required), with
 - [Design and implementation plan (draft)](docs/PLAN.md)
 - [Research and architecture notes](docs/NOTES.md)
 
-The selected firmware stack is C++/ESP-IDF. Builds will use a pinned ESP-IDF container with isolated Windows USB tools for flashing and debugging. The proposed runtime is WSL's `wslc`, with Docker Engine inside WSL 2 as fallback; validate it after the user's WSL installation and reboot. Docker Desktop is excluded.
+The selected firmware stack is C++/ESP-IDF. Builds will use a pinned ESP-IDF container with isolated Windows USB tools for flashing and debugging. WSL/wslc 3.0.3.0 is installed and the user verified a container in their normal terminal. Container execution from the agent's restricted shell is still unresolved; ESP-IDF builds and artifact access have not yet been tested. Docker Desktop is excluded.
 
 After one-time USB Wi-Fi setup, the intended deployment runs from a standalone 5 V supply. Credentials persist across reboots, and the device reconnects and starts its web monitor without a computer or USB data connection.
 
