@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[1] / "tools/device.py"
 SPEC = importlib.util.spec_from_file_location("device", MODULE)
@@ -116,6 +117,40 @@ class SerialTests(unittest.TestCase):
     def test_timeout_is_an_error_not_success(self):
         with self.assertRaises(TimeoutError):
             device.SerialSession(FakeSerial([]), MemoryTranscript()).request("ping", "pong", timeout=0.01)
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_scan_collects_devices_and_checks_uart_during_scan(self, _token):
+        serial = FakeSerial([b'ble accepted\npong ble-live-testtoken\n',
+                             b'ble_device {"index":1,"name":"R-12100-test","candidate":true}\n',
+                             b'ble_result {"operation":"scan","status":"ok"}\n'])
+        result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble scan", 1)
+        self.assertTrue(result["serial_responsive"])
+        self.assertEqual(result["devices"][0]["name"], "R-12100-test")
+        self.assertEqual(serial.written, b"ble scan\nping ble-live-testtoken\n")
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_immediate_completion_before_acceptance_and_pong(self, _token):
+        serial = FakeSerial([b'ble_result {"operation":"read","status":"error","error":"scan_index_not_found"}\n',
+                             b'ble accepted\npong ble-live-testtoken\n'])
+        result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble read 1", 1)
+        self.assertEqual(result["result"]["error"], "scan_index_not_found")
+        self.assertTrue(result["serial_responsive"])
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_preserves_raw_frame_and_provisional_sample(self, _token):
+        serial = FakeSerial([b'pong ble-live-testtoken\nble_rx {"hex":"0000"}\n',
+                             b'ble_frame {"hex":"000064","bytes":3}\n',
+                             b'battery_sample {"soc_pct":75}\n',
+                             b'ble_result {"operation":"read","status":"ok"}\n'])
+        result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble read 1", 1)
+        self.assertEqual(result["frames"][0]["hex"], "000064")
+        self.assertEqual(result["samples"][0]["soc_pct"], 75)
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_busy_rejection_does_not_wait_for_a_completion(self, _token):
+        serial = FakeSerial([b'error ble_busy\n'])
+        with self.assertRaisesRegex(RuntimeError, "ble_busy"):
+            device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble scan", 1)
 
 
 if __name__ == "__main__":

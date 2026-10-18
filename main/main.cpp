@@ -2,6 +2,9 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+
+#include "battery_ble.hpp"
 
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -9,6 +12,7 @@
 #include "esp_err.h"
 #include "esp_flash.h"
 #include "esp_log.h"
+#include "esp_rom_uart.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -75,8 +79,20 @@ void command(const char *line) {
         uart_wait_tx_done(kUart, pdMS_TO_TICKS(200));
         vTaskDelay(pdMS_TO_TICKS(100));
         esp_restart();
+    } else if (std::strcmp(line, "ble scan") == 0) {
+        reply(battery_ble::scan());
+    } else if (std::strcmp(line, "ble status") == 0) {
+        battery_ble::status();
+    } else if (std::strncmp(line, "ble read ", 9) == 0) {
+        char *end = nullptr;
+        const auto index = std::strtoul(line + 9, &end, 10);
+        if (end == line + 9 || *end != '\0' || index == 0 || index > 32) {
+            reply("error invalid_scan_index");
+        } else {
+            reply(battery_ble::read(static_cast<unsigned>(index)));
+        }
     } else if (std::strcmp(line, "help") == 0) {
-        reply("commands: ping [token], status, reboot, help");
+        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, help");
     } else {
         // Do not echo arbitrary input: future configuration commands may contain secrets.
         reply("error unknown_command");
@@ -85,6 +101,9 @@ void command(const char *line) {
 }  // namespace
 
 extern "C" void app_main() {
+    // Preserve SDK startup output already queued on the ROM console UART.
+    std::fflush(stdout);
+    esp_rom_output_tx_wait_idle(0);
     uart_config_t config{};
     config.baud_rate = 115200;
     config.data_bits = UART_DATA_8_BITS;
@@ -117,6 +136,9 @@ extern "C" void app_main() {
         ESP_LOGE(kTag, "This partition layout requires at least 4 MiB flash");
         reply("error flash_too_small");
         return;
+    }
+    if (!battery_ble::initialize()) {
+        ESP_LOGE(kTag, "BLE unavailable; serial diagnostics remain usable");
     }
     ESP_LOGI(kTag, "Serial ready at 115200 8N1; type help for commands");
     std::printf("ready board=%s firmware=%s protocol=1\n", kBoard, app->version);

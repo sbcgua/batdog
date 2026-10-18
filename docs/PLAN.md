@@ -1,6 +1,6 @@
 # Batdog firmware plan
 
-Status: phase 1 complete, updated 2026-10-17. The T8 firmware was built through the user's normal wslc terminal, flashed on COM4 by the agent, and passed serial ping/pong, input recovery, software reboot, port reopen, and a repeat after a physical USB power cycle. Manual commands are documented in README.md. Later phases have not started. Agent container execution remains restricted, so subsequent builds currently need the documented manual command.
+Status: phase 1 complete; phase 2 implementation started with user authorization, updated 2026-10-18. Phase-1 build/flash/serial/power-cycle checks passed. Phase-2 sources (firmware 0.2.0) add BLE scan/query diagnostics and an independent status decoder; build and battery validation are pending. Manual commands are documented in README.md. WSL/MXC access troubleshooting is deferred at the user's request; builds continue through the verified manual command.
 
 ## Requested outcome
 
@@ -137,6 +137,8 @@ At 115200 baud, print a boot banner with firmware/build identity, chip/flash sum
 Done when a clean build flashes to the T8 on COM4 and bidirectional serial debugging works reliably. Record actual results in README.md and docs/NOTES.md.
 
 ### 2. Verify one real battery's BLE protocol
+
+Implementation in progress: NimBLE with one connection, an asynchronous worker, eight-second scan with bounded/prioritized discovery cache, explicit indexed queries, GATT discovery, FFE1 notification subscription, and the single known FFE2 status request. Requesting further work while busy returns an explicit error. Structured serial captures preserve raw notifications, accepted frames, provisional decoded samples, durations, and results. The decoder is SDK-independent and its C++ tests run in the container before compiling firmware. Seventeen host-side tests pass. Firmware 0.2.0 builds, is flashed, and passes serial checks with BLE enabled. Discovery found four user-confirmed batteries. Tests on two batteries reached notification reception but payloads remained empty even after switching to actual mbuf-chain length. The 0.2.1 sources enable the SDK handler for battery-initiated MTU negotiation; the SDK requires compiling peripheral/GATT-server support for this, although the application continues to act as a central and does not advertise. That rebuild/hardware check, successful decoding, and phone-app comparisons remain pending. Cleanup/reconnect and concurrent ping worked across failed reads. The inventory lives in Git-ignored `docs/batteries.local.txt`.
 
 The official phone app is Redodo on iPhone; it does not expose a technical Bluetooth name to the user. Discover advertised names using the stage-2 ESP32 scanner rather than requiring the user to find them beforehand. Log name (or unnamed), BLE address/type, RSSI, and advertised service UUIDs. The reported serial prefix may help identify the model but must not be assumed to equal the advertised name or encode its BLE address. Establish which physical battery each device represents before registering it.
 

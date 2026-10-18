@@ -179,21 +179,80 @@ def monitor(port: str, transcript: Transcript):
                 pass
 
 
+def ble_operation(session: SerialSession, command: str, timeout: float) -> dict:
+    """Capture one asynchronous BLE operation, including a concurrent UART ping."""
+    operation = "scan" if command == "ble scan" else "read"
+    token = "ble-live-" + secrets.token_hex(6)
+    session.send(command)
+    session.send(f"ping {token}")
+    capture = {"command": command, "devices": [], "notifications": [], "frames": [], "samples": []}
+    deadline = time.monotonic() + timeout
+    pong_seen = False
+    result = None
+    prefixes = {"ble_device ": "devices", "ble_rx ": "notifications",
+                "ble_frame ": "frames", "battery_sample ": "samples"}
+    while result is None or not pong_seen:
+        line = session.line_until(deadline)
+        if line == f"pong {token}":
+            pong_seen = True
+        elif line.startswith("error "):
+            raise RuntimeError(f"Firmware rejected BLE command: {line}")
+        elif line.startswith("ble_result "):
+            candidate = json.loads(line[len("ble_result "):])
+            if candidate.get("operation") not in (None, operation):
+                raise ValueError(f"Unexpected BLE completion: {candidate!r}")
+            result = candidate
+        else:
+            for prefix, collection in prefixes.items():
+                if line.startswith(prefix):
+                    capture[collection].append(json.loads(line[len(prefix):]))
+                    break
+    capture["result"] = result
+    capture["serial_responsive"] = pong_seen
+    return capture
+
+
+def ble_capture(args, transcript: Transcript, path: Path) -> bool:
+    captures = []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open_serial(args.port) as connection:
+        session = SerialSession(connection, transcript)
+        synchronize(session)
+        command = "ble scan" if args.command == "ble-scan" else f"ble read {args.index}"
+        for _ in range(args.repeat if args.command == "ble-read" else 1):
+            capture = ble_operation(session, command, 15 if args.command == "ble-scan" else 65)
+            captures.append(capture)
+            # Preserve completed attempts even if the next one fails or is interrupted.
+            path.write_text(json.dumps({"port": args.port, "attempts": captures}, indent=2) + "\n")
+            if capture["result"].get("error") == "disconnect_cleanup_failed_reboot_required":
+                break
+    passed = all(item["result"].get("status") == "ok" for item in captures)
+    transcript.record("PASS" if passed else "FAIL", f"BLE capture saved: {path}")
+    return passed
+
+
 def run_esptool(arguments: list[str]):
     return subprocess.run([sys.executable, "-m", "esptool", *arguments], check=True)
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["ports", "info", "flash", "smoke", "monitor"])
+    parser.add_argument("command", choices=["ports", "info", "flash", "smoke", "monitor", "ble-scan", "ble-read"])
     parser.add_argument("--port", default="COM4")
     parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--flash-baud", type=int, default=460800)
     parser.add_argument("--count", type=int, default=10, help="Pings before and after software reboot")
     parser.add_argument("--log", type=Path)
+    parser.add_argument("--index", type=int, help="One-based index from the latest firmware scan")
+    parser.add_argument("--repeat", type=int, default=1, help="BLE reads of the selected battery (1..10)")
+    parser.add_argument("--capture", type=Path, help="Structured BLE capture JSON output")
     args = parser.parse_args(argv)
     if not 1 <= args.count <= 1000 or args.flash_baud <= 0:
         parser.error("count must be 1..1000 and flash-baud must be positive")
+    if not 1 <= args.repeat <= 10:
+        parser.error("repeat must be 1..10")
+    if args.command == "ble-read" and (args.index is None or not 1 <= args.index <= 32):
+        parser.error("ble-read requires --index in 1..32, from the latest scan")
     transcript = None
     try:
         if args.command == "ports":
@@ -211,6 +270,10 @@ def main(argv=None) -> int:
             transcript.record("HOST", f"command={args.command} port={args.port} baud=115200 log={log_path}")
             if args.command == "smoke":
                 smoke(args.port, args.count, transcript)
+            elif args.command.startswith("ble-"):
+                capture_path = args.capture or (args.build_dir / f"{args.command}-{timestamp}.json")
+                if not ble_capture(args, transcript, capture_path):
+                    return 1
             else:
                 monitor(args.port, transcript)
         return 0
