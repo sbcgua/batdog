@@ -169,6 +169,20 @@ class BuilderTests(unittest.TestCase):
                 self.builder.connect("build")
         self.assertIn("compiler diagnostic", console.getvalue())
         self.assertEqual((output / "build-ssh.log").read_text(), "compiler diagnostic\n")
+        archive, = output.glob("build-ssh-*.log")
+        self.assertEqual(archive.read_text(), "compiler diagnostic\n")
+        metadata = json.loads(archive.with_suffix(".json").read_text())
+        self.assertEqual(metadata["exit_code"], 7)
+        self.assertEqual(metadata["log"], archive.name)
+        # A subsequent attempt must preserve this failed run for diagnosis.
+        process.stdout = io.StringIO("next compiler diagnostic\n")
+        process.wait.return_value = 0
+        with patch.object(ssh_builder.subprocess, "Popen", return_value=process), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.builder.connect("build")
+        self.assertEqual(archive.read_text(), "compiler diagnostic\n")
+        self.assertEqual(len(list(output.glob("build-ssh-*.log"))), 2)
+        self.assertEqual((output / "build-ssh.log").read_text(), "next compiler diagnostic\n")
 
     def test_changed_port_does_not_reuse_an_existing_container(self):
         self.configured()

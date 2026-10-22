@@ -7,18 +7,56 @@ import sys
 import shutil
 
 
+def prepare_tools_cache():
+    """Use writable SDK bookkeeping without changing the installed toolchain."""
+    installed = Path(os.environ.get("IDF_TOOLS_PATH", str(Path.home() / ".espressif")))
+    if os.access(installed, os.W_OK):
+        return
+    # The pinned image installs binaries under /opt/esp as root. Component
+    # manager also places mutable locks below IDF_TOOLS_PATH. Give an ordinary
+    # builder its own cache and retain read-only links to those exact binaries.
+    cache = Path.home() / ".espressif-batdog"
+    cache.mkdir(parents=True, exist_ok=True)
+    sources = [installed / name for name in ("tools", "python_env", "idf-env.json")]
+    sources.extend(installed.glob("espidf.constraints.*.txt"))
+    for source in sources:
+        destination = cache / source.name
+        if source.exists() and not destination.exists():
+            destination.symlink_to(source, target_is_directory=source.is_dir())
+    os.environ["IDF_TOOLS_PATH"] = str(cache)
+    print(f"SDK writable cache: {cache}; installed binaries remain under {installed}", flush=True)
+
+
 def main():
     root = Path(__file__).resolve().parent.parent
     settings = json.loads((root / "tools/toolchain.json").read_text())
     sdk = Path(os.environ["IDF_PATH"])
+    prepare_tools_cache()
+    # The pinned SDK is root-owned in the image, but SSH builds use builder.
+    # Scope trust to these exact SDK repositories for this process and children;
+    # do not change global Git settings or trust arbitrary mounted repositories.
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    for repository in (sdk, sdk / "components/openthread/openthread"):
+        os.environ[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
+        os.environ[f"GIT_CONFIG_VALUE_{count}"] = str(repository)
+        count += 1
+    os.environ["GIT_CONFIG_COUNT"] = str(count)
     idf = [sys.executable, str(sdk / "tools/idf.py")]
     version = subprocess.check_output(idf + ["--version"], text=True).strip()
     if version != f"ESP-IDF {settings['idf_version']}":
         raise RuntimeError(f"Unexpected SDK: {version!r}; expected {settings['idf_version']}")
     build = root / "build" / settings["board"]
     build.mkdir(parents=True, exist_ok=True)
-    # Retain exact pinned SDK references for debugging from Windows, where the
-    # agent can read build output but cannot currently enter the WSL container.
+    print(f"Build account: uid={os.geteuid()} gid={os.getegid()}", flush=True)
+    for path in (root, build.parent, build,
+                 build / "sdk-reference/components/esp_rom/include",
+                 build / "sdk-reference/components/esp_rom/include/esp_rom_uart.h"):
+        if path.exists():
+            info = path.stat()
+            print(f"Build path: {path} uid={info.st_uid} gid={info.st_gid} "
+                  f"mode={info.st_mode & 0o777:o} writable={os.access(path, os.W_OK)}", flush=True)
+    # Retain exact pinned SDK references for debugging from Windows without
+    # requiring an interactive shell in the build container.
     reference = build / "sdk-reference"
     for relative in (
         "components/esp_rom/include/esp_rom_uart.h",

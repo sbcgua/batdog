@@ -1,10 +1,10 @@
 # Batdog firmware plan
 
-Status: phase 1 complete; phase 2 firmware 0.2.1 builds, is flashed, and reads three real batteries. The user confirmed SOC and voltage agree with Redodo at its displayed precision. A known-discharge test confirmed negative current means discharge. Positive charging, nonzero current magnitude, and other provisional fields remain under validation. HTTP/Wi-Fi remains phase 3. Updated 2026-10-18. WSL/MXC access troubleshooting remains deferred; builds use the verified manual command in README.md.
+Status, 2026-10-22: phase 1 complete; phase 2 firmware 0.2.1 is flashed and has read all four known batteries. SOC/voltage app comparison and negative-current discharge checks passed on the earlier tested packs; other provisional fields remain under validation. The first phase-3 increment, 0.3.0 USB Wi-Fi provisioning/persistence, now builds successfully through the agent's SSH builder. All 44 host tests and native C++ protocol tests pass. Flashing and Wi-Fi hardware checks are next, followed by battery registration and HTTP. See README.md for the preferred SSH build commands and WSLC.md for recovery.
 
 ## Requested outcome
 
-2026-10-20 update: work resumed. All four known batteries were rediscovered; the preferred pair, including the nominal 50 Ah model, each passed three reads on 0.2.1. Phase 3 implementation has now begun with USB Wi-Fi provisioning and persistence in the 0.3.0 sources. Its build/hardware validation is pending. The user-requested separate wslc investigation did not restore agent access; findings are in WSLC.md and manual builds remain necessary.
+2026-10-20 update: all four known batteries were rediscovered; the preferred pair, including the nominal 50 Ah model, each passed three reads on 0.2.1. The later user-led WSLC investigation established a restricted loopback SSH builder, verified by the main agent with a real 0.3.0 build on 2026-10-22. Direct agent wslc access remains denied; autonomous builds use SSH without changing sandbox settings.
 
 Resume checkpoint: the user agreed to the phase-3 sequence (persistent USB Wi-Fi setup, battery registry, web UI, and bounded connection recovery), then requested a break before implementation. Start with Wi-Fi credential persistence and reconnect after power loss. See [RESUME.md](RESUME.md) for the current handoff. Outstanding protocol-field checks remain explicit and can continue alongside phase 3; do not restart completed design/build/serial work.
 
@@ -191,12 +191,12 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 
 ## Remaining validation and later decisions
 
-- Agent access to the working host wslc runtime remains unresolved. ESP-IDF image, workspace mount, artifacts, and build have been verified using the user's normal terminal. The documented user-run build command is the current working path.
-- Four BLE identities were discovered and user-confirmed; three returned telemetry without a pairing/PIN exchange. The fourth remains unqueried, and other battery revisions remain unverified. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
+- Agent builds through the restricted SSH builder are verified; direct wslc runtime access remains denied. Container lifecycle operations still require the user's normal terminal. Preserve ignored builder state and coordinate a single build at a time.
+- All four known batteries returned telemetry without a pairing/PIN exchange; other revisions remain unverified. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
 - No additional up-front hardware question: the user has the Stamp Pico programmer. Verify the module and wiring before its rollout.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.
 - OTA transport/authentication details are deliberately deferred to that later phase.
 
 ## Research references
 
-See docs/NOTES.md for official hardware/tooling references and candidate protocol implementations. Compatibility with the user's individual batteries remains unverified.
+See docs/NOTES.md for official hardware/tooling references, protocol implementations, and the four-battery hardware evidence. Provisional field interpretation and later hardware targets remain under validation.

@@ -4,7 +4,7 @@ ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. Th
 
 **Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). The next agreed step is phase 3, beginning with persistent USB serial Wi-Fi provisioning. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
 
-**Phase 3 has started:** 0.3.0 sources add USB Wi-Fi provisioning, NVS persistence, status, and asynchronous reconnection. Compilation and real Wi-Fi validation are pending; the board still runs verified 0.2.1 until the new build is checked and flashed. Battery registration and the HTTP page are the next parts of this phase.
+**Phase 3 has started:** firmware 0.3.0 adds USB Wi-Fi provisioning, NVS persistence, status, and asynchronous reconnection. Its first agent-run SSH build passed on 2026-10-22, including protocol tests and image validation; all 44 host tests pass. Flashing and real Wi-Fi validation are pending; the board still runs verified 0.2.1. Battery registration and the HTTP page are the next parts of this phase.
 
 **Phase 1 is complete and verified on the TTGO T8 v1.8.** Firmware 0.1.0 builds with ESP-IDF v5.5.6, flashes through COM4, and passes ping/pong, malformed-input recovery, software reboot, serial-port reopen, and a repeat after physically unplugging/reconnecting USB. Wi-Fi, BLE, and the web monitor follow in later phases.
 
@@ -27,11 +27,25 @@ Run all commands below from the repository root in a normal Windows PowerShell t
 
 ### Build firmware
 
+Use the persistent SSH builder for both manual and agent builds. Start it once from your normal terminal, then build through the local Python helper:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "./tools/build-container.ps1"
+./.tools/venv/Scripts/python.exe tools/ssh_builder.py probe
+./.tools/venv/Scripts/python.exe tools/ssh_builder.py build
+```
+
+This uses the pinned ESP-IDF image as an ordinary Linux `builder` user. The container exposes only the project's `probe` and `build` commands over loopback SSH; the agent does not need direct access to wslc. See [WSLC operation and recovery](docs/WSLC.md) for first-time agent-key authorization and container lifecycle commands. Install the isolated Windows host tools below first on a fresh checkout.
+
+Build output streams to the console and `build/ttgo-t8/build-ssh.log`. Every attempt also saves a separate `build-ssh-<UTC timestamp>.log` and matching JSON with start/end times and the remote exit code. Successful and failed attempts remain available for analysis; logs and artifacts are Git-ignored and need a separate backup if moving workspaces. An interrupted client may leave the exit code unknown (`null`).
+
+The original one-shot build command remains available for a workflow that does not use the SSH builder:
+
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "./tools/build.ps1"
 ```
 
-The script streams build output to the console and saves stdout/stderr to `build/ttgo-t8/build.log`, including failure messages. Each run replaces this log, so copy it first if you want to keep an earlier attempt. Share this file when reporting build failures; manually copying the console tail is unnecessary. The script exits unsuccessfully when the build fails.
+That legacy script runs as root inside its container and replaces `build/ttgo-t8/build.log`. Do not alternate it with SSH builds in the same output tree: root-owned files can prevent the ordinary builder from updating them. Use only one build at a time; SSH locking does not cover the one-shot script. The earlier root-owned output and captures were preserved under `build/history/legacy-root-20261022T200400322Z` when this workspace switched to SSH builds.
 
 On first use, the script pulls the versioned image and saves its immutable registry digest to `tools/idf-image.lock.json`. Subsequent builds use that digest. Commit the generated lock after the first successful build. The script checks the SDK version inside the image and verifies that Windows can see `build/ttgo-t8/flasher_args.json` afterward.
 
@@ -39,7 +53,7 @@ Outputs are under `build/ttgo-t8/`, including `batdog.bin`, bootloader, partitio
 
 The build wrapper mounts this repository at `/project` and invokes `python /project/tools/container_build.py` through the image's normal ESP-IDF entrypoint. The Python helper runs `idf.py -B /project/build/ttgo-t8` with the target-specific generated configuration and the checked-in defaults. Container runtime details are kept out of firmware code.
 
-The wrapper also compiles/runs the independent C++ protocol tests using the container's host compiler. Generated `build/ttgo-t8/sdkconfig` is regenerated from `sdkconfig.defaults` on each build: make configuration changes in the checked-in defaults, not in that generated file. This ensures phase-1 Bluetooth-disabled settings do not silently override the phase-2 BLE configuration.
+Both workflows compile/run the independent C++ protocol tests using the container's host compiler. Generated `build/ttgo-t8/sdkconfig` is regenerated from `sdkconfig.defaults` on each build: make configuration changes in the checked-in defaults, not in that generated file. This ensures phase-1 Bluetooth-disabled settings do not silently override the phase-2 BLE configuration. Optional Wi-Fi instruction-RAM speed optimizations are disabled to leave room for simultaneous Wi-Fi and BLE; throughput is secondary to the monitor's small updates.
 
 Selected SDK headers and ATT implementation files are copied to `build/ttgo-t8/sdk-reference/` for debugging against the exact pinned container version. They are generated, ignored by Git, and do not need to be edited.
 
@@ -198,8 +212,7 @@ These check host flash-plan validation, serial/BLE capture handling, and Wi-Fi p
 
 ## Troubleshooting and current verification limits
 
-- If `wslc` fails, first run `wslc run --rm hello-world` in the same terminal. The current agent shell returns `ERROR_FILE_NOT_FOUND`, while the user has successfully built this project in a normal terminal. Container image, bind mount, SDK invocation, and Windows artifact visibility have therefore been validated through that manual build; autonomous container execution from the agent remains unavailable.
-- The separate 2026-10-20 investigation confirmed that MXC command startup works but wslc inside it still returns E_ACCESSDENIED. No agent-side runtime fix was established. See [docs/WSLC.md](docs/WSLC.md) for the isolated probes and findings; switching to MXC or restarting is not a proven remedy on this evidence.
+- The agent uses the SSH builder because direct wslc access remains denied. If SSH cannot connect, start the container from your normal terminal with `tools/build-container.ps1`, then retry the probe. See [docs/WSLC.md](docs/WSLC.md) for scoped recovery steps; changing sandbox settings is unnecessary.
 - If COM4 is busy, close miniterm/other monitors and retry. If the board changed ports, use `device.py ports` and pass its new port explicitly.
 - If the bootloader connection fails, try 115200 upload speed, a known USB data cable, and the board's BOOT/EN buttons as needed. No pin rewiring is part of this phase.
 - Both generated locks now exist and were verified by a successful build/flash and host dependency check. Keep `tools/idf-image.lock.json` and `tools/host-requirements.lock.txt` with the source to reproduce this setup.

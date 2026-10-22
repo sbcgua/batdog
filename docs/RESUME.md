@@ -1,16 +1,20 @@
-# Resume checkpoint — 2026-10-18
+# Resume checkpoint - 2026-10-22
 
-Update 2026-10-20: the user has resumed. All four known batteries advertise in the new room. The newly nearby pair (including the previously unqueried nominal 50 Ah battery) each passed three telemetry reads on firmware 0.2.1, with responsive serial and normal disconnects. Their aliases/app suffixes, current volatile scan indices, and readings are in ignored docs/batteries.local.txt. Detailed results are in the latest NOTES.md section. The user also explicitly reopened wslc troubleshooting and requested a separate agent/direct conversation: see the user-visible task `WSLC access troubleshooting` (thread `01a15aaf-95f5-7c40-948b-37b19e67e96f`). Its final result is pending; docs/WSLC.md will hold findings if produced. The historical deferral/no-delegation statements below do not prohibit this specifically authorized task.
+The main agent verified the user-led SSH builder solution in [WSLC.md](WSLC.md): probe and a real firmware build both passed. Direct wslc access remains denied, but the agent can now build independently through the running loopback SSH service. Keep the existing sandbox configuration and ignored builder identities/state. Container start/stop/authorization still run in the user's normal terminal.
 
-Latest checkpoint, 2026-10-20: the wslc task finished without a fix (MXC startup works; runtime still denied). docs/WSLC.md records the results, and a parent image-list probe still failed. No settings changed/restart needed; manual builds continue. Main work has started phase 3: 0.3.0 sources add `main/wifi_network.*`, `tools/wifi.py`, and provisioning host tests; 27 host tests pass. A user-run build is requested and pending. Do not flash the still-existing 0.2.1 artifact as though it were 0.3.0. Next: inspect the new build, fix any compile issue, flash, verify unconfigured boot, then have the user run the hidden-password Wi-Fi helper in their terminal. No network credentials should be put into this conversation or tool logs. Validate persistence, failed-auth recovery, and BLE coexistence before registry/HTTP work. The older checkpoint sections below are historical and superseded where they conflict.
+Firmware **0.3.0 has built and passed image validation; it has not been flashed**. The board last ran verified 0.2.1. All 44 Windows host tests and the native C++ protocol tests passed. Success log: `build/ttgo-t8/build-ssh-20261022T200907230788Z.log`; adjacent run JSON, image-info text, and artifacts/source-hash manifest preserve the evidence. The current build-ssh.log matches the complete archive (128,860 bytes). The application is 1,048,784 bytes, SHA-256 `eb341f2cbfe0c3f73dfb1c5341e8bb36dbcc6489c0eed04d56213891241f8b69`, ESP-IDF v5.5.6, ESP32/4 MB/DIO/40 MHz.
 
-Read this first when resuming, then consult [PLAN.md](PLAN.md) for the agreed design and [NOTES.md](NOTES.md) for detailed evidence. The user is taking a break and may disconnect the board. Do not start new hardware work until they resume.
+The successful build includes the first phase-3 increment: persistent USB serial Wi-Fi provisioning, status, and reconnection. Next: verify the connected board/port, flash this validated image, check unconfigured boot and serial smoke, then have the user run the hidden-password Wi-Fi helper in their own terminal. Do not request network credentials in chat or put them in tool logs. Validate persistence after power loss, failed-auth recovery, and Wi-Fi/BLE coexistence before registry/HTTP work. Consult the ignored battery reference before selecting batteries; refresh scan indices after flash/reboot and coordinate phone Bluetooth disconnection before reads.
+
+Build compatibility fixes: the ordinary builder gets a writable SDK cache linked to pinned binaries and process-scoped Git trust for exact SDK repositories. Legacy root-owned outputs were preserved under `build/history/legacy-root-20261022T200400322Z`; previous captures/logs were also copied into the new active output directory. Prefer SSH for user builds too; do not alternate root-run builds in that tree. Optional Wi-Fi IRAM speed optimizations are disabled so Wi-Fi and BLE fit together. No ACL, sandbox setting, container recipe, or battery inventory change was needed. Later dated notes supersede historical investigation/build-pending statements in the sections below.
+
+Read [PLAN.md](PLAN.md) for the agreed design and [NOTES.md](NOTES.md) for detailed evidence. No serial/BLE operation was performed during this build-verification turn.
 
 ## Where to start
 
-The user agreed to proceed with **phase 3: persistent Wi-Fi provisioning, battery registration, and the HTTP monitor**. Implementation has not started. Begin with one-time USB serial Wi-Fi setup, credential persistence in NVS, and reconnect after reboot/power loss. Continue with the registry and web UI. Remaining protocol checks can continue alongside this work; do not restart the design discussion or repeat phase 1.
+The user agreed to **phase 3: persistent Wi-Fi provisioning, battery registration, and the HTTP monitor**. The Wi-Fi increment has compiled as 0.3.0; perform the hardware checks above, then continue with the registry and web UI. Remaining protocol checks can continue alongside this work; do not restart the design discussion or repeat phase 1.
 
-Phase 1 is complete. Phase 2 established working real-battery telemetry and is ready to support phase 3, with the remaining validation items below kept explicit. The latest firmware source and flashed image are **0.2.1**. There is no Wi-Fi provisioning, HTTP monitor, MQTT publisher, or OTA endpoint yet.
+Phase 1 is complete. Phase 2 established working real-battery telemetry and is ready to support phase 3, with the remaining validation items below kept explicit. The latest source/built image is **0.3.0**; the last flashed image is **0.2.1**. USB Wi-Fi provisioning is implemented but not yet hardware-validated. HTTP, MQTT publishing, and OTA endpoints remain later work.
 
 ## Confirmed design and scope
 
@@ -28,16 +32,17 @@ Phase 1 is complete. Phase 2 established working real-battery telemetry and is r
 - Current board: TTGO T8 v1.8, previously COM4, CP210x USB bridge. Measured ESP32-D0WD revision 1.0, two cores, 4 MB flash, 40 MHz crystal, default CPU 160 MHz, no required PSRAM. Recheck the port after reconnecting.
 - Later board is **M5Stack Stamp Pico v1.0**; user has a USB-to-TTL programmer. C3 is future hardware, not yet owned. Neither later target is hardware-validated.
 - Builds use `espressif/idf:v5.5.6`, pinned by `tools/idf-image.lock.json`. Native Windows tools use `.tools/venv`, esptool 5.1.0 and pyserial 3.5, with a dependency lock.
-- **Agent wslc access is unavailable in the current sandbox; the user's normal terminal builds successfully.** WSL/MXC troubleshooting is explicitly deferred. Do not change sandbox settings, reinstall tools, or revisit that investigation unless asked. Ask the user to run necessary builds; the agent can inspect artifacts and flash/read COM4 directly.
+- **Agent SSH builds are verified; direct wslc access remains denied.** Use the running restricted builder, without changing sandbox settings or reinstalling tools. Ask the user only for container lifecycle/authorization when necessary. The agent can inspect artifacts and flash/read COM4 directly.
 - No subagents are requested. Work in this session without delegation unless the user asks otherwise.
 
-Manual build (quoted forward slashes also avoid Git Bash backslash mangling):
+Preferred build (user and agent, from this checkout):
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "./tools/build.ps1"
+./.tools/venv/Scripts/python.exe tools/ssh_builder.py probe
+./.tools/venv/Scripts/python.exe tools/ssh_builder.py build
 ```
 
-Output goes to console and `build/ttgo-t8/build.log`, replaced each run. The helper runs native C++ protocol tests inside the pinned container, regenerates sdkconfig from checked-in defaults, and copies selected exact SDK headers/ATT sources to ignored `build/ttgo-t8/sdk-reference/`. Read that snapshot before guessing API changes from a newer SDK's web documentation.
+If the builder is stopped, ask the user to run `tools/build-container.ps1` in their normal terminal. Output streams to console and `build/ttgo-t8/build-ssh.log`; dated logs and run metadata are retained automatically. The helper runs native C++ protocol tests inside the pinned container, regenerates sdkconfig from checked-in defaults, and copies selected exact SDK headers/ATT sources to ignored `build/ttgo-t8/sdk-reference/`. Read that snapshot before guessing API changes from a newer SDK's web documentation.
 
 ```powershell
 ./.tools/venv/Scripts/python.exe ./tools/device.py ports
@@ -50,14 +55,14 @@ Do not flash stale output after a failed build. Identify the generated image/ver
 ## Verified firmware/protocol results
 
 - 0.2.1 app: 543,968 bytes, SHA-256 `a9345743a54025547da78ca19f50052c423215d97a31cef159ace998f2309d48`. Flash hashes, serial ping/parser recovery/reboot/port reopen passed. Phase 1 also passed a physical power cycle.
-- Scan found four user-confirmed batteries; three were queried. No pairing/PIN was needed on those three. Later scans did not see the fourth.
+- All four user-confirmed batteries have returned telemetry without pairing/PIN. The preferred nearby pair each passed three reads on 2026-10-20; consult the local reference and obtain fresh scan indices after reboot.
 - FFE0 service, FFE1 notifications/CCCD, FFE2 write. Only BMS telemetry command sent: `000004011355aa17` (0x13 status).
 - **Keep peripheral/GATT-server support compiled in `sdkconfig.defaults`** although the application does not advertise. This SDK gates the handler for battery-initiated ATT MTU negotiation on that support. Disabling it dropped MTU requests and yielded empty payloads. With it enabled, MTU 131 negotiated and each successful read returned a valid 105-byte frame in one notification. Changing mbuf length measurement alone did not solve the issue.
 - SOC 100/100/68% and voltages about 13.788/13.868/13.136 V matched the user's app at its one-decimal voltage precision. Four cells decoded and their sum matched pack voltage.
 - Known discharge produced **-4.464 A**, then **-4.971 A** on one battery: **negative means discharging is hardware-confirmed**. Another battery still measured 0 A during the intended discharge test. Positive=charging agrees with the reference convention but has not been captured on hardware.
 - Initial run: 10/13 reads succeeded in 1.5–2.2 seconds; three connection-establishment failures (reason 574) recovered cleanly. A two-second gap did not eliminate failures. Further discharge tests: 4/6 succeeded; two more connection failures recovered. Every concurrent serial ping passed. No telemetry timeout occurred once 0.2.1 established a connection.
 - Add bounded transient connection retry/backoff during phase 3 while preserving confirmed cleanup and a responsive UI; do not conceal failed attempts or assume their cause. No automatic retry currently exists.
-- Seventeen host tests last passed. Run with `.tools/venv/Scripts/python.exe -m unittest discover -s tests -v`; C++ tests run in the container. Documentation-only updates after those checks did not change firmware code.
+- All 44 host tests passed on 2026-10-22. The 17 SSH tests were repeated after enabling line-buffered log writes and passed. Run the full suite with `.tools/venv/Scripts/python.exe -m unittest discover -s tests -v`; C++ tests run in the actual container build.
 
 Current code: `main/main.cpp` serial console, `main/battery_ble.*` single BLE worker, `main/redodo_protocol.*` SDK-independent framing/decoder, `tools/device.py` native flash/serial/capture helper. BLE results currently print structured serial lines; phase 3 needs a programmatic result/store path, rather than parsing the device's own console output. The existing worker rejects overlapping submissions as busy; extend coordination for registry/HTTP and future scheduling.
 

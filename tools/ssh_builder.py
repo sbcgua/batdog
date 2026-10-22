@@ -1,5 +1,6 @@
 """Manage the user-started SSH builder; probe/build need only Windows OpenSSH."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -276,15 +277,28 @@ class Builder:
         board = json.loads((self.root / "tools/toolchain.json").read_text())["board"]
         log = self.root / "build" / board / "build-ssh.log"
         log.parent.mkdir(parents=True, exist_ok=True)
+        started = datetime.now(timezone.utc)
+        archive = log.with_name(f"build-ssh-{started.strftime('%Y%m%dT%H%M%S%fZ')}.log")
         print(f"Saving SSH build output to {log}", flush=True)
-        with log.open("w", encoding="utf-8") as transcript:
-            process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
-            for line in process.stdout:
-                print(line, end="", flush=True)
-                transcript.write(line)
-            process.stdout.close()
-            code = process.wait()
+        code = None
+        with log.open("w", encoding="utf-8", buffering=1) as transcript, \
+                archive.open("x", encoding="utf-8", buffering=1) as history:
+            try:
+                process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                           stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                for line in process.stdout:
+                    print(line, end="", flush=True)
+                    transcript.write(line)
+                    history.write(line)
+                process.stdout.close()
+                code = process.wait()
+            finally:
+                write_text(archive.with_suffix(".json"), json.dumps({
+                    "started_utc": started.isoformat(),
+                    "finished_utc": datetime.now(timezone.utc).isoformat(),
+                    "transport": "ssh-builder", "exit_code": code, "log": archive.name,
+                }, indent=2) + "\n")
+                print(f"Archived SSH build log: {archive}", flush=True)
         if code:
             raise RuntimeError(f"SSH build failed (exit {code}). Do not flash previous artifacts. See {log}")
         if not (log.parent / "flasher_args.json").is_file():

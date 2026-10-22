@@ -24,3 +24,7 @@ CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 CONFIG_BTDM_CTRL_BLE_MAX_CONN=1
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
+# Reserve instruction RAM for BLE and the application rather than optional
+# Wi-Fi throughput optimizations. This monitor sends small, infrequent updates.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
