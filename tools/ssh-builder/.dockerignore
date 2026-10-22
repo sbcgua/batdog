@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!sshd_config
+!entrypoint.sh
+!run-command.sh
