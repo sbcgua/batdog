@@ -1,8 +1,12 @@
 # Batdog firmware plan
 
-Status: phase 1 complete; phase 2 implementation started with user authorization, updated 2026-10-18. Phase-1 build/flash/serial/power-cycle checks passed. Phase-2 sources (firmware 0.2.0) add BLE scan/query diagnostics and an independent status decoder; build and battery validation are pending. Manual commands are documented in README.md. WSL/MXC access troubleshooting is deferred at the user's request; builds continue through the verified manual command.
+Status: phase 1 complete; phase 2 firmware 0.2.1 builds, is flashed, and reads three real batteries. The user confirmed SOC and voltage agree with Redodo at its displayed precision. A known-discharge test confirmed negative current means discharge. Positive charging, nonzero current magnitude, and other provisional fields remain under validation. HTTP/Wi-Fi remains phase 3. Updated 2026-10-18. WSL/MXC access troubleshooting remains deferred; builds use the verified manual command in README.md.
 
 ## Requested outcome
+
+2026-10-20 update: work resumed. All four known batteries were rediscovered; the preferred pair, including the nominal 50 Ah model, each passed three reads on 0.2.1. Phase 3 implementation has now begun with USB Wi-Fi provisioning and persistence in the 0.3.0 sources. Its build/hardware validation is pending. The user-requested separate wslc investigation did not restore agent access; findings are in WSLC.md and manual builds remain necessary.
+
+Resume checkpoint: the user agreed to the phase-3 sequence (persistent USB Wi-Fi setup, battery registry, web UI, and bounded connection recovery), then requested a break before implementation. Start with Wi-Fi credential persistence and reconnect after power loss. See [RESUME.md](RESUME.md) for the current handoff. Outstanding protocol-field checks remain explicit and can continue alongside phase 3; do not restart completed design/build/serial work.
 
 Monitor Redodo Bluetooth batteries described by the user as 12.8 V, 100 Ah, RG24. Serve a small local HTTP interface that lists registered batteries and their state of charge, discovers and adds batteries, refreshes readings, and shows all supported attributes for an individual battery. Design the monitoring layer to support periodic polling and MQTT publishing later.
 
@@ -18,6 +22,7 @@ Confirmed scale and clients: support at least five registered batteries, with a 
 - OTA is a separate phase after the main monitoring functionality works; updates use USB until then.
 - Make the T8 work first, then roll out to Stamp Pico. The user has the required USB-to-TTL programmer for the Pico.
 - At least five registered batteries, design target ten, with iPhone and laptop browser support.
+- The overview must show battery activity: Charging, Discharging, or Idle, derived from valid signed current. Unknown/unavailable and stale readings must be explicit. Keep activity separate from whether BLE is connected or a charge/discharge switch is enabled.
 
 ## Design at a glance
 
@@ -25,7 +30,7 @@ Confirmed scale and clients: support at least five registered batteries, with a 
 | --- | --- |
 | Runtime | ESP32 C++ application using ESP-IDF; standalone 5 V power |
 | Browser UI | One embedded responsive page, plain HTML/CSS/JavaScript |
-| Overview | SOC percentage and charging/discharging/idle state when available; sample age and read result |
+| Overview | SOC percentage, required Charging/Discharging/Idle indicator, current, sample age, and read result; explicit Unknown when unavailable |
 | Refresh | Show cached data immediately; enqueue stale readings on load; Refresh all and individual Refresh |
 | Battery connections | One BLE operation at a time, normally connect/query/disconnect |
 | Adding a battery | Explicit scan, user selection, protocol validation, friendly name, persistent registration |
@@ -61,7 +66,11 @@ C++/ESP-IDF was selected by the user. Earlier alternatives were MicroPython for 
 
 The recommendation is to connect, query, and disconnect one battery at a time, rather than maintain a BLE connection to every registered battery. Confirm this policy against observed battery behavior and desired latency.
 
-Here, "registered" means saved in the monitor, while "connected" means an active BLE link during a read. The overview lists all registered batteries, including unreachable ones, and must not imply that cached readings are a live BLE connection. Refresh all shows progress and updates each row independently. SOC uses the BMS-reported value; do not estimate LiFePO4 SOC solely from pack voltage. Validate current direction and status flags before labelling charging/discharging.
+Here, "registered" means saved in the monitor, while "connected" means an active BLE link during a read. The overview lists all registered batteries, including unreachable ones, and must not imply that cached readings are a live BLE connection. Refresh all shows progress and updates each row independently. SOC uses the BMS-reported value; do not estimate LiFePO4 SOC solely from pack voltage.
+
+Derive Charging/Discharging/Idle from normalized signed current with a small zero-current deadband, independent of display rounding. Negative current is confirmed as discharge on a real battery; positive=charging matches the reference convention but awaits a positive hardware capture. Missing current produces Unknown, and stale retained activity must be labeled as the last observed state. A charge/discharge enable flag does not prove actual current flow.
+
+Battery names in Batdog are editable aliases saved in its persistent registry; retain advertised identity separately. The tested advertisements and status messages have not exposed the user's custom Redodo names, so do not assume those names can be imported from telemetry. Optional user-supplied app serial suffixes can help cross-reference a battery. Keep the development inventory in ignored `docs/batteries.local.txt`, and use its friendly app name plus app-visible suffix whenever asking the user to check the phone app.
 
 Five to ten registered batteries do not require five to ten simultaneous BLE connections. Fleet size primarily determines total refresh latency, per-battery deadlines, queue sizing, and snapshot storage. Show each battery's result as it arrives and fleet progress during Refresh all. Measure successful read duration and timeout behavior before setting a refresh-time expectation.
 
@@ -138,7 +147,7 @@ Done when a clean build flashes to the T8 on COM4 and bidirectional serial debug
 
 ### 2. Verify one real battery's BLE protocol
 
-Implementation in progress: NimBLE with one connection, an asynchronous worker, eight-second scan with bounded/prioritized discovery cache, explicit indexed queries, GATT discovery, FFE1 notification subscription, and the single known FFE2 status request. Requesting further work while busy returns an explicit error. Structured serial captures preserve raw notifications, accepted frames, provisional decoded samples, durations, and results. The decoder is SDK-independent and its C++ tests run in the container before compiling firmware. Seventeen host-side tests pass. Firmware 0.2.0 builds, is flashed, and passes serial checks with BLE enabled. Discovery found four user-confirmed batteries. Tests on two batteries reached notification reception but payloads remained empty even after switching to actual mbuf-chain length. The 0.2.1 sources enable the SDK handler for battery-initiated MTU negotiation; the SDK requires compiling peripheral/GATT-server support for this, although the application continues to act as a central and does not advertise. That rebuild/hardware check, successful decoding, and phone-app comparisons remain pending. Cleanup/reconnect and concurrent ping worked across failed reads. The inventory lives in Git-ignored `docs/batteries.local.txt`.
+Implementation in progress: NimBLE with one connection, an asynchronous worker, eight-second scan with bounded/prioritized discovery cache, explicit indexed queries, GATT discovery, FFE1 notification subscription, and the single known FFE2 status request. Requesting further work while busy returns an explicit error. Structured serial captures preserve raw notifications, accepted frames, provisional decoded samples, durations, and results. The decoder is SDK-independent and its C++ tests run in the container before compiling firmware. Seventeen host-side tests pass. Firmware 0.2.1 builds, is flashed, and passes serial checks. It answers battery-initiated MTU negotiation (131 bytes), which requires compiling peripheral/GATT-server support in this SDK; the application remains a central and does not advertise. Three batteries returned valid decoded samples. Ten of thirteen attempts succeeded in 1.5–2.2 seconds; three connection-establishment failures recovered cleanly. The user confirmed SOC and rounded voltage against Redodo; known-discharge captures confirmed negative current means discharge. Positive charging, numeric current agreement with the app, and other provisional fields remain under validation. Connection reliability needs further assessment; simply adding two seconds between requests did not eliminate the failures. The inventory lives in Git-ignored `docs/batteries.local.txt`.
 
 The official phone app is Redodo on iPhone; it does not expose a technical Bluetooth name to the user. Discover advertised names using the stage-2 ESP32 scanner rather than requiring the user to find them beforehand. Log name (or unnamed), BLE address/type, RSSI, and advertised service UUIDs. The reported serial prefix may help identify the model but must not be assumed to equal the advertised name or encode its BLE address. Establish which physical battery each device represents before registering it.
 
@@ -183,7 +192,7 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 ## Remaining validation and later decisions
 
 - Agent access to the working host wslc runtime remains unresolved. ESP-IDF image, workspace mount, artifacts, and build have been verified using the user's normal terminal. The documented user-run build command is the current working path.
-- Advertised BLE names and any pairing/PIN behavior, to be discovered during stage 2. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
+- Four BLE identities were discovered and user-confirmed; three returned telemetry without a pairing/PIN exchange. The fourth remains unqueried, and other battery revisions remain unverified. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
 - No additional up-front hardware question: the user has the Stamp Pico programmer. Verify the module and wiring before its rollout.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.
 - OTA transport/authentication details are deliberately deferred to that later phase.

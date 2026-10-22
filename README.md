@@ -2,9 +2,13 @@
 
 ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. The agreed design targets ten registered batteries, a responsive iPhone/laptop web interface, and one-time USB Wi-Fi setup. See [the plan](docs/PLAN.md) and [architecture/verification notes](docs/NOTES.md).
 
+**Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). The next agreed step is phase 3, beginning with persistent USB serial Wi-Fi provisioning. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
+
+**Phase 3 has started:** 0.3.0 sources add USB Wi-Fi provisioning, NVS persistence, status, and asynchronous reconnection. Compilation and real Wi-Fi validation are pending; the board still runs verified 0.2.1 until the new build is checked and flashed. Battery registration and the HTTP page are the next parts of this phase.
+
 **Phase 1 is complete and verified on the TTGO T8 v1.8.** Firmware 0.1.0 builds with ESP-IDF v5.5.6, flashes through COM4, and passes ping/pong, malformed-input recovery, software reboot, serial-port reopen, and a repeat after physically unplugging/reconnecting USB. Wi-Fi, BLE, and the web monitor follow in later phases.
 
-**Phase 2 is in progress:** firmware 0.2.0 is flashed and passes the serial smoke check with BLE enabled. Discovery found four user-confirmed batteries. Two batteries connected, subscribed, and sent notifications, but payloads are still empty at the receive callback. The current 0.2.1 sources enable the missing handler for battery-initiated MTU negotiation and add MTU diagnostics; rebuild/hardware verification and decoded telemetry comparison with the phone app remain pending. The phase-1 hardware measurements below describe firmware 0.1.0.
+**Phase 2 is in progress:** firmware 0.2.1 is flashed, passes the serial smoke check, and reads real telemetry from three batteries. Battery-initiated MTU negotiation succeeds at 131 bytes. An initial run had ten of thirteen reads succeed in about 1.5–2.2 seconds; three connection failures recovered cleanly, and all concurrent serial pings passed. The user confirmed SOC (100%, 100%, 68%) and voltage agree with the Redodo app at its displayed precision. A subsequent known-discharge test confirmed negative current means discharge. Positive charging, current magnitude, temperatures, and other provisional fields remain under validation. The phase-1 measurements below describe firmware 0.1.0.
 
 Verified hardware: ESP32-D0WD revision 1.0, two cores, 40 MHz crystal, 4 MB flash, and a CP210x USB-to-UART bridge. The application binary is 185,456 bytes; initial free heap was 301,508 bytes. These observations replace assumptions based solely on the generic T8 product page; external PSRAM has not been tested or required.
 
@@ -60,6 +64,27 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "./tools/setup-hos
 ```
 
 This creates `.tools/venv` and installs esptool 5.1.0 and pyserial 3.5 there. The first successful installation records all resolved dependency versions in `tools/host-requirements.lock.txt`; commit it after validation. Later setup runs install from that lock. No global Python packages or environment activation are needed. The image lock and dependency lock are intentionally tracked once generated; build output and the virtual environment are ignored by Git.
+
+### Configure Wi-Fi through USB (0.3.0 sources; hardware validation pending)
+
+After a successful 0.3.0 build and flash, run this helper in an interactive terminal:
+
+```powershell
+./.tools/venv/Scripts/python.exe ./tools/wifi.py setup --port COM4
+```
+
+Enter the SSID and password at the prompts. Password input is hidden, and the helper refuses an echoing-input fallback. It accepts a 1–32-byte UTF-8 SSID and a WPA2/WPA3 Personal passphrase of 8–63 UTF-8 bytes, or a 64-digit hexadecimal WPA2 PSK. This ESP32 uses 2.4 GHz Wi-Fi; open/WEP/enterprise provisioning is not implemented. Do not put the password in command-line arguments or this repository.
+
+The helper saves no serial transcript and suppresses raw device traffic, including unexpected echoes. SSID/password are base64-encoded for bounded ASCII USB commands; this encoding is not encryption. Credentials travel through the local USB serial connection, not a setup hotspot or HTTP endpoint. Firmware validates both fields before storing one versioned credentials blob in NVS, clears its staging/input buffers, and does not print the password. Standard NVS storage here is not encrypted against physical flash extraction.
+
+Saved credentials survive reboot and ordinary flashing with the current partition layout. At boot, the firmware restores them without rewriting the credentials record. Connection and DHCP handling run asynchronously, with a 20-second attempt deadline and retry delays increasing from one to sixty seconds. Failed authentication preserves USB setup access; rerun setup to replace credentials. After the helper's connection wait expires it returns nonzero, but saved credentials remain and device retries continue.
+
+```powershell
+./.tools/venv/Scripts/python.exe ./tools/wifi.py status --port COM4
+./.tools/venv/Scripts/python.exe ./tools/wifi.py forget --port COM4
+```
+
+Status shows availability/configuration, connection state, IP, disconnect reason, and retry delay. The firmware's raw `wifi status` also includes SSID, never the password. `forget` explicitly removes the saved network and stops Wi-Fi; it does not erase the battery registry or other NVS namespaces. Close any other serial monitor before using the helper. No web server is present in this first phase-3 increment.
 
 ### Identify and flash the T8
 
@@ -140,7 +165,7 @@ Scan from PowerShell or Git Bash:
 
 Each `ble_device` line includes index, advertised name, Bluetooth address/type, RSSI, advertised service UUIDs, manufacturer ID, and a candidate flag. An unnamed device remains visible. Candidate is a discovery hint, not a compatibility claim. The firmware retains up to 32 nearby devices and prioritizes likely batteries if non-battery advertisers fill the table. Scanning does not connect or send battery commands.
 
-The development battery inventory is kept locally in `docs/batteries.local.txt`, intentionally ignored by Git. Scan indices in that reference are temporary; rescan and use the current indices after a reboot or flash.
+The development battery inventory is kept locally in `docs/batteries.local.txt`, intentionally ignored by Git. It maps physical/advertised identifiers to friendly app names and app-visible serial suffixes. Use the app name plus that suffix for phone-app comparisons. Scan indices in the reference are temporary; rescan and use the current indices after a reboot or flash.
 
 Read a selected battery using its index from the latest scan:
 
@@ -154,9 +179,13 @@ The helper checks a concurrent ping during each BLE operation, saves a serial tr
 
 Sample fields initially include pack/cell voltage, signed current, SOC, remaining/reported capacity, cycles, raw SOH, five raw temperature slots, and raw status/flag words. Decoder output is explicitly provisional until checked against the official app: current sign, temperature-slot meanings/count, capacity semantics, and flag meanings require verification. Zero temperature slots may be unused; do not treat all five as confirmed physical sensors. Unsupported profiles or implausible values produce an error instead of a fabricated reading. Raw captures remain available for investigation.
 
+Charging/Discharging/Idle will be required on the future web overview, derived from signed current with a small zero-current tolerance. Negative=discharging is hardware-confirmed; positive=charging still needs a capture. Unknown current and stale data will be shown explicitly. Friendly names will be stored as Batdog aliases; custom app names have not appeared in the captured advertisements or status packets.
+
 After ESP32 reads finish and disconnect, turn phone Bluetooth back on and compare the same battery in the Redodo app in a separate session. Confirm SOC, voltage, current direction (if there is a known load/charge), cell values, and temperature. Testing a second battery helps identify hardware/protocol revisions. Do not change the electrical installation merely to test current direction.
 
 If a read times out, keep its transcript and check distance, battery wake state, and phone-app ownership. The operation has bounded deadlines and cleans up the connection before another request. If cleanup cannot be confirmed, the firmware reports a fault and requires `reboot` before more BLE work rather than overlapping connections. Serial ping/status remains available throughout BLE work.
+
+Current hardware testing also found intermittent connection-establishment failures. `--repeat` records independent attempts, not automatic retries, and the helper returns failure if any attempt fails even when other attempts contain valid samples. Keep those captures when assessing reliability. A two-second pause between attempts did not eliminate the failures; their cause is not yet established.
 
 ## Host checks without a board or SDK
 
@@ -165,11 +194,12 @@ python -m unittest discover -s tests -v
 python -m compileall -q tools tests
 ```
 
-These check host flash-plan validation, serial response handling, and BLE capture handling. On Windows, they also exercise the PowerShell build wrapper with a simulated runtime, checking console/file output, stderr, failure exit codes, and log replacement. Pure C++ protocol tests run as part of the container build. Neither substitutes for real-battery comparisons or the physical ping/pong test.
+These check host flash-plan validation, serial/BLE capture handling, and Wi-Fi provisioning privacy, input byte/line bounds, and correlated responses. On Windows, they also exercise the PowerShell build wrapper with a simulated runtime, checking console/file output, stderr, failure exit codes, and log replacement. Pure C++ protocol tests run as part of the container build. Neither substitutes for real-battery comparisons or the physical ping/pong test.
 
 ## Troubleshooting and current verification limits
 
 - If `wslc` fails, first run `wslc run --rm hello-world` in the same terminal. The current agent shell returns `ERROR_FILE_NOT_FOUND`, while the user has successfully built this project in a normal terminal. Container image, bind mount, SDK invocation, and Windows artifact visibility have therefore been validated through that manual build; autonomous container execution from the agent remains unavailable.
+- The separate 2026-10-20 investigation confirmed that MXC command startup works but wslc inside it still returns E_ACCESSDENIED. No agent-side runtime fix was established. See [docs/WSLC.md](docs/WSLC.md) for the isolated probes and findings; switching to MXC or restarting is not a proven remedy on this evidence.
 - If COM4 is busy, close miniterm/other monitors and retry. If the board changed ports, use `device.py ports` and pass its new port explicitly.
 - If the bootloader connection fails, try 115200 upload speed, a known USB data cable, and the board's BOOT/EN buttons as needed. No pin rewiring is part of this phase.
 - Both generated locks now exist and were verified by a successful build/flash and host dependency check. Keep `tools/idf-image.lock.json` and `tools/host-requirements.lock.txt` with the source to reproduce this setup.

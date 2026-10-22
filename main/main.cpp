@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "battery_ble.hpp"
+#include "wifi_network.hpp"
 
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -57,6 +58,7 @@ bool valid_token(const char *token) {
 }
 
 void command(const char *line) {
+    if (wifi_network::command(line)) return;
     if (std::strcmp(line, "ping") == 0) {
         reply("pong");
     } else if (std::strncmp(line, "ping ", 5) == 0) {
@@ -92,7 +94,7 @@ void command(const char *line) {
             reply(battery_ble::read(static_cast<unsigned>(index)));
         }
     } else if (std::strcmp(line, "help") == 0) {
-        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, help");
+        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, help; use tools/wifi.py for setup/forget");
     } else {
         // Do not echo arbitrary input: future configuration commands may contain secrets.
         reply("error unknown_command");
@@ -140,6 +142,9 @@ extern "C" void app_main() {
     if (!battery_ble::initialize()) {
         ESP_LOGE(kTag, "BLE unavailable; serial diagnostics remain usable");
     }
+    if (!wifi_network::initialize()) {
+        ESP_LOGE(kTag, "Wi-Fi unavailable; BLE and serial diagnostics remain usable");
+    }
     ESP_LOGI(kTag, "Serial ready at 115200 8N1; type help for commands");
     std::printf("ready board=%s firmware=%s protocol=1\n", kBoard, app->version);
     std::fflush(stdout);
@@ -148,6 +153,7 @@ extern "C" void app_main() {
     size_t length = 0;
     bool discard = false;
     while (true) {
+        wifi_network::poll_serial();
         uint8_t byte = 0;
         const int received = uart_read_bytes(kUart, &byte, 1, pdMS_TO_TICKS(100));
         if (received < 0) {
@@ -161,6 +167,7 @@ extern "C" void app_main() {
                 line[length] = '\0';
                 command(line.data());
             }
+            wifi_network::clear_buffer(line.data(), line.size());
             length = 0;
             discard = false;
         } else if (!discard) {
