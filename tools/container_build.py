@@ -84,6 +84,16 @@ def main():
                     str(root / "main/monitor_core.cpp"), str(root / "tests/monitor_core_test.cpp"),
                     "-o", str(monitor_test)], check=True)
     subprocess.run([str(monitor_test)], check=True)
+    # Compile the actual HTTP handlers against host I/O seams and pinned cJSON.
+    cjson = sdk / "components/json/cJSON"
+    cjson_object = build / "http_test_cjson.o"
+    subprocess.run(["cc", "-I", str(cjson), "-c", str(cjson / "cJSON.c"), "-o", str(cjson_object)], check=True)
+    http_test = build / "web_server_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                    "-I", str(root / "tests/http_stubs"), "-I", str(cjson), "-I", str(root / "main"),
+                    str(root / "main/web_server.cpp"), str(root / "tests/web_server_test.cpp"),
+                    str(cjson_object), "-o", str(http_test)], check=True)
+    subprocess.run([str(http_test)], check=True)
     # sdkconfig is generated, never hand-maintained. Otherwise its previous
     # CONFIG_BT_ENABLED=n would override the checked-in phase-2 defaults.
     (build / "sdkconfig").unlink(missing_ok=True)

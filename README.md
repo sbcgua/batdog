@@ -4,7 +4,7 @@ ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. Th
 
 **Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). Phase 3 is underway: Wi-Fi is verified and the registry/web-monitor increment is flashed for validation. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
 
-**Current firmware: 0.3.1.** The T8 now serves an embedded HTTP monitor with cached overview/details, scan/add, editable battery names, refresh, and removal, using a persistent ten-battery registry and one BLE worker. It builds, flashes, and passes serial smoke checks; native five/ten-battery policy fixtures and all 51 Python host tests pass. HTTP integration and browser/standalone acceptance checks are in progress. The agent's Windows environment blocks direct LAN sockets, so the manual HTTP checker below is needed for device-side web validation.
+**Current firmware: 0.3.2.** The T8 serves an embedded HTTP monitor with cached overview/details, scan/add, editable battery names, refresh, and removal, using a persistent ten-battery registry and one BLE worker. The user confirmed that the page opens and scans. The HTTP checker exposed a reset during oversized-request rejection; 0.3.2 corrects that error path and is flashed for verification. Build, serial smoke, native protocol/policy/HTTP-handler tests, and all 53 Python host tests pass. The complete HTTP check and remaining registry/browser/standalone acceptance checks are in progress. The agent's Windows environment blocks direct LAN sockets, so the manual HTTP checker below is needed for device-side web validation.
 
 Wi-Fi setup, credential persistence through software reboot and physical power loss, and recovery from rejected credentials were verified on 0.3.0 before this increment. Wi-Fi/BLE coexistence yielded five successful telemetry reads from six attempts; one BLE connection failure recovered, and all sampled Wi-Fi/serial checks passed. MQTT, OTA, and later boards remain future phases.
 
@@ -127,7 +127,7 @@ Manual HTTP validation (requires LAN access from your normal terminal):
 ./.tools/venv/Scripts/python.exe tools/check_http.py --url "http://<device-ip>"
 ```
 
-The checker verifies embedded assets against this checkout, cached state/details, malformed-request handling, scan deduplication, and response times while scanning. It scans advertisements but does not register, rename, remove, or query batteries. Dated results are saved under `build/ttgo-t8/http-check-*.json`. A socket permission error from the agent shell is not a device HTTP result; run the command from your normal terminal.
+The checker verifies embedded assets against this checkout, cached state/details, malformed-request handling, scan deduplication, and response times while scanning. It scans advertisements but does not register, rename, remove, or query batteries. Dated results are saved under `build/ttgo-t8/http-check-*.json`, including the failed request's case, method, expected/received status, body length, and transport error. A socket permission error from the agent shell is not a device HTTP result; run the command from your normal terminal.
 
 Optional browser fixture checks use installed Node 24+ and Microsoft Edge, without npm packages:
 

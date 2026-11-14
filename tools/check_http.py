@@ -29,19 +29,27 @@ def main():
     evidence.parent.mkdir(parents=True, exist_ok=True)
     report = {'started_utc': datetime.now(timezone.utc).isoformat(), 'passed': False, 'checks': [], 'scan_observations': []}
 
-    def request(path, body=None, headers=None, expected=200):
+    def request(path, body=None, headers=None, expected=200, case=None):
         started = time.monotonic()
         operation = urllib.request.Request(origin + path, data=body, headers=headers or {})
+        check = {'case': case or path, 'path': path, 'method': operation.get_method(),
+                 'request_bytes': len(body) if body else 0, 'expected_status': expected, 'status': None}
+        report['checks'].append(check)
         try:
-            response = opener.open(operation, timeout=8)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            data = response.read(65537)
-            received_headers = dict(response.headers)
-            code = response.code
+            try:
+                response = opener.open(operation, timeout=8)
+            except urllib.error.HTTPError as error:
+                response = error
+            with response:
+                check['status'] = code = response.code
+                data = response.read(65537)
+                received_headers = dict(response.headers)
+        except OSError as error:
+            check['error'] = str(error)
+            raise
+        finally:
+            check['latency_ms'] = round((time.monotonic() - started) * 1000, 2)
         latency = round((time.monotonic() - started) * 1000, 2)
-        report['checks'].append({'path': path, 'status': code, 'latency_ms': latency})
         if code != expected or len(data) > 65536:
             raise ValueError(f'{path}: expected HTTP {expected}, received {code}')
         return data, received_headers, latency
@@ -69,9 +77,9 @@ def main():
             if not detail['has_sample'] and any(detail.get(key) is not None for key in ('soc_pct', 'voltage_v', 'current_a')):
                 raise ValueError('Unknown telemetry must use null values')
         request('/api/unknown', expected=404)
-        request('/api/scan', b'{}', {'Content-Type': 'application/json'}, 403)
-        request('/api/scan', b'{}', {'Content-Type': 'text/plain', 'X-Batdog-Request': '1'}, 415)
-        request('/api/scan', b'x' * 513, headers, 413)
+        request('/api/scan', b'{}', {'Content-Type': 'application/json'}, 403, 'missing_action_header')
+        request('/api/scan', b'{}', {'Content-Type': 'text/plain', 'X-Batdog-Request': '1'}, 415, 'wrong_content_type')
+        request('/api/scan', b'x' * 513, headers, 413, 'oversized_json')
         request('/api/scan', b'null', headers, 400)
         request('/api/scan', b'{} trailing', headers, 400)
         request('/api/register', b'{}', headers, 400)
@@ -100,7 +108,11 @@ def main():
         print(f"Likely batteries found: {len(state['discovered'])}; maximum polling response: {report['maximum_get_latency_ms']} ms.")
     except (OSError, ValueError, KeyError, StopIteration) as error:
         report['error'] = str(error)
-        print('HTTP check failed: ' + str(error), file=sys.stderr)
+        location = ''
+        if report['checks']:
+            failed = report['checks'][-1]
+            location = f" at {failed['case']} ({failed['method']} {failed['path']}, {failed['request_bytes']} bytes; expected {failed['expected_status']})"
+        print('HTTP check failed' + location + ': ' + str(error), file=sys.stderr)
     finally:
         report['finished_utc'] = datetime.now(timezone.utc).isoformat()
         evidence.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')

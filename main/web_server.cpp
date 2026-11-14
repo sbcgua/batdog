@@ -4,6 +4,7 @@
 #include <cstring>
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 extern const unsigned char index_start[] asm("_binary_index_html_start");
 extern const unsigned char script_start[] asm("_binary_app_js_start");
@@ -28,11 +29,38 @@ esp_err_t send_json(httpd_req_t *request, cJSON *json, const char *status = "200
     else { httpd_resp_set_status(request, "503 Service Unavailable"); result = httpd_resp_sendstr(request, "{\"error\":\"out_of_memory\"}"); }
     return result;
 }
-esp_err_t error(httpd_req_t *request, const char *message, const char *status) {
+esp_err_t error(httpd_req_t *request, const char *message, const char *status, bool close = false) {
     auto *json = cJSON_CreateObject(); cJSON_AddStringToObject(json, "error", message);
-    httpd_resp_set_hdr(request, "Connection", "close");
-    send_json(request, json, status);
-    return ESP_FAIL; // Close after malformed or unread bodies rather than reusing them.
+    if (close) httpd_resp_set_hdr(request, "Connection", "close");
+    const esp_err_t sent = send_json(request, json, status);
+    // A successfully delivered HTTP 4xx is not a failed handler. ESP_FAIL skips
+    // the SDK's normal request cleanup and immediately tears down the socket.
+    return close ? ESP_FAIL : sent;
+}
+bool read_body(httpd_req_t *request, char *buffer, size_t size, int64_t deadline) {
+    size_t received = 0;
+    while (received < size) {
+        if (esp_timer_get_time() >= deadline) return false;
+        const int count = httpd_req_recv(request, buffer + received, size - received);
+        if (count <= 0) return false;
+        received += count;
+    }
+    return true;
+}
+esp_err_t reject(httpd_req_t *request, const char *message, const char *status) {
+    // Consume small rejected bodies before replying. Closing with unread TCP
+    // data can reset the peer and hide the error response, notably a 513-byte
+    // request just above our 512-byte JSON limit. Never drain an unbounded body.
+    if (request->content_len > 4096) return error(request, message, status, true);
+    const int64_t deadline = esp_timer_get_time() + 2000000;
+    size_t remaining = request->content_len;
+    char discard[128];
+    while (remaining) {
+        const size_t chunk = remaining < sizeof(discard) ? remaining : sizeof(discard);
+        if (!read_body(request, discard, chunk, deadline)) return error(request, message, status, true);
+        remaining -= chunk;
+    }
+    return error(request, message, status);
 }
 esp_err_t asset(httpd_req_t *request) {
     headers(request);
@@ -52,28 +80,25 @@ esp_err_t api_get(httpd_req_t *request) {
     if (std::strcmp(request->uri, "/api/state") == 0) return send_json(request, monitor_service::snapshot());
     if (std::strncmp(request->uri, "/api/batteries/", 15) == 0) {
         auto *json = monitor_service::detail(request->uri + 15);
-        return json ? send_json(request, json) : error(request, "not_found", "404 Not Found");
+        return json ? send_json(request, json) : reject(request, "not_found", "404 Not Found");
     }
-    return error(request, "not_found", "404 Not Found");
+    return reject(request, "not_found", "404 Not Found");
 }
 esp_err_t api_post(httpd_req_t *request) {
     // No CORS support. This custom header prevents cross-origin form submissions
     // from mutating a trusted-LAN monitor; it is not an authentication password.
     char marker[8];
     if (httpd_req_get_hdr_value_str(request, "X-Batdog-Request", marker, sizeof(marker)) != ESP_OK || std::strcmp(marker, "1"))
-        return error(request, "same_origin_request_required", "403 Forbidden");
+        return reject(request, "same_origin_request_required", "403 Forbidden");
     char content_type[64];
     if (httpd_req_get_hdr_value_str(request, "Content-Type", content_type, sizeof(content_type)) != ESP_OK ||
         (std::strcmp(content_type, "application/json") && std::strncmp(content_type, "application/json;", 17)))
-        return error(request, "json_required", "415 Unsupported Media Type");
-    if (request->content_len > 512) return error(request, "body_too_large", "413 Content Too Large");
+        return reject(request, "json_required", "415 Unsupported Media Type");
+    if (request->content_len > 512) return reject(request, "body_too_large", "413 Content Too Large");
     char buffer[513]{};
-    size_t received = 0;
-    while (received < request->content_len) {
-        const int count = httpd_req_recv(request, buffer + received, request->content_len - received);
-        if (count <= 0) return error(request, "incomplete_body", "400 Bad Request");
-        received += count;
-    }
+    const size_t received = request->content_len;
+    if (!read_body(request, buffer, received, esp_timer_get_time() + 2000000))
+        return error(request, "incomplete_body", "400 Bad Request", true);
     if (std::memchr(buffer, 0, received) || std::strstr(buffer, "\\u0000"))
         return error(request, "invalid_json_string", "400 Bad Request");
     cJSON *body = received ? cJSON_ParseWithLengthOpts(buffer, received + 1, nullptr, true) : cJSON_CreateObject();
