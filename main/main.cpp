@@ -6,6 +6,8 @@
 
 #include "battery_ble.hpp"
 #include "wifi_network.hpp"
+#include "monitor_service.hpp"
+#include "web_server.hpp"
 
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -145,6 +147,8 @@ extern "C" void app_main() {
     if (!wifi_network::initialize()) {
         ESP_LOGE(kTag, "Wi-Fi unavailable; BLE and serial diagnostics remain usable");
     }
+    if (!monitor_service::initialize()) ESP_LOGE(kTag, "Battery registry unavailable; HTTP will report the error");
+    if (!web_server::initialize()) ESP_LOGE(kTag, "HTTP unavailable; USB diagnostics remain usable");
     ESP_LOGI(kTag, "Serial ready at 115200 8N1; type help for commands");
     std::printf("ready board=%s firmware=%s protocol=1\n", kBoard, app->version);
     std::fflush(stdout);
@@ -153,6 +157,7 @@ extern "C" void app_main() {
     size_t length = 0;
     bool discard = false;
     while (true) {
+        monitor_service::poll();
         wifi_network::poll_serial();
         uint8_t byte = 0;
         const int received = uart_read_bytes(kUart, &byte, 1, pdMS_TO_TICKS(100));

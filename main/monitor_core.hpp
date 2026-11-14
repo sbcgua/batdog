@@ -1,0 +1,78 @@
+#pragma once
+#include "battery_types.hpp"
+
+// SDK-independent policy/store; the adapter serializes access with one mutex.
+namespace monitor {
+constexpr size_t kMaxBatteries = 10;
+constexpr size_t kMaxJobs = 24;
+constexpr uint64_t kFreshMs = 30000;
+constexpr uint64_t kStaleMs = 60000;
+struct Entry {
+    battery::Address address;
+    char advertised_name[40]{};
+    char alias[49]{};
+    char app_suffix[17]{};
+};
+struct Config {
+    uint32_t version = 1;
+    uint32_t count = 0;
+    std::array<Entry, kMaxBatteries> entries{};
+};
+struct Cache {
+    bool valid = false;
+    redodo::Sample sample;
+    uint64_t sampled_ms = 0;
+    uint64_t attempted_ms = 0;
+    char error[64]{};
+};
+enum class Kind { Scan, Register, Refresh };
+enum class State { Empty, Queued, Running, Done, Error };
+struct Job {
+    uint32_t id = 0;
+    Kind kind = Kind::Scan;
+    State state = State::Empty;
+    Entry entry;
+    unsigned attempts = 0;
+    uint64_t eligible_ms = 0;
+    uint32_t duration_ms = 0;
+    char error[64]{};
+    char retry_error[64]{};
+};
+using Save = bool (*)(const Config &, void *);
+bool valid_label(const char *text, size_t capacity, bool empty = false);
+bool valid_config(const Config &config);
+bool parse_address(const char *text, int type, battery::Address &out);
+void address_text(const battery::Address &address, char *out, size_t size);
+void identity(const battery::Address &address, char *out, size_t size);
+const char *activity(double current);
+const char *state_name(State state);
+const char *kind_name(Kind kind);
+
+class Store {
+public:
+    Config config;
+    std::array<Cache, kMaxBatteries> cache{};
+    std::array<Job, kMaxJobs> jobs{};
+    std::array<battery::Discovery, battery::kMaxDiscovered> discovered{};
+    size_t discovered_count = 0;
+    uint32_t scan_generation = 0;
+    void initialize(const Config &value, Save save, void *context);
+    const char *scan(uint32_t &id);
+    const char *add(uint32_t scan_id, const Entry &entry, uint32_t &id);
+    const char *refresh(size_t index, uint64_t now, bool only_stale, uint32_t &id);
+    const char *rename(size_t index, const char *alias, const char *suffix);
+    const char *remove(size_t index);
+    int find(const battery::Address &address) const;
+    int find_id(const char *id) const;
+    Job *next(uint64_t now);
+    void defer(uint32_t id);
+    void complete(uint32_t id, const battery::Result &result, uint64_t now);
+    bool pending(const battery::Address &address) const;
+    bool scan_pending() const;
+private:
+    Save save_ = nullptr;
+    void *context_ = nullptr;
+    uint32_t sequence_ = 0;
+    Job *allocate(Kind kind);
+};
+}  // namespace monitor

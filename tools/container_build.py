@@ -79,6 +79,11 @@ def main():
                     str(root / "main/redodo_protocol.cpp"), str(root / "tests/redodo_protocol_test.cpp"),
                     "-o", str(test_binary)], check=True)
     subprocess.run([str(test_binary)], check=True)
+    monitor_test = build / "monitor_core_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    str(root / "main/monitor_core.cpp"), str(root / "tests/monitor_core_test.cpp"),
+                    "-o", str(monitor_test)], check=True)
+    subprocess.run([str(monitor_test)], check=True)
     # sdkconfig is generated, never hand-maintained. Otherwise its previous
     # CONFIG_BT_ENABLED=n would override the checked-in phase-2 defaults.
     (build / "sdkconfig").unlink(missing_ok=True)

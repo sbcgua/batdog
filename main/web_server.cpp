@@ -1,0 +1,115 @@
+#include "web_server.hpp"
+#include "monitor_service.hpp"
+#include <cstdio>
+#include <cstring>
+#include "esp_http_server.h"
+#include "esp_log.h"
+
+extern const unsigned char index_start[] asm("_binary_index_html_start");
+extern const unsigned char script_start[] asm("_binary_app_js_start");
+extern const unsigned char style_start[] asm("_binary_style_css_start");
+
+namespace web_server {
+namespace {
+httpd_handle_t server = nullptr;
+void headers(httpd_req_t *request) {
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(request, "Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+}
+esp_err_t send_json(httpd_req_t *request, cJSON *json, const char *status = "200 OK") {
+    headers(request);
+    httpd_resp_set_status(request, status);
+    httpd_resp_set_type(request, "application/json");
+    char *text = json ? cJSON_PrintUnformatted(json) : nullptr;
+    cJSON_Delete(json);
+    esp_err_t result;
+    if (text) { result = httpd_resp_send(request, text, HTTPD_RESP_USE_STRLEN); cJSON_free(text); }
+    else { httpd_resp_set_status(request, "503 Service Unavailable"); result = httpd_resp_sendstr(request, "{\"error\":\"out_of_memory\"}"); }
+    return result;
+}
+esp_err_t error(httpd_req_t *request, const char *message, const char *status) {
+    auto *json = cJSON_CreateObject(); cJSON_AddStringToObject(json, "error", message);
+    httpd_resp_set_hdr(request, "Connection", "close");
+    send_json(request, json, status);
+    return ESP_FAIL; // Close after malformed or unread bodies rather than reusing them.
+}
+esp_err_t asset(httpd_req_t *request) {
+    headers(request);
+    const char *uri = request->uri;
+    if (std::strcmp(uri, "/") == 0) {
+        httpd_resp_set_type(request, "text/html; charset=utf-8");
+        return httpd_resp_sendstr(request, reinterpret_cast<const char *>(index_start));
+    }
+    if (std::strcmp(uri, "/app.js") == 0) {
+        httpd_resp_set_type(request, "text/javascript; charset=utf-8");
+        return httpd_resp_sendstr(request, reinterpret_cast<const char *>(script_start));
+    }
+    httpd_resp_set_type(request, "text/css; charset=utf-8");
+    return httpd_resp_sendstr(request, reinterpret_cast<const char *>(style_start));
+}
+esp_err_t api_get(httpd_req_t *request) {
+    if (std::strcmp(request->uri, "/api/state") == 0) return send_json(request, monitor_service::snapshot());
+    if (std::strncmp(request->uri, "/api/batteries/", 15) == 0) {
+        auto *json = monitor_service::detail(request->uri + 15);
+        return json ? send_json(request, json) : error(request, "not_found", "404 Not Found");
+    }
+    return error(request, "not_found", "404 Not Found");
+}
+esp_err_t api_post(httpd_req_t *request) {
+    // No CORS support. This custom header prevents cross-origin form submissions
+    // from mutating a trusted-LAN monitor; it is not an authentication password.
+    char marker[8];
+    if (httpd_req_get_hdr_value_str(request, "X-Batdog-Request", marker, sizeof(marker)) != ESP_OK || std::strcmp(marker, "1"))
+        return error(request, "same_origin_request_required", "403 Forbidden");
+    char content_type[64];
+    if (httpd_req_get_hdr_value_str(request, "Content-Type", content_type, sizeof(content_type)) != ESP_OK ||
+        (std::strcmp(content_type, "application/json") && std::strncmp(content_type, "application/json;", 17)))
+        return error(request, "json_required", "415 Unsupported Media Type");
+    if (request->content_len > 512) return error(request, "body_too_large", "413 Content Too Large");
+    char buffer[513]{};
+    size_t received = 0;
+    while (received < request->content_len) {
+        const int count = httpd_req_recv(request, buffer + received, request->content_len - received);
+        if (count <= 0) return error(request, "incomplete_body", "400 Bad Request");
+        received += count;
+    }
+    if (std::memchr(buffer, 0, received) || std::strstr(buffer, "\\u0000"))
+        return error(request, "invalid_json_string", "400 Bad Request");
+    cJSON *body = received ? cJSON_ParseWithLengthOpts(buffer, received + 1, nullptr, true) : cJSON_CreateObject();
+    if (!cJSON_IsObject(body)) { cJSON_Delete(body); return error(request, "invalid_json", "400 Bad Request"); }
+    cJSON *response = nullptr;
+    const char *failure = monitor_service::action(request->uri, body, response);
+    cJSON_Delete(body);
+    if (failure) {
+        cJSON_Delete(response);
+        const char *status = std::strcmp(failure, "not_found") == 0 ? "404 Not Found" :
+            std::strncmp(failure, "invalid_", 8) == 0 ? "400 Bad Request" :
+            (std::strstr(failure, "storage") || std::strstr(failure, "unavailable") ||
+             std::strcmp(failure, "out_of_memory") == 0) ? "503 Service Unavailable" : "409 Conflict";
+        return error(request, failure, status);
+    }
+    return send_json(request, response, "202 Accepted");
+}
+bool route(const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *)) {
+    httpd_uri_t definition{}; definition.uri = uri; definition.method = method; definition.handler = handler;
+    return httpd_register_uri_handler(server, &definition) == ESP_OK;
+}
+}  // namespace
+bool initialize() {
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.stack_size = 8192;
+    config.max_uri_handlers = 8;
+    config.max_open_sockets = 5;
+    config.lru_purge_enable = true;
+    config.recv_wait_timeout = config.send_wait_timeout = 2;
+    config.uri_match_fn = httpd_uri_match_wildcard;
+    if (httpd_start(&server, &config) != ESP_OK) { ESP_LOGE("http", "HTTP server could not start"); return false; }
+    if (!route("/", HTTP_GET, asset) || !route("/app.js", HTTP_GET, asset) || !route("/style.css", HTTP_GET, asset) ||
+        !route("/api/*", HTTP_GET, api_get) || !route("/api/*", HTTP_POST, api_post)) {
+        httpd_stop(server); server = nullptr; ESP_LOGE("http", "Cannot register HTTP routes"); return false;
+    }
+    ESP_LOGI("http", "Monitor ready on port 80; open the Wi-Fi IP in a browser");
+    return true;
+}
+}  // namespace web_server

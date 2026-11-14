@@ -2,9 +2,11 @@
 
 ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. The agreed design targets ten registered batteries, a responsive iPhone/laptop web interface, and one-time USB Wi-Fi setup. See [the plan](docs/PLAN.md) and [architecture/verification notes](docs/NOTES.md).
 
-**Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). The next agreed step is phase 3, beginning with persistent USB serial Wi-Fi provisioning. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
+**Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). Phase 3 is underway: Wi-Fi is verified and the registry/web-monitor increment is flashed for validation. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
 
-**Phase 3 has started:** firmware 0.3.0 adds USB Wi-Fi provisioning, NVS persistence, status, and asynchronous reconnection. It was flashed to the T8 on 2026-11-14 and passed serial smoke, private Wi-Fi setup, and credential persistence through software reboot and a physical power cycle. Wi-Fi/BLE coexistence checks returned five successful telemetry reads from six attempts; one BLE connection failure recovered, and every sampled Wi-Fi status stayed connected. Failed-authentication recovery is the remaining network check; its local helper is ready and all 51 host tests pass. Battery registration and the HTTP page remain to be implemented.
+**Current firmware: 0.3.1.** The T8 now serves an embedded HTTP monitor with cached overview/details, scan/add, editable battery names, refresh, and removal, using a persistent ten-battery registry and one BLE worker. It builds, flashes, and passes serial smoke checks; native five/ten-battery policy fixtures and all 51 Python host tests pass. HTTP integration and browser/standalone acceptance checks are in progress. The agent's Windows environment blocks direct LAN sockets, so the manual HTTP checker below is needed for device-side web validation.
+
+Wi-Fi setup, credential persistence through software reboot and physical power loss, and recovery from rejected credentials were verified on 0.3.0 before this increment. Wi-Fi/BLE coexistence yielded five successful telemetry reads from six attempts; one BLE connection failure recovered, and all sampled Wi-Fi/serial checks passed. MQTT, OTA, and later boards remain future phases.
 
 **Phase 1 is complete and verified on the TTGO T8 v1.8.** Firmware 0.1.0 builds with ESP-IDF v5.5.6, flashes through COM4, and passes ping/pong, malformed-input recovery, software reboot, serial-port reopen, and a repeat after physically unplugging/reconnecting USB. Wi-Fi, BLE, and the web monitor follow in later phases.
 
@@ -79,9 +81,9 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "./tools/setup-hos
 
 This creates `.tools/venv` and installs esptool 5.1.0 and pyserial 3.5 there. The first successful installation records all resolved dependency versions in `tools/host-requirements.lock.txt`; commit it after validation. Later setup runs install from that lock. No global Python packages or environment activation are needed. The image lock and dependency lock are intentionally tracked once generated; build output and the virtual environment are ignored by Git.
 
-### Configure Wi-Fi through USB (0.3.0 sources; hardware validation pending)
+### Configure Wi-Fi through USB
 
-After a successful 0.3.0 build and flash, run this helper in an interactive terminal:
+After flashing, run this helper in an interactive terminal:
 
 ```powershell
 ./.tools/venv/Scripts/python.exe ./tools/wifi.py setup --port COM4
@@ -98,7 +100,7 @@ Saved credentials survive reboot and ordinary flashing with the current partitio
 ./.tools/venv/Scripts/python.exe ./tools/wifi.py forget --port COM4
 ```
 
-Status shows availability/configuration, connection state, IP, disconnect reason, and retry delay. The firmware's raw `wifi status` also includes SSID, never the password. `forget` explicitly removes the saved network and stops Wi-Fi; it does not erase the battery registry or other NVS namespaces. Close any other serial monitor before using the helper. No web server is present in this first phase-3 increment.
+Status shows availability/configuration, connection state, IP, disconnect reason, and retry delay. The firmware's raw `wifi status` also includes SSID, never the password. `forget` explicitly removes the saved network and stops Wi-Fi; it does not erase the battery registry or other NVS namespaces. Close any other serial monitor before using the helper. Firmware 0.3.1 serves the HTTP monitor once Wi-Fi connects.
 
 To check recovery from rejected credentials on an already connected device:
 
@@ -107,6 +109,35 @@ To check recovery from rejected credentials on an already connected device:
 ```
 
 Enter the current working password at the hidden prompt. The helper uses the already connected SSID, verifies the supplied password, saves a generated wrong password, and checks for an authentication/handshake failure while testing serial replies. It then restores the verified working credentials, including after a timeout, command failure, or Ctrl+C, and waits for reconnection. It prints only public diagnostics/status and saves no raw serial transcript. A missing access point alone cannot pass the authentication check. Keep the device powered and the helper running; after an abrupt process/power loss, rerun `setup` if needed. A typo in the initial password stops verification and also requires correcting it with `setup`.
+
+### Use the web monitor
+
+Open `http://<device-ip>/` on the trusted LAN, using the IP reported by the Wi-Fi helper or serial log. No monitor password or internet connection is required. The page, script, and styles are stored in the firmware; there is no frontend build step or CDN.
+
+- Choose **Add battery** to scan. Close Redodo and disconnect its phone Bluetooth connection before querying a battery. Select a device you own, enter a friendly name and optional app serial suffix, then save. Batdog validates a telemetry read before persisting registration; a failed validation appears in Recent activity.
+- The overview shows cached SOC, voltage/current, Charging/Discharging/Idle, sample age, and read errors. Opening the page refreshes missing/failed readings or samples older than 30 seconds. **Refresh all** and per-battery **Refresh** read asynchronously; repeated requests share an active job.
+- Select a battery name for details. Rename/remove affect this monitor's registry, not BMS settings. Names and identities survive reboot and ordinary updates. Telemetry stays in RAM and is Unknown after reboot until read.
+- Read failures retain the last valid sample with an error and stale indication. Samples older than 60 seconds also show stale; a failed read never becomes a fresh zero/Idle sample. Idle uses a 0.05 A current deadband. Capacity/health/temperature-slot/raw-flag interpretations remain provisional, as explained in the detail view.
+
+Only one BLE operation runs at a time. A transient connection failure gets one delayed retry, after which its error stays visible and other batteries proceed. Phones and other readers can occupy a battery's BLE connection; keep Redodo disconnected while using Refresh.
+
+Manual HTTP validation (requires LAN access from your normal terminal):
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/check_http.py --url "http://<device-ip>"
+```
+
+The checker verifies embedded assets against this checkout, cached state/details, malformed-request handling, scan deduplication, and response times while scanning. It scans advertisements but does not register, rename, remove, or query batteries. Dated results are saved under `build/ttgo-t8/http-check-*.json`. A socket permission error from the agent shell is not a device HTTP result; run the command from your normal terminal.
+
+Optional browser fixture checks use installed Node 24+ and Microsoft Edge, without npm packages:
+
+```powershell
+node tests/web_smoke.mjs
+```
+
+This uses a loopback fixture server and separate ignored browser profile for empty/five/ten-battery views, activity/stale/error display, details/add/rename/remove, and mobile overflow. Results/screenshots go to `build/web-tests/`. Browser execution has not yet passed in the agent's restricted Windows context because the headless renderer cannot start; run it from your normal terminal. Real iPhone Safari and standalone-power checks remain separate from simulated browser/fixture checks.
+
+The JSON API exposes `GET /api/state` and `GET /api/batteries/<id>`. Actions use `POST /api/scan`, `/api/register`, `/api/refresh`, or `/api/batteries/<id>/{refresh,rename,remove}` with JSON and `X-Batdog-Request: 1`. Mutations return promptly with an operation identifier (or saved acknowledgement); poll `/api/state` for queued/running/done/error. Registration requires the last completed `scan_generation`, address/type, name, and optional `app_suffix`. No Wi-Fi password/configuration or BMS control endpoint is exposed.
 
 ### Identify and flash the T8
 

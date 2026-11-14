@@ -49,8 +49,14 @@ struct Device {
     size_t service_count = 0;
 };
 
-enum class Kind { Scan, Read };
-struct Operation { Kind kind; unsigned index; };
+enum class Kind { Scan, Read, AddressRead };
+struct Operation {
+    Kind kind;
+    unsigned index;
+    battery::Discovery device{};
+    battery::Completion callback = nullptr;
+    void *context = nullptr;
+};
 EventGroupHandle_t events = nullptr;
 SemaphoreHandle_t rx_mutex = nullptr;
 QueueHandle_t operations = nullptr;
@@ -419,7 +425,7 @@ bool disconnect() {
     return connection.load() == BLE_HS_CONN_HANDLE_NONE;
 }
 
-const char *query(const Device &device) {
+const char *query(const Device &device, redodo::Sample &sample) {
     char address[18];
     address_text(device.address, address, sizeof(address));
     ESP_LOGI(kTag, "Connecting to %s type=%u name=%s", address, device.address.type, device.name);
@@ -488,7 +494,6 @@ const char *query(const Device &device) {
     cJSON_AddNumberToObject(raw, "discarded_bytes", discarded);
     json_line("ble_frame", raw);
 
-    redodo::Sample sample;
     const char *error = nullptr;
     if (!redodo::decode_rg24(frame, sample, error)) return error;
     auto *json = cJSON_CreateObject();
@@ -521,6 +526,8 @@ void worker(void *) {
     while (true) {
         if (xQueueReceive(operations, &operation, portMAX_DELAY) != pdTRUE) continue;
         const int64_t started = esp_timer_get_time();
+        battery::Result completion;
+        completion.scan = operation.kind == Kind::Scan;
         generation.fetch_add(1);
         xEventGroupClearBits(events, kDone | kDisconnected | kFrame);
         const char *error = nullptr;
@@ -528,12 +535,34 @@ void worker(void *) {
             error = "ble_not_synced";
         } else if (operation.kind == Kind::Scan) {
             error = run_scan();
+            if (!error) {
+                completion.device_count = device_count;
+                for (size_t i = 0; i < device_count; ++i) {
+                    auto &out = completion.devices[i];
+                    const auto &source = devices[i];
+                    for (size_t j = 0; j < 6; ++j) out.address.bytes[j] = source.address.val[5 - j];
+                    out.address.type = source.address.type;
+                    std::memcpy(out.name, source.name, sizeof(out.name));
+                    out.rssi = source.rssi;
+                    out.candidate = source.candidate;
+                    out.connectable = source.connectable;
+                    out.manufacturer = source.manufacturer;
+                }
+            }
+        } else if (operation.kind == Kind::AddressRead) {
+            Device target{};
+            target.address.type = operation.device.address.type;
+            for (size_t j = 0; j < 6; ++j) target.address.val[5 - j] = operation.device.address.bytes[j];
+            std::memcpy(target.name, operation.device.name, sizeof(target.name));
+            error = query(target, completion.sample);
+            completion.has_sample = !error;
         } else if (operation.index == 0 || operation.index > device_count) {
             error = "scan_index_not_found";
         } else if (!devices[operation.index - 1].candidate || !devices[operation.index - 1].connectable) {
             error = "not_a_connectable_battery_candidate";
         } else {
-            error = query(devices[operation.index - 1]);
+            error = query(devices[operation.index - 1], completion.sample);
+            completion.has_sample = !error;
         }
         if (!disconnect()) {
             faulted = true;
@@ -553,15 +582,22 @@ void worker(void *) {
             std::fflush(stdout);
         }
         busy = false;
+        completion.error = error;
+        completion.duration_ms = (esp_timer_get_time() - started) / 1000;
+        if (operation.callback) operation.callback(completion, operation.context);
     }
 }
 
-const char *submit(Kind kind, unsigned index) {
+const char *submit(Kind kind, unsigned index, battery::Completion callback = nullptr,
+                   void *context = nullptr, const battery::Discovery *device = nullptr) {
     if (!initialized.load()) return "error ble_unavailable";
     if (faulted.load()) return "error ble_cleanup_fault_reboot_required";
     bool expected = false;
     if (!busy.compare_exchange_strong(expected, true)) return "error ble_busy";
-    const Operation operation{kind, index};
+    Operation operation{kind, index};
+    operation.callback = callback;
+    operation.context = context;
+    if (device) operation.device = *device;
     if (xQueueSend(operations, &operation, 0) != pdTRUE) {
         busy = false;
         return "error ble_queue_full";
@@ -590,7 +626,7 @@ bool initialize() {
     }
     ble_hs_cfg.reset_cb = host_reset;
     ble_hs_cfg.sync_cb = host_sync;
-    if (xTaskCreate(worker, "battery_worker", 8192, nullptr, 5, nullptr) != pdPASS) {
+    if (xTaskCreate(worker, "battery_worker", 10240, nullptr, 5, nullptr) != pdPASS) {
         ESP_LOGE(kTag, "Cannot create battery worker");
         nimble_port_deinit();
         return false;
@@ -602,6 +638,12 @@ bool initialize() {
 
 const char *scan() { return submit(Kind::Scan, 0); }
 const char *read(unsigned index) { return submit(Kind::Read, index); }
+const char *scan(battery::Completion callback, void *context) { return submit(Kind::Scan, 0, callback, context); }
+const char *read_address(const battery::Discovery &device, battery::Completion callback, void *context) {
+    return submit(Kind::AddressRead, 0, callback, context, &device);
+}
+bool is_busy() { return busy.load(); }
+bool is_faulted() { return faulted.load(); }
 void status() {
     std::printf("ble_status initialized=%d synced=%d busy=%d faulted=%d\n", initialized.load(),
                 events ? !!(xEventGroupGetBits(events) & kSynced) : false, busy.load(), faulted.load());
