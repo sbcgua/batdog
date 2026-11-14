@@ -109,19 +109,72 @@ def wait_connected(session: SerialSession, timeout: float) -> dict:
         time.sleep(0.5)
 
 
+def check_recovery(session: SerialSession, password: str, timeout: float) -> dict:
+    """Exercise rejected credentials and restore verified working credentials."""
+    initial = status(session)
+    ssid = initial.get("ssid")
+    if initial.get("state") != "connected" or not isinstance(ssid, str) or not ssid:
+        raise WifiError("Recovery check requires an already connected ESP32")
+    validate_credentials(ssid, password)
+    # Verify the supplied password before deliberately interrupting connectivity.
+    # A typo can itself disconnect the device; the user can always rerun setup.
+    print("Verifying the supplied working password...", flush=True)
+    configure(session, ssid, password)
+    if wait_connected(session, timeout).get("state") != "connected":
+        raise WifiError("Working password could not be verified; rerun setup with the correct password")
+    wrong_password = "Batdog-check-" + secrets.token_hex(16)
+    if wrong_password == password:
+        wrong_password += "x"
+    probes = 0
+    try:
+        print("Testing a generated wrong password; only this ESP32 disconnects temporarily...", flush=True)
+        configure(session, ssid, wrong_password)
+        deadline = time.monotonic() + timeout
+        while True:
+            current = status(session)
+            token = "wifi-check-" + secrets.token_hex(6)
+            session.request(f"ping {token}", f"pong {token}")
+            probes += 1
+            # ESP-IDF v5.5.6: 15=4-way handshake timeout, 202=auth failure,
+            # 204=handshake timeout. Other failures do not establish this check.
+            if current.get("state") != "connected" and current.get("disconnect_reason") in (15, 202, 204):
+                print(f"Authentication failure observed: reason={current['disconnect_reason']}; "
+                      f"serial checks passed={probes}.", flush=True)
+                break
+            if time.monotonic() >= deadline:
+                raise WifiError("An authentication failure was not observed within the check window")
+            time.sleep(0.5)
+    finally:
+        # Also restore after rejection, timeout, partial application, or Ctrl+C.
+        # Do not record raw RX/TX or include either password in diagnostics.
+        print("Restoring the verified working credentials...", flush=True)
+        configure(session, ssid, password)
+        restored = wait_connected(session, timeout)
+        if restored.get("state") != "connected":
+            raise WifiError("Working credentials were saved but reconnection is pending; inspect status or rerun setup")
+        print("Working Wi-Fi connection restored.", flush=True)
+    print("PASS: authentication failure, serial responsiveness, and credential replacement recovery.", flush=True)
+    return restored
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("setup", "status", "forget"))
+    parser.add_argument("command", choices=("setup", "status", "forget", "check-recovery"))
     parser.add_argument("--port", default="COM4")
-    parser.add_argument("--wait", type=float, default=30, help="Connection wait after setup, 0–120 seconds")
+    parser.add_argument("--wait", type=float, default=30, help="Connection/check wait, 0–120 seconds")
     args = parser.parse_args(argv)
     if not 0 <= args.wait <= 120:
         parser.error("wait must be 0–120 seconds")
+    if args.command == "check-recovery" and args.wait < 1:
+        parser.error("check-recovery requires wait of at least one second")
     try:
         if args.command == "setup":
             ssid = input("Wi-Fi SSID: ")
             password = hidden_password()
             validate_credentials(ssid, password)
+        elif args.command == "check-recovery":
+            print("Enter the current working Wi-Fi password. This check temporarily replaces this ESP32's credentials.", flush=True)
+            password = hidden_password()
         with open_serial(args.port) as connection:
             session = SerialSession(connection, PrivateTranscript())
             synchronize(session)
@@ -130,6 +183,9 @@ def main(argv=None) -> int:
                 del password
                 print("Wi-Fi credentials saved. Waiting for a connection...", flush=True)
                 current = wait_connected(session, args.wait)
+            elif args.command == "check-recovery":
+                current = check_recovery(session, password, args.wait)
+                del password
             elif args.command == "forget":
                 forget(session)
                 print("Saved Wi-Fi configuration removed.", flush=True)

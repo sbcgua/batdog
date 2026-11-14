@@ -1,6 +1,6 @@
 # Batdog firmware plan
 
-Status, 2026-10-22: phase 1 complete; phase 2 firmware 0.2.1 is flashed and has read all four known batteries. SOC/voltage app comparison and negative-current discharge checks passed on the earlier tested packs; other provisional fields remain under validation. The first phase-3 increment, 0.3.0 USB Wi-Fi provisioning/persistence, now builds successfully through the agent's SSH builder. All 44 host tests and native C++ protocol tests pass. Flashing and Wi-Fi hardware checks are next, followed by battery registration and HTTP. See README.md for the preferred SSH build commands and WSLC.md for recovery.
+Status, 2026-11-14: phase 1 complete; phase 2 established telemetry from all four known batteries. SOC/voltage app comparison and negative-current discharge checks passed on the earlier tested packs; other provisional fields remain under validation. The first phase-3 increment, 0.3.0 USB Wi-Fi provisioning/persistence, builds through the agent's SSH builder and is flashed on the T8. Serial smoke, private Wi-Fi setup, software-reboot persistence, and physical power-loss persistence pass. BLE/Wi-Fi coexistence yielded five successful reads from six attempts with recovery after one connection failure and all sampled Wi-Fi/serial checks passing. All 51 host tests pass. A private local helper is ready for the remaining failed-authentication recovery check, followed by battery registration and HTTP. See README.md for the preferred SSH build commands and WSLC.md for recovery.
 
 ## Requested outcome
 

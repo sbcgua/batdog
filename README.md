@@ -4,7 +4,7 @@ ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. Th
 
 **Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). The next agreed step is phase 3, beginning with persistent USB serial Wi-Fi provisioning. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
 
-**Phase 3 has started:** firmware 0.3.0 adds USB Wi-Fi provisioning, NVS persistence, status, and asynchronous reconnection. Its first agent-run SSH build passed on 2026-10-22, including protocol tests and image validation; all 44 host tests pass. Flashing and real Wi-Fi validation are pending; the board still runs verified 0.2.1. Battery registration and the HTTP page are the next parts of this phase.
+**Phase 3 has started:** firmware 0.3.0 adds USB Wi-Fi provisioning, NVS persistence, status, and asynchronous reconnection. It was flashed to the T8 on 2026-11-14 and passed serial smoke, private Wi-Fi setup, and credential persistence through software reboot and a physical power cycle. Wi-Fi/BLE coexistence checks returned five successful telemetry reads from six attempts; one BLE connection failure recovered, and every sampled Wi-Fi status stayed connected. Failed-authentication recovery is the remaining network check; its local helper is ready and all 51 host tests pass. Battery registration and the HTTP page remain to be implemented.
 
 **Phase 1 is complete and verified on the TTGO T8 v1.8.** Firmware 0.1.0 builds with ESP-IDF v5.5.6, flashes through COM4, and passes ping/pong, malformed-input recovery, software reboot, serial-port reopen, and a repeat after physically unplugging/reconnecting USB. Wi-Fi, BLE, and the web monitor follow in later phases.
 
@@ -99,6 +99,14 @@ Saved credentials survive reboot and ordinary flashing with the current partitio
 ```
 
 Status shows availability/configuration, connection state, IP, disconnect reason, and retry delay. The firmware's raw `wifi status` also includes SSID, never the password. `forget` explicitly removes the saved network and stops Wi-Fi; it does not erase the battery registry or other NVS namespaces. Close any other serial monitor before using the helper. No web server is present in this first phase-3 increment.
+
+To check recovery from rejected credentials on an already connected device:
+
+```powershell
+./.tools/venv/Scripts/python.exe ./tools/wifi.py check-recovery --port COM4 --wait 60
+```
+
+Enter the current working password at the hidden prompt. The helper uses the already connected SSID, verifies the supplied password, saves a generated wrong password, and checks for an authentication/handshake failure while testing serial replies. It then restores the verified working credentials, including after a timeout, command failure, or Ctrl+C, and waits for reconnection. It prints only public diagnostics/status and saves no raw serial transcript. A missing access point alone cannot pass the authentication check. Keep the device powered and the helper running; after an abrupt process/power loss, rerun `setup` if needed. A typo in the initial password stops verification and also requires correcting it with `setup`.
 
 ### Identify and flash the T8
 

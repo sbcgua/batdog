@@ -5,7 +5,7 @@ import getpass
 import io
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import warnings
 
 from tools import wifi
@@ -137,6 +137,83 @@ class WifiTests(unittest.TestCase):
              contextlib.redirect_stderr(output):
             self.assertEqual(wifi.main(["status"]), 1)
         self.assertNotIn("a-secret", output.getvalue())
+
+
+class RecoveryTests(unittest.TestCase):
+    password = "VerifiedSecret-123"
+    connected = {"state": "connected", "ssid": "private-network", "configured": True, "ip": "192.0.2.1"}
+
+    def run_check(self, *, statuses, waits=None, configure_effect=None, interrupted=None):
+        output = io.StringIO()
+        session = Mock()
+        with patch.object(wifi, "status", side_effect=statuses), \
+                patch.object(wifi, "configure", side_effect=configure_effect) as configure, \
+                patch.object(wifi, "wait_connected", side_effect=waits or [self.connected, self.connected]), \
+                patch.object(wifi.time, "monotonic", side_effect=[0, 31]), \
+                contextlib.redirect_stdout(output):
+            if interrupted:
+                with self.assertRaises(interrupted):
+                    wifi.check_recovery(session, self.password, 30)
+                current = None
+            else:
+                current = wifi.check_recovery(session, self.password, 30)
+        calls = configure.call_args_list
+        self.assertNotIn(self.password, output.getvalue())
+        self.assertNotIn(self.connected['ssid'], output.getvalue())
+        if len(calls) >= 2:
+            self.assertNotIn(calls[1].args[2], output.getvalue())
+        return current, calls, session, output.getvalue()
+
+    def test_authentication_failure_restores_verified_password_and_checks_serial(self):
+        current, calls, session, output = self.run_check(
+            statuses=[self.connected, {"state": "retrying", "disconnect_reason": 202}])
+        self.assertEqual(current, self.connected)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0].args[2], self.password)
+        self.assertNotEqual(calls[1].args[2], self.password)
+        self.assertEqual(calls[2].args[2], self.password)
+        session.request.assert_called_once()
+        self.assertIn("PASS:", output)
+
+    def test_partial_bad_configuration_failure_still_restores(self):
+        _, calls, _, output = self.run_check(statuses=[self.connected],
+            configure_effect=[None, wifi.WifiError("partial application"), None], interrupted=wifi.WifiError)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[-1].args[2], self.password)
+        self.assertIn("Working Wi-Fi connection restored", output)
+        self.assertNotIn("PASS:", output)
+
+    def test_no_access_point_is_not_reported_as_authentication_failure(self):
+        _, calls, _, output = self.run_check(statuses=[self.connected,
+            {"state": "retrying", "disconnect_reason": 201}], interrupted=wifi.WifiError)
+        self.assertEqual(calls[-1].args[2], self.password)
+        self.assertIn("Working Wi-Fi connection restored", output)
+        self.assertNotIn("PASS:", output)
+
+    def test_ctrl_c_during_wrong_password_check_restores_before_exit(self):
+        _, calls, _, output = self.run_check(statuses=[self.connected, KeyboardInterrupt()],
+                                             interrupted=KeyboardInterrupt)
+        self.assertEqual(calls[-1].args[2], self.password)
+        self.assertIn("Working Wi-Fi connection restored", output)
+
+    def test_initially_disconnected_device_is_not_reconfigured(self):
+        _, calls, _, _ = self.run_check(statuses=[{"state": "retrying"}], interrupted=wifi.WifiError)
+        self.assertFalse(calls)
+
+    def test_unverified_working_password_prevents_deliberate_bad_password_test(self):
+        _, calls, _, output = self.run_check(statuses=[self.connected],
+            waits=[{"state": "retrying"}], interrupted=wifi.WifiError)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].args[2], self.password)
+        self.assertNotIn("Testing a generated wrong password", output)
+
+    def test_restore_timeout_cannot_report_pass(self):
+        _, calls, _, output = self.run_check(statuses=[self.connected,
+            {"state": "retrying", "disconnect_reason": 204}],
+            waits=[self.connected, {"state": "retrying"}], interrupted=wifi.WifiError)
+        self.assertEqual(calls[-1].args[2], self.password)
+        self.assertNotIn("PASS:", output)
+        self.assertNotIn("Working Wi-Fi connection restored", output)
 
 
 if __name__ == "__main__":
