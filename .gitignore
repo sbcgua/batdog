@@ -6,3 +6,5 @@
 __pycache__/
 *.pyc
 /docs/batteries.local.txt
+/security-audit.md
+/docs/other-prompts.md

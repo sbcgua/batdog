@@ -1,8 +1,9 @@
-
+# Prompt drafts
 
 I want you to create a firmware for esp32 to monitor redodo bluetooth batteries (12.8v, 100Ah, RG24 model). Before starting let's discuss the design and create the plan.
 
 Functional requirement:
+
 - the firmware should expose simple HTTP server, that:
   - shows the overview, listing connected batteries with their charge state
   - the charge state should ideally be showed on load, but if polling the batteries takes time, it could be a button "Refresh" that polls the batteries and update charge states on the page
@@ -18,6 +19,7 @@ Functional requirement:
 3) Development environment. Also suggest what dev environment would be more efficient. You're current in Windows 11. Options are: use Arduino IDE, Use platform IO, use ESP IDF installation on this machine or in a docker container. Let's discuss this as nothing of that is installed right now. My preference would be to keep the dev environment easily recreatable.
 
 Other notes:
+
 - ESP32 TTGO T8 v1.8 is now connected to COM4
 - I would like that as the first stage of the plan would be some kind of quick test to flash something like ping/pong on the ESP32 and test if you can read the serial for debug
 - In general, the debug output on serial should be infromative and clear, to see the state and issues
@@ -26,6 +28,5 @@ Other notes:
 - the app should support at least 10 batteries (although now just 5 are available)
 - the pages will be oped with iphone and with a regular laptop browser
 - the device will live in a home network, so the pages should not be protected by passwords (except the OTA update)
-
 
 Anyway let's discuss and plan this first. Ask me any additional questions until we reach the common understanding. The result of the final deisgn and decisions should be saved as `docs/PLAN.md`.
