@@ -1,28 +1,29 @@
 # Batdog firmware plan
 
-**User planning constraint, 2026-11-14:** hold before the M5Stack Pico target phase. The user will supply a plan change. Continue T8 phase-3 validation, but do not start Pico wiring, target work, flashing, or rollout until the revised plan is provided.
+**Revised roadmap, 2026-11-15:** continue on the existing TTGO T8. Next: a dependency-free Node.js device simulator and interactive UI/UX refinement; then authenticated OTA; then configurable periodic monitoring. MQTT/Home Assistant integration is a separate decision after discussing its usefulness. Hardware selection and ports move to the end. Stamp Pico is no longer the mandatory next target; the user now owns an M5Stamp C3 and is also considering a LILYGO T-Display. No implementation or flashing is part of this planning revision.
 
-Status, 2026-11-14: the T8 functional checkpoint is validated on firmware 0.3.2. Two real batteries pass scan/register/read/Refresh all/details/rename/remove/re-add, registry persistence through software restart and power loss, and standalone operation in iPhone Safari. Automatic connection retry recovery, Wi-Fi provisioning/recovery, and the full HTTP checker pass. All 53 Python host tests, three native C++ suites, and the user-run empty/five/ten-battery browser fixture suite pass, with desktop/mobile screenshots reviewed. The larger browser tests use synthetic fixtures; physical ten-pack radio behavior is not claimed. Real final-failure/stale rendering across BLE/HTTP, sustained reliability, and provisional protocol fields remain broader verification gaps. Hold before the Pico phase for the user's revised plan; do not advance to another target or OTA automatically. See RESUME.md for the handoff and evidence.
+Status: the T8 functional checkpoint is validated on firmware 0.3.2. Two real batteries pass scan/register/read/Refresh all/details/rename/remove/re-add, registry persistence through software restart and power loss, and standalone operation in iPhone Safari. Automatic connection retry recovery, Wi-Fi provisioning/recovery, and the full HTTP checker pass. All 53 Python host tests, three native C++ suites, and the user-run empty/five/ten-battery browser fixture suite pass, with desktop/mobile screenshots reviewed. The larger browser tests use synthetic fixtures; physical ten-pack radio behavior is not claimed. Real final-failure/stale rendering across BLE/HTTP, sustained reliability, and provisional protocol fields remain broader verification gaps. See RESUME.md for evidence and [UI_DEV.md](UI_DEV.md) for the next agent's self-contained brief.
 
 ## Requested outcome
 
 2026-10-20 update: all four known batteries were rediscovered; the preferred pair, including the nominal 50 Ah model, each passed three reads on 0.2.1. The later user-led WSLC investigation established a restricted loopback SSH builder, verified by the main agent with a real 0.3.0 build on 2026-10-22. Direct agent wslc access remains denied; autonomous builds use SSH without changing sandbox settings.
 
-Resume checkpoint: the user agreed to the phase-3 sequence (persistent USB Wi-Fi setup, battery registry, web UI, and bounded connection recovery), then requested a break before implementation. Start with Wi-Fi credential persistence and reconnect after power loss. See [RESUME.md](RESUME.md) for the current handoff. Outstanding protocol-field checks remain explicit and can continue alongside phase 3; do not restart completed design/build/serial work.
+Phases 1-3 have reached the validated T8 checkpoint above. Do not repeat setup/protocol/web implementation or start hardware rollout. Outstanding protocol-field checks remain explicit and can continue during later T8 verification.
 
 Monitor Redodo Bluetooth batteries described by the user as 12.8 V, 100 Ah, RG24. Serve a small local HTTP interface that lists registered batteries and their state of charge, discovers and adds batteries, refreshes readings, and shows all supported attributes for an individual battery. Design the monitoring layer to support periodic polling and MQTT publishing later.
 
-Initial hardware: TTGO T8 v1.8 on COM4. Subsequent hardware: M5Stack Stamp Pico v1.0, identified by the user during discussion. Future hardware: an M5Stack ESP32-C3 board, not yet owned.
+Current hardware: TTGO T8 v1.8, last confirmed COM4 (enumerate ports before device actions). Later candidates: owned M5Stamp C3, a LILYGO T-Display with button-triggered battery summaries, and optionally the owned Stamp Pico. Exact T-Display variant and final target order are undecided.
 
 Confirmed scale and clients: support at least five registered batteries, with a design and validation target of ten. The web interface must work on iPhone Safari and regular laptop browsers with responsive layouts and touch-friendly controls. The user currently reads the batteries with the Redodo iPhone app. One reported battery serial prefix is `BDR12100-BNN-B6Q...`; this is not a verified BLE name or address.
 
 ## Confirmed decisions
 
-- C++ application using ESP-IDF, with container builds and isolated native Windows USB tools. No Docker Desktop. The user installed WSL/wslc and rebooted; both report 3.0.3.0. The user confirmed `wslc run --rm hello-world` succeeds in a normal terminal. Use `wslc` as the intended runtime, subject to ESP-IDF image/build verification and resolving agent command access.
+- C++ application using ESP-IDF, with verified pinned container builds and isolated native Windows USB tools. No Docker Desktop. WSL/wslc works in the user's normal terminal; the agent builds through the restricted loopback SSH builder because direct wslc remains denied. See WSLC.md for lifecycle/authorization and README for current commands.
 - Trusted-LAN HTTP monitoring without a login.
 - USB serial Wi-Fi provisioning is preferred. No setup hotspot in the initial scope. A local credentials file is acceptable to the user as an alternative, but serial provisioning is the recommendation.
-- OTA is a separate phase after the main monitoring functionality works; updates use USB until then.
-- Make the T8 work first, then roll out to Stamp Pico. The user has the required USB-to-TTL programmer for the Pico.
+- Core monitoring now works. Refine the UI first, then add authenticated OTA on the T8 before periodic monitoring. Updates use USB until an OTA-capable baseline is installed and validated.
+- Defer all new hardware work to the end. The user owns M5Stamp C3 and Stamp Pico, with a USB-to-TTL programmer for Pico. Supporting several boards remains possible; Pico is optional.
+- Use a one-file, dependency-free Node.js development server serving the actual firmware web assets. Four synthetic batteries are discoverable; start with an empty registry on every server restart (confirmed by the user). No persistence.
 - At least five registered batteries, design target ten, with iPhone and laptop browser support.
 - The overview must show battery activity: Charging, Discharging, or Idle, derived from valid signed current. Unknown/unavailable and stale readings must be explicit. Keep activity separate from whether BLE is connected or a charge/discharge switch is enabled.
 
@@ -40,15 +41,15 @@ Confirmed scale and clients: support at least five registered batteries, with a 
 | Wi-Fi | One-time USB serial setup; credentials in NVS; automatic reconnect after reboot |
 | HTTP access | Trusted LAN, no login for monitoring; no Wi-Fi credential endpoint |
 | Build/debug | Pinned ESP-IDF container via wslc; native Windows flash/serial tools |
-| Later work | Pico rollout after T8; authenticated OTA after core monitoring; periodic polling/MQTT and C3 later |
+| Next work | Node.js device simulator and UI refinement, authenticated OTA, periodic monitoring, optional integration, then hardware |
 
 The table summarizes the recommended implementation of the confirmed requirements. Read latency, protocol details, and precise memory limits require hardware measurements rather than further up-front user decisions.
 
 ## Proposed technology
 
-- Confirmed C++/ESP-IDF; proposed ESP-NimBLE BLE host, built-in HTTP server, and NVS configuration storage.
+- Implemented C++/ESP-IDF v5.5.6, ESP-NimBLE BLE host, built-in HTTP server, and NVS configuration storage.
 - Build in the official ESP-IDF container image pinned to a supported release and image digest; flash and communicate with COM4 through a small isolated Windows Python environment with pinned esptool/serial dependencies. Full native ESP-IDF installation and Docker Desktop are unnecessary for this workflow.
-- Intended runtime: built-in WSL container CLI `wslc.exe`. Installed version is 3.0.3.0, verified after reboot. Still verify the pinned ESP-IDF image's entrypoint/toolchain, workspace mounting, generated artifacts visible to Windows, and a clean build once command access works. Keep runtime-specific commands in the host build wrapper rather than in firmware source.
+- Runtime: built-in WSL container CLI `wslc.exe`, version 3.0.3.0 at setup. The persistent container, pinned toolchain, workspace mounting and Windows-visible build artifacts are verified. Both agent and user should prefer the restricted SSH build helper. Keep runtime-specific commands in host wrappers rather than firmware source.
 - Fallback: Docker Engine inside a named WSL 2 Linux distribution. Invoke it from Windows through `wsl.exe -d <distro> -- docker ...`; the Windows agent does not need a Windows Docker daemon or an exposed TCP Docker API. Verify actual command access after reboot. The Windows workspace can be reached through the WSL mount path, and build artifacts must remain available to host flash tools. Do not move the project to a different filesystem without a demonstrated need; address performance if measured builds justify it.
 - Alternative: install the pinned ESP-IDF SDK/tools in a dedicated directory with its own Python environment and activate its PATH only in the development shell. Avoid changes to global Python packages and system PATH. Save a reproducible installation configuration if this option is selected.
 - Either workflow records dependency locks, target defaults, partition layout, exact SDK/tool versions, and scripted build/flash/monitor commands. Use generated flashing metadata rather than hard-coded offsets. Keep USB flashing, serial console, provisioning, and ping/pong checks on the Windows host; only one process owns COM4 at a time. A host serial helper must close the port before flashing. Container builds must not include Wi-Fi credentials.
@@ -123,13 +124,19 @@ Without credentials, remain available over serial with an explicit unconfigured 
 
 The overview and details are available over HTTP without a login on the trusted LAN. Normal scan/register/refresh operations are also proposed to use that same LAN trust boundary; firmware upload is absent from the initial version. Battery control/configuration commands are outside the monitoring scope; only allow known telemetry requests. A local build credentials file remains an optional fallback, not the normal workflow: it must be ignored by source control and would place secrets in firmware/build artifacts.
 
-## Later OTA phase
+## Authenticated OTA design direction
 
 After core monitoring works, provide an authenticated firmware-upload flow with a user-set administrator password, no shared default credential, bounded uploads, target/image validation, and an inactive application slot. Reject unauthorized uploads before accepting firmware data. Reserve two application partitions and OTA metadata from the first firmware layout, although the upload UI and endpoint are deferred.
 
 Enable ESP-IDF application rollback with a bounded local startup check. Battery availability or internet access must not be required to confirm a healthy firmware boot. Keep configuration compatible with rollback. Verify the complete build fits each application slot with useful headroom.
 
 Password authentication over plain HTTP does not provide transport confidentiality. Select the OTA transport/authentication and password recovery details when that phase begins, before exposing an upload endpoint. The user's preference for secure credential setup should guide this choice. No OTA implementation is needed to finish the initial monitor. Do not put Wi-Fi or administrator passwords in documentation or source control.
+
+Recommended starting point, pending the OTA phase's design check: authenticated HTTPS upload with a user-set administrator password, provisioned privately over USB. A local upload helper can validate a pinned device certificate without relying on a public CA; finalize browser certificate handling if browser upload is included. Keep ordinary trusted-LAN monitoring login-free. Measure TLS memory alongside Wi-Fi/BLE on the T8; stream into the inactive slot, limit concurrent uploads, and coordinate/pause BLE work as needed. Current free heap and slot headroom are encouraging measurements, not proof that a TLS configuration fits.
+
+Install the OTA-capable application and rollback-enabled bootloader once over USB. Thereafter the same container build produces an application image containing both C++ and embedded web assets; upload that image over Wi-Fi, reboot, and verify version/health. Normal updates preserve the registry and Wi-Fi configuration. Do not upload the merged serial-flash image, bootloader, or partition table through this application-update path. COM is still useful for low-level diagnostics, first provisioning/new hardware, credential/network recovery, and recovery when firmware cannot serve OTA. Add bounded credential-free network diagnostics/version/update status so routine work can proceed without an attached serial monitor. Rollback detects specified startup failures; it does not guarantee detection of every UI or BLE regression.
+
+OTA changes the device workflow, not agent permissions: this agent's current LAN sockets are blocked. Without an authorized network path, the user must run the documented local upload command just as they currently run live HTTP checks. Do not route arbitrary LAN traffic through the restricted builder.
 
 ## Delivery stages and acceptance criteria
 
@@ -139,7 +146,7 @@ Completed: ESP-IDF v5.5.6 project, UART smoke-test firmware, dual-slot 4 MB part
 
 WSL installation/reboot is complete. Agent checks: `wsl --version` and `wslc version` both report 3.0.3.0; `wsl --list --verbose` returns `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`; `wslc image list` and `wslc run --rm hello-world` return `ERROR_FILE_NOT_FOUND`. WslService/vmcompute are running. The user successfully ran the container build in a normal terminal, and the agent consumed its Windows-visible artifacts for flashing. This validates the selected container workflow while preserving the distinction that autonomous container execution from the agent remains unavailable.
 
-Resolve agent command access before autonomous build validation, or explicitly use user-run build commands while the agent prepares/reviews artifacts. Do not change runtimes or reinstall WSL merely in response to the restricted-shell failures. Docker Engine inside WSL is a fallback for a demonstrated wslc build incompatibility, not an established fix for agent access. Do not disable restrictions or install Docker Desktop as an automatic workaround.
+The direct-access failures above describe the original setup history, not an unresolved build blocker. The subsequent restricted SSH builder supports verified autonomous builds; use its probe/build commands. Do not change runtimes, reinstall WSL or weaken restrictions in response to direct-shell failures.
 
 After design agreement and runtime validation, provision isolated host USB tools, recording exact versions. Read chip identity, flash capacity, and board markings as available. Build and flash minimal firmware, before adding Wi-Fi or BLE. Verify that generated firmware and flash metadata can be consumed by native Windows tools without a network serial bridge.
 
@@ -149,7 +156,7 @@ Done when a clean build flashes to the T8 on COM4 and bidirectional serial debug
 
 ### 2. Verify one real battery's BLE protocol
 
-Implementation in progress: NimBLE with one connection, an asynchronous worker, eight-second scan with bounded/prioritized discovery cache, explicit indexed queries, GATT discovery, FFE1 notification subscription, and the single known FFE2 status request. Requesting further work while busy returns an explicit error. Structured serial captures preserve raw notifications, accepted frames, provisional decoded samples, durations, and results. The decoder is SDK-independent and its C++ tests run in the container before compiling firmware. Seventeen host-side tests pass. Firmware 0.2.1 builds, is flashed, and passes serial checks. It answers battery-initiated MTU negotiation (131 bytes), which requires compiling peripheral/GATT-server support in this SDK; the application remains a central and does not advertise. Three batteries returned valid decoded samples. Ten of thirteen attempts succeeded in 1.5–2.2 seconds; three connection-establishment failures recovered cleanly. The user confirmed SOC and rounded voltage against Redodo; known-discharge captures confirmed negative current means discharge. Positive charging, numeric current agreement with the app, and other provisional fields remain under validation. Connection reliability needs further assessment; simply adding two seconds between requests did not eliminate the failures. The inventory lives in Git-ignored `docs/batteries.local.txt`.
+Historical phase-2 checkpoint (superseded by the 0.3.2 checkpoint above): NimBLE with one connection, an asynchronous worker, eight-second scan with bounded/prioritized discovery cache, explicit indexed queries, GATT discovery, FFE1 notification subscription, and the single known FFE2 status request. Structured serial captures preserve raw notifications, accepted frames, provisional decoded samples, durations, and results. The SDK-independent decoder has native tests. Firmware 0.2.1 established battery-initiated MTU negotiation at 131 bytes, requiring peripheral/GATT-server support compiled in although the application is central/nonadvertising. Three batteries returned valid decoded samples; a fourth was subsequently verified. Ten of thirteen initial attempts succeeded in 1.5-2.2 seconds; three connection failures recovered cleanly. The app comparison and known-discharge captures confirmed SOC/rounded voltage and negative current meaning discharge. Positive charging, numeric current agreement and provisional fields remain outstanding. Phase 3 added bounded retry recovery and shared queue/store integration. The inventory lives in Git-ignored `docs/batteries.local.txt`.
 
 The official phone app is Redodo on iPhone; it does not expose a technical Bluetooth name to the user. Discover advertised names using the stage-2 ESP32 scanner rather than requiring the user to find them beforehand. Log name (or unnamed), BLE address/type, RSSI, and advertised service UUIDs. The reported serial prefix may help identify the model but must not be assumed to equal the advertised name or encode its BLE address. Establish which physical battery each device represents before registering it.
 
@@ -161,6 +168,8 @@ Done when reads are repeatable, decoded values agree within sampling differences
 
 ### 3. Persistent registration, Wi-Fi, and web UI
 
+Validated functional checkpoint reached on 0.3.2; the following criteria describe this stage's scope. Broader reliability/protocol gaps are listed above and in RESUME, rather than claimed complete.
+
 Implement USB serial Wi-Fi provisioning, persistent battery registry, responsive overview/detail views, scan/add/rename/remove, operation queue, and manual refresh. Add refresh on page load after measuring latency. Log the LAN address and optionally advertise a local hostname with mDNS. Verify credential persistence, failed-authentication recovery, and absence of password echo/logging. The trusted-LAN monitoring page needs no login; no OTA endpoint is present.
 
 Done when both nearby batteries can be registered and read, the browser remains responsive during a timeout, failed reads keep clearly dated previous data, concurrent browser refreshes do not duplicate BLE work, and configuration survives a power cycle.
@@ -169,11 +178,15 @@ Explicitly test deployment on a standalone 5 V power supply with no computer/USB
 
 Validate overview/detail/add/refresh flows on iPhone Safari and a laptop browser. Exercise registry, queue, and UI behavior with five and ten battery fixtures, including mixed success and timeout results. Keep fixture-based scale verification distinct from physical BLE validation; only the nearby real batteries can establish radio behavior and actual polling times until more hardware is available.
 
-### 4. Validate the M5Stack Pico target and finish core monitoring docs
+### 4. Node.js device simulator and interactive UI/UX refinement
 
-**On hold at the user's request.** The rollout text below is historical planning and must be revisited after the user supplies the change; completing T8 validation does not authorize starting this phase.
+Implement the brief in [UI_DEV.md](UI_DEV.md) in a separate user-led agent session. Prefer one file, `tools/dev_server.mjs`, Node built-ins only, with no npm install/framework/build step. Serve the actual `main/web/` files directly on each request so editing them and reloading previews exactly the assets later embedded in firmware.
 
-Only after core monitoring works on the T8, confirm the physical Stamp Pico and use the user's USB-to-TTL programmer for its first flash. Repeat serial, provisioning, Wi-Fi/BLE coexistence, and all web flows on that hardware. Record firmware/RAM sizes and a sustained monitoring/refresh run. Document installation, battery wake/connection steps, troubleshooting, log levels, and USB recovery. Complete these main functionality checks before beginning the OTA phase.
+Expose four discoverable synthetic batteries: Idle 100%, Idle 50%, Discharging 80%, Charging 30%. Start with zero registered batteries after every process restart; scan/add them through the real page. All registration, names, samples and job state live only in process memory, shared across tabs. Browser reload retains the process's registry; restarting the process clears it. Mirror current API bodies/statuses, asynchronous job states, scan generation, deduplication, and sample age sufficiently to exercise the actual UI. Use synthetic identities only.
+
+Default to loopback, configurable port; explicit LAN binding may support iPhone previews. No device proxy, COM, BLE, credentials, container, or firmware flash is needed. Keep layout/design decisions interactive with the user rather than preselecting a redesign here. Preserve the embedded asset path, existing API behavior and small-device budget. Optional failure/stale scenarios should remain simple and separate from the four default samples.
+
+Done when scan/add, overview, all four activity/SOC combinations, full details, refresh/progress, rename/remove, browser reload and restart reset work against the same assets; laptop and iPhone layouts are checked. Retain the existing empty/five/ten fixture coverage. Document actual startup/stop/host/port commands in README when implemented. After UI acceptance, build and verify on the T8 once; simulator results are not hardware acceptance.
 
 ### 5. Authenticated OTA after core monitoring
 
@@ -181,11 +194,33 @@ Implement the agreed authentication and transport policy, firmware upload, image
 
 Done when an authorized update works, unauthorized/invalid/wrong-target uploads fail, configuration survives, and an interrupted upload preserves the running app. Verify rollback using a controlled failed-boot test with USB recovery available.
 
-Repeat update/recovery checks on both T8 and Stamp Pico and add firmware-upload, password management, and rollback instructions to the user documentation.
+Validate first on the T8, without a Pico prerequisite. Include bounded remote diagnostics, version/boot confirmation, wrong-password attempts, truncated/oversized/wrong-target images, interrupted transfer, failed-startup rollback and preservation of names/Wi-Fi. Retain USB recovery while testing. Add manual build/upload, credential management, certificate trust and recovery instructions. Repeat on other boards only when they are selected in the final hardware phase.
 
-### Later: periodic monitoring, MQTT, and C3
+### 6. Periodic monitoring on the T8
 
-Add configurable periodic reads, MQTT configuration and publishing, freshness/availability reporting, and reconnect behavior. Select MQTT topics and payload details when the broker/consumer requirements are known. C3 gets its own build target, pin/serial settings, memory-budget checks, and physical verification; do not claim hardware support based only on compilation.
+Confirmed goals: poll without an open browser, roughly every 5-10 minutes, with a page-configurable interval; show when checks occurred; tolerate some batteries being unavailable. Proposed defaults for discussion: enabled at 5 minutes, a global interval adjustable from 1 to 60 minutes, plus Off. Persist only configuration in NVS, never every telemetry sample. Exact defaults/range are recommendations, not user-confirmed choices.
+
+Feed the existing single BLE queue; do not create a second worker. Schedule each registered battery when due, spread work sequentially, and let successful manual reads satisfy that battery's next due time. Deduplicate timer/browser requests. Bound connection retries/backoff, yield after failures, continue other batteries, and retry an unavailable one at its next due time. Prevent overlapping cycles and catch-up bursts when a scan, slow operation or OTA makes a deadline pass. After reboot read configured batteries once through the queue, then resume the interval; no history backfill.
+
+Show per battery: last attempt and its outcome, last successful sample age, pending work and next check. Distinguish a gateway that is reachable from a battery whose last read failed. Retain the last good data with error/age, never fabricate a zero or silently remove an unreachable registration. A fleet summary may report completed/total and successes/failures, without implying all samples were taken simultaneously.
+
+Replace the current fixed 60-second stale policy with one appropriate to the configured interval and bounded read grace. Keep freshness-on-page-load (currently 30 seconds) a separate policy: use scheduled due time while periodic mode is enabled so opening tabs does not force extra BLE reads every 30 seconds. Preserve current freshness/manual behavior when periodic mode is Off. A failed attempt must be visible immediately even if the previous sample is still within its expected age. Label old Charging/Discharging as last observed. Display relative ages using monotonic time; absolute timestamps require synchronized time and must explicitly remain unavailable until synchronized. Lack of internet must not stop monitoring.
+
+Done when interval/Off survives restart, reads continue without browsers, timer/manual requests share jobs, one unreachable battery cannot prevent others updating, overdue work cannot grow without bound, UI freshness matches the interval, and repeated mixed-result cycles have stable queue/memory behavior on hardware. Test five/ten policies synthetically and real radio behavior separately.
+
+### 7. Optional MQTT / Home Assistant integration decision
+
+Recommendation: deliver periodic monitoring independently, keep MQTT deferred until there is a concrete broker/consumer requirement. MQTT is not needed to display status or to integrate initially with a Home Assistant instance on the same LAN. HA can poll the existing cached JSON endpoint with its RESTful integration; identify batteries by stable ID rather than array order and expose sample age/error. HA's HTTP polling must not start a BLE query per request. This route needs some HA configuration but no MQTT broker or custom firmware protocol.
+
+MQTT becomes useful for push updates, multiple consumers, HA device/entity discovery and availability, and automations/alerts driven by new samples. It adds a broker and credential/reconnection/discovery management even on the same LAN. MQTT alone supplies neither a remote-access dashboard nor long-term history; a consumer stores/history/alerts, and off-LAN access still needs an appropriate network/service path. The existing page is local unless reached through such a path.
+
+If selected: disabled by default; publish normalized samples after successful reads and battery health/failure/age separately. Use stable gateway/battery identifiers, QoS/retention chosen for the consumer, bounded reconnect/buffers, and separate gateway Last Will availability from battery freshness. A retained old sample must never look like a new successful read. Add optional HA discovery only when its entity/topic/lifecycle contract is chosen; remove discovery records on battery removal and reannounce after broker/HA restart. Store credentials privately and never expose them in status/logs. Broker outages must not stall BLE/HTTP; test that independence before acceptance. Final topic schema, broker setup, transport and entity selection remain open.
+
+### 8. Hardware selection and optional ports (last)
+
+Revisit after the T8 UI, OTA and periodic work. Candidates: owned M5Stamp C3; LILYGO T-Display (exact model/chip/display/buttons to be selected) for quick battery statistics on button press; optional Stamp Pico. Multiple targets may be implemented, but none is mandatory yet and Pico is not the primary path.
+
+Each selected target needs its own SDK target/build defaults, serial/boot/pin configuration, memory and OTA-size checks, and physical Wi-Fi/BLE/HTTP/update verification. Do not claim support from compilation alone. Display/button code consumes the shared cached store and uses the common queue for a requested refresh; screen rendering must not block or own BLE. Decide the screen/wake/button behavior with the user once the specific board is selected. Finish per-board installation and recovery docs at that time.
 
 ## Debugging and documentation
 
@@ -197,10 +232,12 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 
 - Agent builds through the restricted SSH builder are verified; direct wslc runtime access remains denied. Container lifecycle operations still require the user's normal terminal. Preserve ignored builder state and coordinate a single build at a time.
 - All four known batteries returned telemetry without a pairing/PIN exchange; other revisions remain unverified. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
-- No additional up-front hardware question: the user has the Stamp Pico programmer. Verify the module and wiring before its rollout.
+- Hardware selection is postponed; M5Stamp C3 is now physically owned, Pico is optional, and the T-Display variant/display interaction is undecided.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.
 - OTA transport/authentication details are deliberately deferred to that later phase.
 
 ## Research references
 
 See docs/NOTES.md for official hardware/tooling references, protocol implementations, and the four-battery hardware evidence. Provisional field interpretation and later hardware targets remain under validation.
+
+Checked for this revision: [ESP-IDF v5.5.6 OTA and rollback](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-reference/system/ota.html), [Home Assistant RESTful integration](https://www.home-assistant.io/integrations/rest/), and [Home Assistant MQTT / discovery](https://www.home-assistant.io/integrations/mqtt/). These support the update and integration options; the phase order and recommended defaults above are project decisions/proposals.
