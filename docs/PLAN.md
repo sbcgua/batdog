@@ -1,6 +1,6 @@
 # Batdog firmware plan
 
-**Revised roadmap, 2026-11-15:** continue on the existing TTGO T8. Next: a dependency-free Node.js device simulator and interactive UI/UX refinement; then authenticated OTA; then configurable periodic monitoring. MQTT/Home Assistant integration is a separate decision after discussing its usefulness. Hardware selection and ports move to the end. Stamp Pico is no longer the mandatory next target; the user now owns an M5Stamp C3 and is also considering a LILYGO T-Display. No implementation or flashing is part of this planning revision.
+**Revised roadmap, 2026-11-15:** continue on the existing TTGO T8. Next: a dependency-free Node.js device simulator and interactive UI/UX refinement; then authenticated OTA; then configurable periodic monitoring. MQTT/Home Assistant integration is a separate decision after discussing its usefulness. Hardware selection and ports move to the end. Stamp Pico is no longer the mandatory next target; the user now owns an M5Stamp C3 and is also considering a LILYGO T-Display.
 
 Status: the T8 functional checkpoint is validated on firmware 0.3.2. Two real batteries pass scan/register/read/Refresh all/details/rename/remove/re-add, registry persistence through software restart and power loss, and standalone operation in iPhone Safari. Automatic connection retry recovery, Wi-Fi provisioning/recovery, and the full HTTP checker pass. All 53 Python host tests, three native C++ suites, and the user-run empty/five/ten-battery browser fixture suite pass, with desktop/mobile screenshots reviewed. The larger browser tests use synthetic fixtures; physical ten-pack radio behavior is not claimed. Real final-failure/stale rendering across BLE/HTTP, sustained reliability, and provisional protocol fields remain broader verification gaps. See RESUME.md for evidence and [UI_DEV.md](UI_DEV.md) for the next agent's self-contained brief.
 
@@ -180,7 +180,11 @@ Validate overview/detail/add/refresh flows on iPhone Safari and a laptop browser
 
 ### 4. Node.js device simulator and interactive UI/UX refinement
 
-Implement the brief in [UI_DEV.md](UI_DEV.md) in a separate user-led agent session. Prefer one file, `tools/dev_server.mjs`, Node built-ins only, with no npm install/framework/build step. Serve the actual `main/web/` files directly on each request so editing them and reloading previews exactly the assets later embedded in firmware.
+The user split this stage into two tasks: implement and verify the simulator now using an explicitly requested implementation agent; leave interactive UI/UX refinement for a separate user-led agent later. [UI_DEV.md](UI_DEV.md) is the starting context for that later session. Do not redesign the page as part of building the server.
+
+Simulator implementation is complete: `node tools/dev_server.mjs` serves the unchanged production assets at `http://127.0.0.1:8080`. The focused `node tests/dev_server_test.mjs` checks and independent existing HTTP checker pass against the simulator. See RESUME/NOTES for evidence. Interactive browser/iPhone preview and UI refinement remain pending with the user/later agent; this does not complete the entire UI phase or authorize moving to OTA.
+
+Prefer one file, `tools/dev_server.mjs`, Node built-ins only, with no npm install/framework/build step. Serve the actual `main/web/` files directly on each request so editing them and reloading previews exactly the assets later embedded in firmware.
 
 Expose four discoverable synthetic batteries: Idle 100%, Idle 50%, Discharging 80%, Charging 30%. Start with zero registered batteries after every process restart; scan/add them through the real page. All registration, names, samples and job state live only in process memory, shared across tabs. Browser reload retains the process's registry; restarting the process clears it. Mirror current API bodies/statuses, asynchronous job states, scan generation, deduplication, and sample age sufficiently to exercise the actual UI. Use synthetic identities only.
 

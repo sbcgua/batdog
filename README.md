@@ -8,13 +8,40 @@ ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. Th
 
 Wi-Fi setup, credential persistence through software reboot and physical power loss, and recovery from rejected credentials were verified on 0.3.0 before this increment. Wi-Fi/BLE coexistence yielded five successful telemetry reads from six attempts; one BLE connection failure recovered, and all sampled Wi-Fi/serial checks passed. MQTT, OTA, and later boards remain future phases.
 
-**Next UI work (planned):** [docs/UI_DEV.md](docs/UI_DEV.md) is a self-contained brief for an interactive UI agent. It specifies a single-file Node.js server with no dependencies, serving the real firmware assets and four synthetic batteries through scan/add. Each server restart starts with an empty registry; browser reload keeps process state. The server and its startup command are not implemented yet. Hardware work is postponed; M5Stamp C3 is now owned, a LILYGO T-Display is under consideration, and Stamp Pico is optional.
+**UI development:** the dependency-free [Node.js simulator](tools/dev_server.mjs) now serves the real firmware assets and four synthetic batteries through scan/add. Each server restart starts with an empty registry; browser reload keeps process state. [docs/UI_DEV.md](docs/UI_DEV.md) is the starting context for a separate interactive UI agent. The page design has not changed. Hardware work is postponed; M5Stamp C3 is now owned, a LILYGO T-Display is under consideration, and Stamp Pico is optional.
 
 **Historical phase-1 checkpoint:** firmware 0.1.0 built with ESP-IDF v5.5.6, flashed through COM4, and passed ping/pong, malformed-input recovery, software reboot, serial-port reopen, and a repeat after physically unplugging/reconnecting USB. Wi-Fi, BLE and the web monitor have since reached the 0.3.2 checkpoint above.
 
 **Historical phase-2 checkpoint:** firmware 0.2.1 passed serial smoke checks and read real telemetry from three batteries; a fourth was subsequently verified. Battery-initiated MTU negotiation succeeded at 131 bytes. An initial run had ten of thirteen reads succeed in about 1.5–2.2 seconds; three connection failures recovered cleanly, and all concurrent serial pings passed. The user confirmed SOC (100%, 100%, 68%) and voltage agreed with the Redodo app at its displayed precision. A subsequent known-discharge test confirmed negative current means discharge. Positive charging, current magnitude, temperatures, and other provisional fields remain under validation. The phase-1 measurements below describe firmware 0.1.0.
 
 Verified hardware: ESP32-D0WD revision 1.0, two cores, 40 MHz crystal, 4 MB flash, and a CP210x USB-to-UART bridge. The application binary is 185,456 bytes; initial free heap was 301,508 bytes. These observations replace assumptions based solely on the generic T8 product page; external PSRAM has not been tested or required.
+
+## Preview and develop the UI without an ESP32
+
+With Node.js 24 or newer available, run from the repository root:
+
+```powershell
+node tools/dev_server.mjs
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). No npm install, container, Wi-Fi credentials or USB connection is needed. To check it manually:
+
+1. The saved list starts empty. Choose **Add battery**, wait for the scan, then add the four demo batteries.
+2. Confirm **Demo Full: 100%, Idle; Demo Half: 50%, Idle; Demo Load: 80%, Discharging; Demo Charge: 30%, Charging**. Try Refresh all, individual Refresh, details, Rename and Remove/re-add.
+3. Reload the browser: the saved list remains. Edit files in `main/web/` and reload to see changes; these are the same assets embedded in firmware.
+4. Stop with **Ctrl+C**, then rerun the command: registrations, names, samples and operations are cleared. State is shared across browser tabs only while this process runs; no persistence is written.
+
+For another port use `node tools/dev_server.mjs --port 8081`. For iPhone preview on the same LAN, explicitly bind `node tools/dev_server.mjs --host 0.0.0.0 --port 8080`, then open `http://<PC-LAN-IP>:8080` on the phone. Windows Firewall may need to allow that local connection; binding is loopback-only by default. LAN mode exposes only the fake device, not the real ESP32.
+
+Optional retained-error scenario: `node tools/dev_server.mjs --fail-refresh` makes Demo Load register successfully but fail subsequent refreshes while retaining its last good sample. SOC/current are otherwise fixed; successful refreshes renew sample ages. The simulator reproduces the UI API and short serialized jobs, not BLE timing, protocol behavior or hardware memory use.
+
+Run the dependency-free simulator checks with:
+
+```powershell
+node tests/dev_server_test.mjs
+```
+
+The checks save `build/dev-server/result.json`. Browser layout/interaction checks remain `node tests/web_smoke.mjs`; live desktop/iPhone preview is separate from the automated server checks. See [the UI handoff](docs/UI_DEV.md) for the contract and scope of later design work.
 
 ## Build environment
 

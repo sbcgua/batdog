@@ -1,17 +1,27 @@
 # UI development server and interactive refinement handoff
 
-Status: planned on 2026-11-15; no server has been implemented by this planning revision. The user will use a separate agent interactively. This brief is the next work item in [PLAN.md](PLAN.md), phase 4.
+Status, 2026-11-15: **the device simulator is implemented and its focused API/CLI tests pass**. The existing UI/UX is unchanged; the user will refine it with a separate interactive agent. This is the starting context for that agent, within [PLAN.md](PLAN.md), phase 4. Do not reimplement the server.
+
+## Start here
+
+```powershell
+node tools/dev_server.mjs
+```
+
+Open `http://127.0.0.1:8080`, choose Add battery, then scan/add the four demos. Edit `main/web/` and reload. Ctrl+C stops; restarting clears the saved registry, while browser reload keeps process state. Node 24+, no npm install or ESP32 required. `--port 8081` changes the port; explicit `--host 0.0.0.0` allows a same-LAN iPhone preview using the PC's LAN IP, subject to its firewall.
+
+`node tests/dev_server_test.mjs` verifies actual server assets/API, async jobs/dedup, all four readings, details/freshness/management, atomic invalid-rename rejection, HTTP errors, bounded history, CLI arguments/occupied port/cwd independence, shutdown/restart reset, and the optional retained-error scenario. Latest ignored result: `build/dev-server/result.json`. This does not claim browser layout, physical BLE or iPhone validation for the simulator. The existing browser fixture suite remains a separate check.
 
 ## Goal and scope
 
-Let the user edit and try the actual ESP32 monitor pages without repeatedly compiling/flashing. Build a small simulated device API and serve the exact same HTML/CSS/JavaScript as firmware. Then refine the UI with the user, keeping laptop browsers and iPhone Safari in scope.
+Let the user edit and try the actual ESP32 monitor pages without repeatedly compiling/flashing. The implemented small device API serves the exact same HTML/CSS/JavaScript as firmware. Next refine the UI with the user, keeping laptop browsers and iPhone Safari in scope.
 
 Work on the T8's existing web interface. Do not implement OTA, periodic monitoring, MQTT, a display, or another hardware target in this task. No device connection, battery access, real credentials or container build is needed to start. Do not flash hardware while experimenting; the final accepted UI gets a separate T8 build/check.
 
 ## Deliverable and startup
 
-- Prefer a single `tools/dev_server.mjs`, using only Node.js built-ins. Node 24 is already the baseline for the existing optional browser harness. No npm packages, framework, asset bundler or install step.
-- Planned invocation: `node tools/dev_server.mjs`. Default `http://127.0.0.1:8080`; permit `--port` and an explicit `--host` for LAN/iPhone preview. Handle an occupied port with a clear message. Print the actual address and Ctrl+C stop instruction. These commands become runnable only after implementation.
+- Implemented as a single `tools/dev_server.mjs`, using only Node.js built-ins. Node 24 is already the baseline for the existing optional browser harness. No npm packages, framework, asset bundler or install step.
+- Invocation: `node tools/dev_server.mjs`. Default `http://127.0.0.1:8080`; `--port` and explicit `--host` support other ports/LAN preview. Occupied ports and invalid arguments produce a clear error/nonzero exit. `--help` lists options; startup prints the address and Ctrl+C instruction.
 - Resolve files relative to the script/repository, independent of shell cwd. Serve only an explicit web asset allowlist from `main/web/`, never arbitrary repository paths. Read assets per request with no-store caching so save + browser reload picks up changes. A live-reload system is unnecessary.
 - Match device asset URLs, MIME types and relevant headers/CSP. Keep ordinary API and assets same-origin. Default loopback; LAN exposure is opt-in for the fake device and contains no actual credentials.
 - All mutable state is in the Node process. No files, database, localStorage or service worker used as persistence. Reloading the browser retains server state; stopping/restarting the server resets it for all clients.
@@ -50,7 +60,7 @@ Mirror response fields, HTTP statuses, JSON errors, `X-Batdog-Request: 1`, conte
 
 Simulate short asynchronous delays (for example a 0.5-second scan and 0.7-second read), bounded queued/running/done/error history, one active operation, and duplicate-operation sharing. Report pending/busy and measured job durations consistently. Separate discovery/scan generation from job IDs according to the firmware contract. Derive age from monotonic process time; preserve null/unknown vs zero semantics, current/activity sign/deadband, and the existing freshness/stale policy until that policy is deliberately changed in the periodic phase. HTTP state/details return immediately while jobs run.
 
-Optional, after the core server works: a small documented flag/scenario for a failed read and stale retained sample so the user can refine those states. It must be opt-in and must not change the requested four normal fixtures. Do not build a general battery simulator framework.
+Implemented opt-in scenario: `--fail-refresh` makes Demo Load registration succeed but every subsequent refresh fail with `response_timeout_or_disconnect`, retaining the previous sample with an explicit error/stale indicator. Normal startup preserves all four requested successful samples. There is no real connection retry/radio simulator, waveform generation or hardware RAM measurement; `heap_free` is a synthetic placeholder. Do not build a general battery simulator framework.
 
 ## Interactive UI work
 
@@ -69,4 +79,4 @@ Retain the dependency-free embedded delivery and the ESP32's asset/heap budget. 
 
 ## Suggested message to the UI agent
 
-> Read AGENTS.md, docs/UI_DEV.md, docs/PLAN.md and docs/RESUME.md. Implement the one-file dependency-free Node.js device simulator described in docs/UI_DEV.md, serving the actual firmware web assets and starting with an empty registry and four discoverable synthetic batteries. Document and verify it. Then work interactively with me on the UI/UX; start by showing the current page against the simulator. Keep firmware API compatibility and do not flash hardware or start OTA, periodic monitoring, MQTT or another board. Preserve my Git work and update the handoff notes with the result.
+> Read AGENTS.md, docs/UI_DEV.md, docs/PLAN.md and docs/RESUME.md. Use the existing dependency-free tools/dev_server.mjs simulator; do not reimplement it. Work interactively with me on the UI/UX in main/web/, starting by showing the current page against the simulator and asking what I want to refine. The server starts with an empty registry and four discoverable demos; scan/add them for preview. Keep firmware API compatibility, run appropriate simulator/browser checks, and do not flash hardware or start OTA, periodic monitoring, MQTT or another board. Preserve my Git work and update the handoff notes with the result.
