@@ -15,6 +15,7 @@ const edge = process.env.BATDOG_EDGE_PATH || 'C:/Program Files (x86)/Microsoft/E
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let fixture, sequence = 1;
 const requests = [], browserErrors = [];
+
 function battery(index) {
   const address = `02:00:00:00:00:${(index + 1).toString(16).padStart(2, '0')}`;
   const current = index === 0 ? 1.5 : index === 1 ? -2.4 : 0;
@@ -27,21 +28,27 @@ function battery(index) {
     current_a: index === 3 ? null : current,
     activity: index === 3 ? 'Unknown' : current > 0 ? 'Charging' : current < 0 ? 'Discharging' : 'Idle'};
 }
+
 function setFleet(count) {
   fixture = {firmware: 'fixture', available: true, error: '', ble_busy: false, ble_faulted: false,
     capacity: 10, freshness_ms: 30000, uptime_ms: 100000, batteries: Array.from({length: count}, (_, i) => battery(i)),
     operations: [], scan_pending: false, scan_generation: 0, discovered: []};
 }
+
 function job(kind, name = '') {
   const id = sequence++;
   fixture.operations.push({id, kind, name, state: 'done', attempts: 1, duration_ms: 1500, error: '', retry_error: ''});
   return id;
 }
+
 setFleet(0);
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
-  const send = (value, status = 200) => {res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}); res.end(JSON.stringify(value));};
+  const send = (value, status = 200) => {
+    res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+    res.end(JSON.stringify(value));
+  };
   if (req.method === 'GET' && url.pathname === '/api/state') return send(fixture);
   if (req.method === 'GET' && url.pathname.startsWith('/api/batteries/')) {
     const entry = fixture.batteries.find(item => item.id === url.pathname.split('/').at(-1));
@@ -78,9 +85,11 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(200, {'Content-Type': asset[1] + '; charset=utf-8', 'Content-Security-Policy': csp, 'Cache-Control': 'no-store'});
   res.end(fs.readFileSync(path.join(root, 'main', 'web', asset[0])));
 });
+
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 let browser, socket;
+
 try {
   const browserLog = fs.openSync(path.join(profile, 'browser.log'), 'w');
   browser = spawn(edge, ['--headless=new', '--disable-gpu', '--in-process-gpu', '--no-first-run', '--disable-background-networking',
@@ -89,6 +98,7 @@ try {
   fs.closeSync(browserLog);
   let launchError;
   browser.on('error', error => {launchError = error;});
+
   const activePort = path.join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 150 && !fs.existsSync(activePort); i++) {if (launchError) throw launchError; await delay(100);}
   assert(fs.existsSync(activePort), 'Edge did not open its disposable debugging endpoint');
@@ -97,14 +107,16 @@ try {
   socket = new WebSocket(tabs.find(tab => tab.type === 'page').webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {socket.addEventListener('open', resolve, {once: true}); socket.addEventListener('error', reject, {once: true});});
   const pending = new Map(); let nextId = 1;
+
   socket.addEventListener('message', event => {
     const value = JSON.parse(event.data);
-    if (value.method === 'Runtime.exceptionThrown') browserErrors.push(value.params.exceptionDetails.text);
+    if (value.method === 'Runtime.exceptionThrown') browserErrors.push(value.params.exceptionDetails.exception?.description || value.params.exceptionDetails.text);
     if (!value.id) return;
     const request = pending.get(value.id); if (!request) return;
     pending.delete(value.id); clearTimeout(request.timer);
     value.error ? request.reject(new Error(value.error.message)) : request.resolve(value.result);
   });
+
   function cdp(method, params = {}) {
     return new Promise((resolve, reject) => {
       const id = nextId++;
@@ -112,33 +124,44 @@ try {
       pending.set(id, {resolve, reject, timer}); socket.send(JSON.stringify({id, method, params}));
     });
   }
+
   async function evaluate(expression) {
     const result = await cdp('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
     return result.result.value;
   }
+
   async function waitFor(expression) {
     for (let i = 0; i < 60; i++) {if (await evaluate(expression)) return; await delay(150);}
     throw new Error('Browser condition timed out: ' + expression);
   }
+
   async function reload(count) {
+    // A second navigation can have the same card count as the old document.
+    // Wait for the new document rather than accepting its predecessor's DOM.
+    await evaluate('globalThis.__batdog_previous_document = true');
     await cdp('Page.navigate', {url: base});
-    await waitFor(`document.querySelectorAll('#batteries .card').length === ${count} && document.getElementById('connection')?.textContent === 'Connected to monitor'`);
+    await waitFor(`!globalThis.__batdog_previous_document && document.readyState === 'complete' && document.querySelectorAll('#batteries .card').length === ${count} && document.getElementById('connection')?.textContent === 'Connected to monitor'`);
   }
+
   console.log(JSON.stringify(await cdp('Browser.getVersion')));
   await cdp('Page.enable'); await cdp('Runtime.enable');
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
   await reload(0);
   assert(await evaluate("document.getElementById('batteries').textContent.includes('No batteries saved')"));
+
   setFleet(5); await reload(5);
   assert.equal(await evaluate("document.querySelectorAll('#batteries img').length"), 0, 'Remote names must be text, never HTML');
   assert.equal(await evaluate('globalThis.pwned || 0'), 0);
   const text = await evaluate("document.getElementById('batteries').textContent");
   for (const label of ['Charging', 'Discharging', 'Idle', 'Unknown', 'Read failed', 'last observed']) assert(text.includes(label), label);
+  for (let i = 0; i < 30 && !requests.some(request => request.path === '/api/refresh' && request.body.only_stale === true); i++) await delay(100);
   assert(requests.some(request => request.path === '/api/refresh' && request.body.only_stale === true));
+
   await evaluate("document.querySelector('#batteries .name').click()");
   await waitFor("document.getElementById('attributes').textContent.includes('Cell voltages')");
   assert(await evaluate("document.getElementById('attributes').textContent.includes('Health (raw)')"));
+
   await evaluate("document.getElementById('detail-close').click(); document.querySelector('#batteries .actions button:nth-child(2)').click(); document.getElementById('name').value='Renamed fixture'; document.getElementById('suffix').value='XYZ'; document.getElementById('edit-form').requestSubmit()");
   await waitFor("document.querySelector('#batteries .name').textContent === 'Renamed fixture'");
   await evaluate("document.getElementById('discover').click()");
@@ -147,12 +170,14 @@ try {
   await waitFor("document.querySelectorAll('#batteries .card').length === 6");
   await evaluate("globalThis.confirm=()=>true; document.querySelector('#batteries .actions button:nth-child(3)').click()");
   await waitFor("document.querySelectorAll('#batteries .card').length === 5");
+
   setFleet(10); await reload(10);
   const desktop = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'desktop-10.png'), Buffer.from(desktop.data, 'base64'));
   await cdp('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
   await reload(10);
   assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'No mobile horizontal overflow');
+
   const mobile = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'mobile-10.png'), Buffer.from(mobile.data, 'base64'));
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');

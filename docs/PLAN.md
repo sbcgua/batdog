@@ -1,6 +1,8 @@
 # Batdog firmware plan
 
-Status, 2026-11-14: phases 1 and Wi-Fi bring-up are verified, including physical power-loss persistence, rejected-password recovery, and brief BLE/Wi-Fi coexistence. Firmware 0.3.2 now implements the ten-battery registry, shared queue/cache, HTTP API, and embedded overview/detail/scan/add/rename/remove/refresh page. It builds through the SSH builder, is flashed to the T8, and passes serial smoke/reboot and saved Wi-Fi restoration. All 53 Python host tests and native protocol, five/ten-battery policy, and HTTP-handler suites pass. The user confirmed page/scan responsiveness and initial HTTP checks, but a reset in oversized-request rejection required the 0.3.2 fix; the complete HTTP rerun is pending because the agent cannot open LAN sockets (WinError 10013); browser fixture execution is also unverified because headless Edge's renderer cannot start in the restricted context. Do not mark phase 3 complete until web flows, registry persistence, real-device response/error behavior, iPhone Safari, and standalone power are verified. See README.md for commands and RESUME.md for the exact checkpoint.
+**User planning constraint, 2026-11-14:** hold before the M5Stack Pico target phase. The user will supply a plan change. Continue T8 phase-3 validation, but do not start Pico wiring, target work, flashing, or rollout until the revised plan is provided.
+
+Status, 2026-11-14: the T8 functional checkpoint is validated on firmware 0.3.2. Two real batteries pass scan/register/read/Refresh all/details/rename/remove/re-add, registry persistence through software restart and power loss, and standalone operation in iPhone Safari. Automatic connection retry recovery, Wi-Fi provisioning/recovery, and the full HTTP checker pass. All 53 Python host tests, three native C++ suites, and the user-run empty/five/ten-battery browser fixture suite pass, with desktop/mobile screenshots reviewed. The larger browser tests use synthetic fixtures; physical ten-pack radio behavior is not claimed. Real final-failure/stale rendering across BLE/HTTP, sustained reliability, and provisional protocol fields remain broader verification gaps. Hold before the Pico phase for the user's revised plan; do not advance to another target or OTA automatically. See RESUME.md for the handoff and evidence.
 
 ## Requested outcome
 
@@ -168,6 +170,8 @@ Explicitly test deployment on a standalone 5 V power supply with no computer/USB
 Validate overview/detail/add/refresh flows on iPhone Safari and a laptop browser. Exercise registry, queue, and UI behavior with five and ten battery fixtures, including mixed success and timeout results. Keep fixture-based scale verification distinct from physical BLE validation; only the nearby real batteries can establish radio behavior and actual polling times until more hardware is available.
 
 ### 4. Validate the M5Stack Pico target and finish core monitoring docs
+
+**On hold at the user's request.** The rollout text below is historical planning and must be revisited after the user supplies the change; completing T8 validation does not authorize starting this phase.
 
 Only after core monitoring works on the T8, confirm the physical Stamp Pico and use the user's USB-to-TTL programmer for its first flash. Repeat serial, provisioning, Wi-Fi/BLE coexistence, and all web flows on that hardware. Record firmware/RAM sizes and a sustained monitoring/refresh run. Document installation, battery wake/connection steps, troubleshooting, log levels, and USB recovery. Complete these main functionality checks before beginning the OTA phase.
 
