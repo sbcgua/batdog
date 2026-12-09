@@ -1,0 +1,104 @@
+#define BATDOG_OTA_HOST_TEST
+#include "../main/ota_service.cpp"
+#include <cassert>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+struct Request { std::map<std::string,std::string> headers; std::vector<uint8_t> body; size_t offset=0, chunk=1024; int reads=0; std::string status; };
+int64_t clock_us=10000000;
+bool reserved=false, selected=false, aborted=false, confirmed=false, rolled_back=false;
+int begin_count=0, end_result=0, write_result=0;
+esp_ota_img_states_t boot_state=ESP_OTA_IMG_VALID;
+bool state_missing=false;
+std::vector<uint8_t> written;
+const esp_partition_t current{0x1e0000,"ota_0"}, next{0x1e0000,"ota_1"};
+Request &req(httpd_req_t *r) { return *static_cast<Request *>(r->test); }
+void reset() {
+    reserved=selected=aborted=confirmed=rolled_back=false; begin_count=0; end_result=write_result=0;
+    boot_state=ESP_OTA_IMG_VALID; state_missing=false; written.clear();
+    ota_service::failures=0; ota_service::auth_after=0; ota_service::reboot_at=0;
+    ota_service::updating=false; ota_service::restart_required=false; ota_service::boot_checked=false;
+}
+Request valid() {
+    Request r; r.body.resize(1500); r.body[0]=0xe9; r.body[1]=6; r.body[23]=1;
+    r.body[32]=0x32; r.body[33]=0x54; r.body[34]=0xcd; r.body[35]=0xab;
+    std::memcpy(r.body.data()+48,"0.4.0",6); std::memcpy(r.body.data()+80,"batdog",7);
+    uint8_t token[32]{}; char text[65]; ota_service::hex(token,32,text);
+    r.headers["Authorization"]=std::string("Bearer ")+text;
+    mbedtls_sha256(token,32,ota_service::active.data()+20,0);
+    uint8_t digest[32]; mbedtls_sha256(r.body.data(),r.body.size(),digest,0); ota_service::hex(digest,32,text);
+    r.headers["X-Batdog-SHA256"]=text; r.headers["Content-Type"]="application/octet-stream";
+    return r;
+}
+void run(Request &r, size_t total=0) { httpd_req_t request{total ? total : r.body.size(),&r}; ota_service::upload(&request); }
+}
+namespace battery_ble {
+bool reserve_maintenance() { if(reserved) return false; reserved=true; return true; }
+void release_maintenance() { reserved=false; }
+}
+namespace wifi_network { void clear_buffer(void *p,unsigned n) { std::memset(p,0,n); } }
+esp_err_t nvs_open(const char *,int,nvs_handle_t *) { return ESP_ERR_NVS_NOT_FOUND; }
+esp_err_t nvs_get_blob(nvs_handle_t,const char *,void *,size_t *) { return ESP_FAIL; }
+esp_err_t nvs_set_blob(nvs_handle_t,const char *,const void *,size_t) { return ESP_OK; }
+esp_err_t nvs_erase_key(nvs_handle_t,const char *) { return ESP_OK; }
+esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
+void nvs_close(nvs_handle_t) {}
+void esp_fill_random(void *p,size_t n) { std::memset(p,1,n); }
+int64_t esp_timer_get_time() { return clock_us; }
+uint32_t esp_get_free_heap_size() { return 90000; }
+uint32_t esp_get_minimum_free_heap_size() { return 80000; }
+size_t heap_caps_get_largest_free_block(int) { return 60000; }
+int esp_reset_reason() { return 1; }
+void esp_restart() {}
+const esp_app_desc_t *esp_app_get_description() { static esp_app_desc_t d{"0.4.0"}; return &d; }
+const esp_partition_t *esp_ota_get_running_partition() { return &current; }
+const esp_partition_t *esp_ota_get_next_update_partition(const void *) { return &next; }
+esp_err_t esp_ota_get_state_partition(const esp_partition_t *,esp_ota_img_states_t *out) { *out=boot_state; return state_missing?ESP_ERR_NOT_FOUND:ESP_OK; }
+esp_err_t esp_partition_get_sha256(const esp_partition_t *,uint8_t *out) { std::memset(out,0,32); return ESP_OK; }
+esp_err_t esp_ota_begin(const esp_partition_t *p,size_t,esp_ota_handle_t *h) { assert(p==&next); ++begin_count; *h=1; return ESP_OK; }
+esp_err_t esp_ota_write(esp_ota_handle_t,const void *p,size_t n) { auto *b=static_cast<const uint8_t *>(p); written.insert(written.end(),b,b+n); return write_result; }
+esp_err_t esp_ota_abort(esp_ota_handle_t) { aborted=true; return ESP_OK; }
+esp_err_t esp_ota_end(esp_ota_handle_t) { return end_result; }
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t *) { selected=true; return ESP_OK; }
+esp_err_t esp_ota_mark_app_valid_cancel_rollback() { confirmed=true; return ESP_OK; }
+esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot() { rolled_back=true; return ESP_OK; }
+esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *key,char *out,size_t n) {
+    auto it=req(r).headers.find(key); if(it==req(r).headers.end()||it->second.size()>=n) return ESP_FAIL;
+    std::strcpy(out,it->second.c_str()); return ESP_OK;
+}
+int httpd_req_recv(httpd_req_t *r,char *out,size_t n) {
+    auto &q=req(r); ++q.reads; n=std::min({n,q.chunk,q.body.size()-q.offset});
+    if(!n) return -1;
+    std::memcpy(out,q.body.data()+q.offset,n); q.offset+=n; return int(n);
+}
+esp_err_t httpd_resp_set_status(httpd_req_t *r,const char *s) { req(r).status=s; return ESP_OK; }
+esp_err_t httpd_resp_set_type(httpd_req_t *,const char *) { return ESP_OK; }
+esp_err_t httpd_resp_set_hdr(httpd_req_t *,const char *,const char *) { return ESP_OK; }
+esp_err_t httpd_resp_sendstr(httpd_req_t *,const char *) { return ESP_OK; }
+esp_err_t httpd_ssl_start(httpd_handle_t *p,httpd_ssl_config_t *) { *p=reinterpret_cast<void *>(1); return ESP_OK; }
+esp_err_t httpd_ssl_stop(httpd_handle_t) { return ESP_OK; }
+esp_err_t httpd_register_uri_handler(httpd_handle_t,const httpd_uri_t *) { return ESP_OK; }
+
+int main() {
+    for(size_t chunk: {size_t(1),size_t(137),size_t(288),size_t(1024)}) {
+        reset(); auto r=valid(); r.chunk=chunk; run(r);
+        assert(r.status=="202 Accepted" && written==r.body && selected && reserved && !aborted);
+    }
+    reset(); auto r=valid(); r.headers.erase("Authorization"); run(r);
+    assert(r.status=="401 Unauthorized" && !r.reads && !begin_count);
+    reset(); r=valid(); run(r,ota_policy::kSlotSize+1); assert(!r.reads && !begin_count);
+    reset(); r=valid(); r.headers["Content-Type"]="text/plain"; run(r); assert(!r.reads && !begin_count);
+    reset(); r=valid(); reserved=true; run(r); assert(r.status=="409 Conflict" && !r.reads);
+    reset(); r=valid(); boot_state=ESP_OTA_IMG_PENDING_VERIFY; run(r); assert(!r.reads && !begin_count);
+    reset(); r=valid(); r.body[80]='x'; run(r); assert(!begin_count && !reserved && !selected);
+    reset(); r=valid(); r.headers["X-Batdog-SHA256"]=std::string(64,'f'); run(r); assert(aborted && !selected && !reserved);
+    reset(); r=valid(); r.body.resize(600); run(r,1500); assert(aborted && !selected && !reserved);
+    reset(); r=valid(); write_result=ESP_FAIL; run(r); assert(aborted && !selected && !reserved);
+    reset(); r=valid(); end_result=ESP_FAIL; run(r); assert(!selected && !reserved);
+    reset(); state_missing=true; ota_service::poll(true); assert(selected && confirmed);
+    reset(); boot_state=ESP_OTA_IMG_PENDING_VERIFY; ota_service::poll(false); assert(rolled_back && !confirmed);
+    reset(); boot_state=ESP_OTA_IMG_PENDING_VERIFY; ota_service::poll(true); assert(confirmed && !rolled_back);
+    std::puts("PASS actual OTA handlers: auth-before-read, bounded fragmented stream, inactive slot, BLE exclusion, hash/truncation/write/end failure, boot confirmation and rollback");
+}

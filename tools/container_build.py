@@ -94,6 +94,15 @@ def main():
                     str(root / "main/web_server.cpp"), str(root / "tests/web_server_test.cpp"),
                     str(cjson_object), "-o", str(http_test)], check=True)
     subprocess.run([str(http_test)], check=True)
+    ota_test = build / "ota_policy_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    str(root / "tests/ota_policy_test.cpp"), "-o", str(ota_test)], check=True)
+    subprocess.run([str(ota_test)], check=True)
+    ota_service_test = build / "ota_service_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    "-I", str(root / "tests"), str(root / "tests/ota_service_test.cpp"),
+                    "-o", str(ota_service_test)], check=True)
+    subprocess.run([str(ota_service_test)], check=True)
     # sdkconfig is generated, never hand-maintained. Otherwise its previous
     # CONFIG_BT_ENABLED=n would override the checked-in phase-2 defaults.
     (build / "sdkconfig").unlink(missing_ok=True)

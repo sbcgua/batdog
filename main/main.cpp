@@ -8,6 +8,7 @@
 #include "wifi_network.hpp"
 #include "monitor_service.hpp"
 #include "web_server.hpp"
+#include "ota_service.hpp"
 
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -18,6 +19,7 @@
 #include "esp_rom_uart.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -60,6 +62,10 @@ bool valid_token(const char *token) {
 }
 
 void command(const char *line) {
+    if (ota_service::command(line)) return;
+    if (ota_service::maintenance() && std::strcmp(line, "status") && std::strncmp(line, "ping", 4)) {
+        reply("error ota_busy"); return;
+    }
     if (wifi_network::command(line)) return;
     if (std::strcmp(line, "ping") == 0) {
         reply("pong");
@@ -96,7 +102,7 @@ void command(const char *line) {
             reply(battery_ble::read(static_cast<unsigned>(index)));
         }
     } else if (std::strcmp(line, "help") == 0) {
-        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, help; use tools/wifi.py for setup/forget");
+        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, ota status, help; use tools/wifi.py and tools/ota.py for private setup");
     } else {
         // Do not echo arbitrary input: future configuration commands may contain secrets.
         reply("error unknown_command");
@@ -141,14 +147,21 @@ extern "C" void app_main() {
         reply("error flash_too_small");
         return;
     }
-    if (!battery_ble::initialize()) {
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
+    const bool ble_ok = battery_ble::initialize();
+    if (!ble_ok) {
         ESP_LOGE(kTag, "BLE unavailable; serial diagnostics remain usable");
     }
-    if (!wifi_network::initialize()) {
+    const bool wifi_ok = wifi_network::initialize();
+    if (!wifi_ok) {
         ESP_LOGE(kTag, "Wi-Fi unavailable; BLE and serial diagnostics remain usable");
     }
-    if (!monitor_service::initialize()) ESP_LOGE(kTag, "Battery registry unavailable; HTTP will report the error");
-    if (!web_server::initialize()) ESP_LOGE(kTag, "HTTP unavailable; USB diagnostics remain usable");
+    const bool monitor_ok = monitor_service::initialize();
+    if (!monitor_ok) ESP_LOGE(kTag, "Battery registry unavailable; HTTP will report the error");
+    const bool web_ok = web_server::initialize();
+    if (!web_ok) ESP_LOGE(kTag, "HTTP unavailable; USB diagnostics remain usable");
+    const bool ota_ok = ota_service::initialize();
+    if (!ota_ok) ESP_LOGE(kTag, "OTA unavailable; USB setup remains usable");
     ESP_LOGI(kTag, "Serial ready at 115200 8N1; type help for commands");
     std::printf("ready board=%s firmware=%s protocol=1\n", kBoard, app->version);
     std::fflush(stdout);
@@ -157,6 +170,8 @@ extern "C" void app_main() {
     size_t length = 0;
     bool discard = false;
     while (true) {
+        esp_task_wdt_reset();
+        ota_service::poll(ble_ok && wifi_ok && monitor_ok && web_ok && ota_ok && !battery_ble::is_faulted());
         monitor_service::poll();
         wifi_network::poll_serial();
         uint8_t byte = 0;

@@ -124,9 +124,11 @@ Without credentials, remain available over serial with an explicit unconfigured 
 
 The overview and details are available over HTTP without a login on the trusted LAN. Normal scan/register/refresh operations are also proposed to use that same LAN trust boundary; firmware upload is absent from the initial version. Battery control/configuration commands are outside the monitoring scope; only allow known telemetry requests. A local build credentials file remains an optional fallback, not the normal workflow: it must be ignored by source control and would place secrets in firmware/build artifacts.
 
-## Authenticated OTA design direction
+## Authenticated OTA implementation and acceptance
 
-After core monitoring works, provide an authenticated firmware-upload flow with a user-set administrator password, no shared default credential, bounded uploads, target/image validation, and an inactive application slot. Reject unauthorized uploads before accepting firmware data. Reserve two application partitions and OTA metadata from the first firmware layout, although the upload UI and endpoint are deferred.
+The compact UI is now accepted on the T8. Firmware 0.4.0 implements the OTA baseline; see [OTA.md](OTA.md) for setup/upload/recovery and RESUME.md for evidence. Physical HTTPS upload, interrupted-update/rollback and TLS/BLE memory acceptance remain pending.
+
+The design provides an authenticated firmware-upload flow with a user-set administrator password, no shared default credential, bounded uploads, target/image validation, and an inactive application slot. Reject unauthorized uploads before accepting firmware data. Reserve two application partitions and OTA metadata from the first firmware layout, although the upload UI and endpoint are deferred.
 
 Enable ESP-IDF application rollback with a bounded local startup check. Battery availability or internet access must not be required to confirm a healthy firmware boot. Keep configuration compatible with rollback. Verify the complete build fits each application slot with useful headroom.
 
@@ -238,7 +240,7 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 - All four known batteries returned telemetry without a pairing/PIN exchange; other revisions remain unverified. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
 - Hardware selection is postponed; M5Stamp C3 is now physically owned, Pico is optional, and the T-Display variant/display interaction is undecided.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.
-- OTA transport/authentication details are deliberately deferred to that later phase.
+- OTA uses a separate HTTPS service, USB-enrolled certificate pin, privately provisioned password-derived bearer credential, inactive-slot upload and startup rollback. Physical upload/failure/memory acceptance remains pending; see OTA.md.
 
 ## Research references
 

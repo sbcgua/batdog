@@ -1,16 +1,16 @@
-# Resume checkpoint - 2026-12-09
+# Resume checkpoint - 2026-12-10
 
 ## Current task and revised roadmap
 
 The user has revised the plan: stay on the existing TTGO T8 and refine the solution before another hardware target. The authoritative sequence is in [PLAN.md](PLAN.md):
 
-1. **Current: compact UI review in the simulator.** The approved card design is implemented in `main/web/`. Reload to preview the one-line header, compact overview, card-to-details actions, and separate discovery section. Start the simulator with `node tools/dev_server.mjs` if needed. Open `http://127.0.0.1:8080` and use Add to find the four synthetic batteries. Browser reload retains registrations. Restarting the server clears them. The updated Edge fixtures pass for empty, four-, five-, and ten-battery fleets. Review the layout in physical iPhone Safari before the separate T8 build and device check. See [UI_DEV.md](UI_DEV.md).
-2. **Authenticated OTA on T8**, after UI refinement, without waiting for Pico. One USB bootstrap installs OTA-capable firmware and a rollback-enabled bootloader. Routine application/UI updates can then use Wi-Fi; USB remains for provisioning and recovery. HTTPS/certificate trust, password provisioning/recovery and TLS memory must be finalized/verified in that phase. Include useful bounded remote diagnostics. This agent's LAN socket restriction still applies to any upload helper.
+1. **Compact UI accepted on T8.** The user confirmed the new cards/details UI after the USB deployment of the December compact assets. The simulator and browser fixtures remain available for future UI work.
+2. **Current: authenticated OTA acceptance on T8.** Firmware 0.4.0 and the rollback-enabled bootloader are installed over USB. The user explicitly authorized supporting USB and Wi-Fi updates, including a host upload command. `tools/ota.py` implements private USB password/certificate enrollment, pinned HTTPS status/upload, trust export and OTA-only credential removal. The user completed setup and supplied a successful real HTTPS upload result: firmware 0.4.0 booted and confirmed in `ota_1` with the expected digest. Free/minimum heap reported 52,012/46,672 bytes. Evidence: `build/ttgo-t8/ota-user-upload-20261210.json`. The upload command now reports transfer progress and validation/restart/boot stages. Physical interruption/rollback and concurrent TLS/BLE memory validation remain pending. Agent LAN sockets remain blocked; never use the builder as a proxy. See [OTA.md](OTA.md). Do not start periodic monitoring until OTA validation is completed.
 3. **Periodic monitoring**, independent of an open browser, page-configurable roughly every 5-10 minutes, tolerant of individual failures. Five-minute default, 1-60 minute range and Off are recommendations pending user agreement. Use the existing queue, retain last good samples, show last attempt/outcome, last success and next due time. Revisit current fixed 60-second stale and 30-second page-load freshness policies to suit the interval.
 4. **MQTT/HA decision**, proposed separately from periodic monitoring. User has no current HA installation or concrete broker consumer. Recommend deferring MQTT; HA can initially read cached HTTP JSON through its RESTful integration. MQTT adds push/discovery/multiple-consumer benefits and a broker. Neither a local page nor MQTT automatically supplies off-LAN access/history.
 5. **Hardware last.** User now physically owns M5Stamp C3; LILYGO T-Display is another candidate for button-triggered battery summaries, exact variant undecided. Stamp Pico remains optional and is no longer the primary next target. No board implementation/flash is authorized by this planning turn.
 
-The older request to wait for a revised plan has been satisfied. Do not follow old instructions to start Pico immediately after core monitoring. A user-requested `dev_server` agent implemented the simulator only; UI refinement remains for another session. Do not begin OTA while the separate UI phase is underway.
+The older request to wait for a revised plan has been satisfied. Do not follow old instructions to start Pico immediately after core monitoring. The compact UI phase is complete and user-accepted. The user has authorized the OTA phase; the older instruction to hold OTA during UI work is superseded.
 
 ## Simulator checkpoint
 
@@ -22,7 +22,7 @@ At the November simulator checkpoint, the CLI passed `tools/check_http.py` again
 
 ## Validated device checkpoint
 
-Firmware **0.3.2** is flashed to TTGO T8 v1.8. Last confirmed USB port **COM4**, CP210x USB serial **01C90909**, VID:PID `10C4:EA60`; enumerate before every device action because ports change. Last IP **192.168.14.38** is DHCP, not guaranteed. All prior serial sessions are closed. No device operation or builder probe was performed during the planning revision; recheck current reachability when needed.
+Firmware **0.4.0** with compact UI and OTA support is flashed to TTGO T8 v1.8. Last confirmed USB port **COM4**, CP210x USB serial **01C90909**, VID:PID `10C4:EA60`; enumerate before every device action because ports change. Last IP **192.168.14.38** is DHCP, not guaranteed. All prior serial sessions are closed. Current USB smoke, private OTA enrollment/removal and saved Wi-Fi reconnection pass. Four saved batteries loaded after the OTA bootstrap; this does not establish four-pack read acceptance.
 
 Two actual registered batteries passed scan/register/read/Refresh all/details, rename/remove/re-add and standalone iPhone Safari use. Configuration survived software restart and a physical power cycle. One initial registration connection failure automatically retried and succeeded. Main flows, HTTP validation, request deduplication and brief Wi-Fi/BLE coexistence are verified. Synthetic five/ten-entry coverage is separate from physical two-pack web acceptance.
 
@@ -46,7 +46,7 @@ Ignored evidence under `build/ttgo-t8/`:
 
 Immutable browser archive: `build/web-tests/passed-20261114T103718603715Z/` contains result, desktop/mobile PNGs and source/evidence hash manifest. Latest short filenames under `build/web-tests/` can be overwritten by future runs.
 
-Current image: **1138928 bytes**, SHA-256 `e28614c634e1adfa8e99562a3c30a632ae63bf0506f58e490c297107f0df84d0`, ESP-IDF v5.5.6, ESP32/4 MB/DIO/40 MHz, 42% of each OTA slot free. Two slots of `0x1e0000` bytes already exist; the OTA service and rollback boot validation do not yet exist. Last firmware sources still match that checkpoint; browser harness/docs changed subsequently.
+The current OTA baseline image/run/hash and deployment evidence are recorded in ignored `build/ttgo-t8/ota-baseline-final-20261209.json`. The image fits the unchanged two-slot layout with 37% free. `serial-ota-baseline-final-20261209.log` records 20 pings, parser recovery, reboot/reopen, four saved batteries and 0.4.0 readiness. `ota-enrollment-20261209.json` records temporary private USB enrollment, HTTPS startup at roughly 80 KB free heap (before any TLS client), removal of that test identity, and normal Wi-Fi/BLE afterward. The test password/private key were not logged or saved. At the end of that USB baseline trial HTTPS was unconfigured. The user subsequently completed setup and confirmed a successful HTTPS deployment, as recorded above. Five native suites and all 61 host tests pass; local TLS client tests use a synthetic server. Actual device TLS handshake/upload and boot confirmation subsequently passed in the user terminal. Physical interruption/rollback and concurrent TLS/BLE memory acceptance remain pending.
 
 ## Architecture and constraints to preserve
 

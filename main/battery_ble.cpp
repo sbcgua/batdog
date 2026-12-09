@@ -643,6 +643,11 @@ const char *read_address(const battery::Discovery &device, battery::Completion c
     return submit(Kind::AddressRead, 0, callback, context, &device);
 }
 bool is_busy() { return busy.load(); }
+bool reserve_maintenance() {
+    bool expected = false;
+    return busy.compare_exchange_strong(expected, true);
+}
+void release_maintenance() { busy = false; }
 bool is_faulted() { return faulted.load(); }
 void status() {
     std::printf("ble_status initialized=%d synced=%d busy=%d faulted=%d\n", initialized.load(),
