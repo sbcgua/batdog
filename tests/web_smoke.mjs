@@ -62,6 +62,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/refresh') return send({operations: [job('refresh')]});
     if (url.pathname === '/api/scan') {
       fixture.scan_generation = job('scan'); fixture.discovered = [{address: '02:00:00:00:01:01', address_type: 0, name: 'New fixture', rssi: -65, connectable: true, registered: false}];
+      fixture.scan_pending = true;
+      fixture.operations.at(-1).state = 'running';
       return send({operation: fixture.scan_generation});
     }
     if (url.pathname === '/api/register') {
@@ -155,23 +157,66 @@ try {
   assert.equal(await evaluate('globalThis.pwned || 0'), 0);
   const text = await evaluate("document.getElementById('batteries').textContent");
   for (const label of ['Charging', 'Discharging', 'Idle', 'Unknown', 'Read failed', 'last observed']) assert(text.includes(label), label);
+  assert.equal(await evaluate("new Set([...document.querySelectorAll('#batteries .badge')].slice(0, 3).map(badge => getComputedStyle(badge).backgroundColor)).size"), 3,
+    'Charging, Discharging, and Idle have distinct badge colors');
   for (let i = 0; i < 30 && !requests.some(request => request.path === '/api/refresh' && request.body.only_stale === true); i++) await delay(100);
   assert(requests.some(request => request.path === '/api/refresh' && request.body.only_stale === true));
 
-  await evaluate("document.querySelector('#batteries .name').click()");
+  const hitCard = await evaluate(`(() => {
+    const soc = document.querySelector('#batteries .soc').getBoundingClientRect();
+    const hit = document.elementFromPoint(soc.x + soc.width / 2, soc.y + soc.height / 2);
+    hit.click();
+    return hit.matches('#batteries button.name');
+  })()`);
+  assert(hitCard, 'Tapping the SOC opens details through the card button');
   await waitFor("document.getElementById('attributes').textContent.includes('Cell voltages')");
   assert(await evaluate("document.getElementById('attributes').textContent.includes('Health (raw)')"));
 
-  await evaluate("document.getElementById('detail-close').click(); document.querySelector('#batteries .actions button:nth-child(2)').click(); document.getElementById('name').value='Renamed fixture'; document.getElementById('suffix').value='XYZ'; document.getElementById('edit-form').requestSubmit()");
-  await waitFor("document.querySelector('#batteries .name').textContent === 'Renamed fixture'");
+  await evaluate("document.getElementById('detail-refresh').click()");
+  await waitFor("!document.getElementById('detail-refresh').disabled");
+  assert(requests.some(request => request.path === `/api/batteries/${battery(0).id}/refresh`));
+  await evaluate("document.getElementById('detail-rename').click(); document.getElementById('name').value='Renamed fixture'; document.getElementById('suffix').value='XYZ'; document.getElementById('edit-form').requestSubmit()");
+  await waitFor("document.querySelector('#batteries .name').textContent === 'Renamed fixture (XYZ)' && document.getElementById('detail-title').textContent === 'Renamed fixture'");
+  await evaluate("document.getElementById('detail-close').click()");
+  await waitFor("!document.getElementById('detail').open && document.activeElement === document.querySelector('#batteries .name')");
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 390, height: 650, deviceScaleFactor: 1, mobile: true});
+  const batteryPosition = "Math.round(document.getElementById('batteries').getBoundingClientRect().top + scrollY)";
+  const beforeScan = await evaluate(batteryPosition);
   await evaluate("document.getElementById('discover').click()");
+  await waitFor("document.getElementById('scan-status').textContent.includes('Scan queued') && document.getElementById('activity-status').textContent === '1 pending'");
+  assert.equal(await evaluate(batteryPosition), beforeScan, 'Scan progress keeps the cards in place');
+  fixture.scan_pending = false;
+  fixture.operations.find(operation => operation.id === fixture.scan_generation).state = 'done';
   await waitFor("document.querySelector('#candidates button')?.disabled === false");
+  assert.equal(await evaluate(batteryPosition), beforeScan, 'Scan completion keeps the cards in place');
   await evaluate("document.querySelector('#candidates button').click(); document.getElementById('name').value='Added fixture'; document.getElementById('edit-form').requestSubmit()");
   await waitFor("document.querySelectorAll('#batteries .card').length === 6");
-  await evaluate("globalThis.confirm=()=>true; document.querySelector('#batteries .actions button:nth-child(3)').click()");
-  await waitFor("document.querySelectorAll('#batteries .card').length === 5");
+  await evaluate("globalThis.confirm=()=>true; document.querySelector('#batteries .name').click(); document.getElementById('detail-remove').click()");
+  await waitFor("document.querySelectorAll('#batteries .card').length === 5 && !document.getElementById('detail').open");
+
+  setFleet(4);
+  const demos = [
+    {name: 'Demo Full', soc_pct: 100, current_a: 0, activity: 'Idle'},
+    {name: 'Demo Half', soc_pct: 50, current_a: 0, activity: 'Idle'},
+    {name: 'Demo Load', soc_pct: 80, current_a: -4, activity: 'Discharging'},
+    {name: 'Demo Charge', soc_pct: 30, current_a: 5, activity: 'Charging'}
+  ];
+  fixture.batteries.forEach((entry, index) => Object.assign(entry, {has_sample: true, stale: false, age_ms: 2000,
+    voltage_v: 13.1, app_suffix: String(index + 1).padStart(4, '0')}, demos[index]));
+  for (const [width, height, mobile] of [[1280, 720, false], [390, 650, true], [320, 568, true]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile});
+    await reload(4);
+    assert(await evaluate("document.getElementById('version').getBoundingClientRect().bottom <= innerHeight"),
+      `Four batteries and footer fit within ${width} × ${height}`);
+    assert(await evaluate("document.querySelector('header').getBoundingClientRect().height < 70"),
+      `Header fits on one line at ${width} px`);
+    assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'), `No overflow at ${width} px`);
+    const image = await cdp('Page.captureScreenshot', {format: 'png'});
+    fs.writeFileSync(path.join(output, `compact-4-${width}.png`), Buffer.from(image.data, 'base64'));
+  }
 
   setFleet(10); await reload(10);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
   const desktop = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'desktop-10.png'), Buffer.from(desktop.data, 'base64'));
   await cdp('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
@@ -181,9 +226,11 @@ try {
   const mobile = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'mobile-10.png'), Buffer.from(mobile.data, 'base64'));
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
-  const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 5, 10],
-    checks: ['cached/unknown/stale/error/activity display', 'untrusted names escaped', 'detail', 'scan/add', 'rename', 'remove', 'freshness request', 'mobile overflow'],
-    requests: requests.map(request => request.path), screenshots: ['desktop-10.png', 'mobile-10.png']};
+  const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
+    checks: ['cached/unknown/stale/error/activity display', 'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
+      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'freshness request', 'mobile overflow', 'four batteries fit on phone and laptop'],
+    requests: requests.map(request => request.path),
+    screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'desktop-10.png', 'mobile-10.png']};
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));
   await cdp('Browser.close').catch(() => {});

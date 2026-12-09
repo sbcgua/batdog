@@ -1,6 +1,8 @@
 # UI development server and interactive refinement handoff
 
-Status, 2026-11-15: **the device simulator is implemented and its focused API/CLI tests pass**. The existing UI/UX is unchanged; the user will refine it with a separate interactive agent. This is the starting context for that agent, within [PLAN.md](PLAN.md), phase 4. Do not reimplement the server.
+Status, 2026-12-09. Compact battery cards are implemented in the firmware web assets and available on reload in the simulator. The desktop overview uses two columns and the narrow view uses one. Tap anywhere on a card to open details with Refresh, Rename, Remove, and Close. The connection indicator opens monitor status, and a divider separates Nearby batteries from the saved fleet. The cards show reading age and errors and label stale activity as “last observed.” Idle uses slate, Charging green, Discharging blue, and stale samples amber.
+
+The simulator API/CLI suite and Edge browser fixtures pass. Edge fits four cards and the footer at 320 × 568, 390 × 650, and 1280 × 720 with discovery and activity closed. An isolated simulator run in Edge also passed scan/add for all four demos, details, rename, remove, and a failed refresh that kept the last SOC visible. Evidence is in `build/web-tests/simulator-compact-result.json`. Physical iPhone Safari and the T8 build and deployment are pending. See [PLAN.md](PLAN.md), phase 4.
 
 ## Start here
 

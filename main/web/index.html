@@ -2,15 +2,38 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Batdog battery monitor</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
 <body>
-<header><div><p class="eyebrow">BATDOG</p><h1>Battery monitor</h1><p id="connection" role="status">Connecting to monitor…</p></div><div class="actions"><button id="refresh">Refresh all</button><button id="discover">Add battery</button></div></header>
+<header>
+  <h1>Battery monitor</h1>
+  <details id="monitor-status">
+    <summary aria-label="Monitor connection status: connecting" title="Connecting to monitor"><span class="connection-dot" aria-hidden="true"></span><span class="offline-label" aria-hidden="true">Offline</span></summary>
+    <p id="connection" role="status">Connecting to monitor…</p>
+  </details>
+  <button id="refresh" type="button" aria-label="Refresh all batteries" disabled><span class="refresh-full">Refresh all</span><span class="refresh-short">Refresh</span></button>
+  <button id="discover" type="button" aria-label="Add battery" aria-expanded="false" aria-controls="discovery" disabled>+ Add</button>
+</header>
 <main>
-<p id="message" role="status" aria-live="polite"></p>
 <section id="batteries" class="grid" aria-label="Registered batteries"></section>
 <section id="discovery" hidden><div class="section-head"><h2>Nearby batteries</h2><button id="scan">Scan again</button><button id="hide-discovery" class="quiet">Close</button></div><p>Close Redodo and disconnect its Bluetooth connection before reading a battery. Registration checks telemetry before saving.</p><div id="scan-status" role="status"></div><div id="candidates" class="grid"></div></section>
-<details id="activity"><summary>Recent activity</summary><ol id="jobs"></ol></details>
-<p class="footnote">Readings are snapshots from each battery, with their age shown. Refresh to read again.</p>
+<p id="message" class="error" role="status"></p>
+<details id="activity"><summary>Recent activity <span id="activity-status" role="status"></span></summary><ol id="jobs"></ol></details>
 </main>
 <dialog id="editor"><form id="edit-form"><h2 id="edit-title">Add battery</h2><p id="edit-identity"></p><label>Battery name<input id="name" required maxlength="48" autocomplete="off"></label><label>App serial suffix <span class="muted">(optional)</span><input id="suffix" maxlength="16" autocomplete="off"></label><p id="edit-error" role="alert"></p><div class="actions"><button type="button" id="edit-cancel" class="quiet">Cancel</button><button id="edit-save" type="submit">Save</button></div></form></dialog>
-<dialog id="detail"><div class="section-head"><h2 id="detail-title">Battery details</h2><button id="detail-close" class="quiet">Close</button></div><p id="detail-status" role="status"></p><dl id="attributes"></dl><p class="footnote">Capacity, raw health and status fields, and temperature-slot meanings remain provisional. Zero temperature slots may be unused. Negative current has been confirmed as discharge; positive charging still awaits a hardware comparison.</p></dialog>
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="detail-body">
+    <h2 id="detail-title">Battery details</h2>
+    <p id="detail-status" role="status"></p>
+    <dl id="attributes"></dl>
+    <p class="footnote">Capacity, raw health and status fields, and temperature-slot meanings remain provisional. Zero temperature slots may be unused. Negative current has been confirmed as discharge; positive charging still awaits a hardware comparison.</p>
+  </div>
+  <div class="detail-footer">
+    <p id="detail-error" class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="detail-refresh">Refresh</button>
+      <button type="button" id="detail-rename" class="quiet">Rename</button>
+      <button type="button" id="detail-remove" class="quiet danger">Remove</button>
+      <button type="button" id="detail-close" class="quiet" autofocus>Close</button>
+    </div>
+  </div>
+</dialog>
 <footer id="version"></footer>
 </body></html>

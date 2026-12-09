@@ -9,6 +9,8 @@ const node = (tag, text, className) => {
 const friendly = text => String(text || '').replaceAll('_', ' ');
 let state = null, loadedAt = 0, firstLoad = true, loadSequence = 0, appliedSequence = 0;
 let editorContext = null, detailId = null, lastOperations = [];
+let detailLoadSequence = 0;
+const detailMutations = new Set();
 async function api(path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6000);
@@ -23,12 +25,12 @@ async function api(path, body) {
     return result;
   } finally { clearTimeout(timer); }
 }
-function message(text, error = false) {
-  $('message').textContent = text;
-  $('message').classList.toggle('error', error);
+function setStatus(id, text) {
+  const element = $(id);
+  if (element.textContent !== text) element.textContent = text;
 }
-function button(text, action, quiet = false, focus = '') {
-  const result = node('button', text, quiet ? 'quiet' : '');
+function button(text, action, focus = '') {
+  const result = node('button', text);
   result.type = 'button'; result.addEventListener('click', action);
   if (focus) result.dataset.focus = focus;
   return result;
@@ -39,9 +41,29 @@ function age(ms) {
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
   return `${Math.floor(seconds / 3600)}h ago`;
 }
-function stamp(battery) {
+function stamp(battery, label = 'Last good reading') {
   if (!battery.has_sample) return 'Not read yet';
-  return `Last good reading ${age(battery.age_ms + performance.now() - loadedAt)}`;
+  return `${label} ${age(battery.age_ms + performance.now() - loadedAt)}`;
+}
+function detailBattery() {
+  return state?.batteries.find(battery => battery.id === detailId);
+}
+function renderDetailActions() {
+  const battery = detailBattery();
+  const unavailable = !battery || battery.pending || detailMutations.has(detailId) || document.body.classList.contains('offline');
+  $('detail-refresh').disabled = unavailable || !state?.available;
+  $('detail-rename').disabled = $('detail-refresh').disabled;
+  $('detail-remove').disabled = unavailable;
+}
+function setConnection(online, text) {
+  document.body.classList.toggle('offline', !online);
+  $('monitor-status').classList.toggle('online', online);
+  if ($('connection').textContent !== text) {
+    $('connection').textContent = text;
+    const trigger = $('monitor-status').querySelector('summary');
+    trigger.setAttribute('aria-label', online ? 'Monitor connection status: online' : 'Monitor connection status: offline');
+    trigger.title = text;
+  }
 }
 function render() {
   if (!state) return;
@@ -49,38 +71,42 @@ function render() {
   $('batteries').replaceChildren();
   if (!state.batteries.length) $('batteries').append(node('p', 'No batteries saved yet. Choose Add battery to find one.', 'muted'));
   for (const battery of state.batteries) {
-    const card = node('article', undefined, 'card');
+    const card = node('article', undefined, 'card battery-card');
     const stale = battery.stale || battery.has_sample && battery.age_ms > 60000;
     card.classList.toggle('stale', stale);
-    const title = button(battery.name, () => showDetail(battery.id), false, `detail-${battery.id}`);
-    title.className = 'name'; card.append(title);
-    if (battery.app_suffix) card.append(node('p', `App serial ends ${battery.app_suffix}`, 'muted'));
-    card.append(node('div', battery.has_sample ? `${battery.soc_pct}%` : '—', 'soc'));
-    card.append(node('span', battery.activity + (stale && battery.has_sample ? ' · last observed' : ''), 'badge'));
-    if (battery.has_sample) card.append(node('p', `${battery.voltage_v.toFixed(3)} V · ${battery.current_a.toFixed(3)} A`));
-    const timestamp = node('p', stamp(battery), 'muted'); timestamp.dataset.age = battery.id;
-    card.append(timestamp);
-    if (battery.last_error) card.append(node('p', `Read failed: ${friendly(battery.last_error)}. ${battery.has_sample ? 'Showing the last good reading.' : ''}`, 'error'));
-    if (battery.pending) card.append(node('p', 'Refresh queued or in progress…', 'muted'));
-    const actions = node('div', undefined, 'actions');
-    const refresh = button('Refresh', () => mutate(`/api/batteries/${battery.id}/refresh`, {}), false, `refresh-${battery.id}`);
-    refresh.disabled = battery.pending || !state.available;
-    const rename = button('Rename', () => edit(battery), true, `rename-${battery.id}`);
-    const remove = button('Remove', () => {
-      if (confirm(`Remove ${battery.name} from this monitor?`)) mutate(`/api/batteries/${battery.id}/remove`, {});
-    }, true, `remove-${battery.id}`);
-    remove.disabled = battery.pending; remove.classList.add('danger');
-    rename.disabled = remove.disabled || !state.available;
-    actions.append(refresh, rename, remove); card.append(actions); $('batteries').append(card);
+    const title = button(battery.name, () => showDetail(battery.id), `detail-${battery.id}`);
+    title.className = 'name';
+    title.setAttribute('aria-haspopup', 'dialog');
+    if (battery.app_suffix) title.append(node('span', ` (${battery.app_suffix})`, 'suffix'));
+    const soc = node('div', battery.has_sample ? String(battery.soc_pct) : '—', 'soc');
+    if (battery.has_sample) soc.append(node('span', '%'));
+    const readout = node('div', undefined, 'readout');
+    const badge = node('span', battery.activity + (stale && battery.has_sample ? ' · last observed' : ''), 'badge');
+    if (battery.activity === 'Charging') badge.classList.add('charging');
+    if (battery.activity === 'Discharging') badge.classList.add('discharging');
+    readout.append(badge);
+    if (battery.has_sample) readout.append(node('span', `${battery.voltage_v.toFixed(3)} V · ${battery.current_a.toFixed(3)} A`, 'stats'));
+    const timestamp = node('div', undefined, 'age');
+    const readingAge = node('span', stamp(battery, 'Read'));
+    readingAge.dataset.age = battery.id;
+    timestamp.append(readingAge);
+    if (battery.pending) timestamp.append(' · Refreshing…');
+    card.append(title, soc, readout, timestamp);
+    if (battery.last_error) {
+      const retained = battery.has_sample ? '. Showing the last good reading.' : '.';
+      card.append(node('p', `Read failed: ${friendly(battery.last_error)}${retained}`, 'battery-note error'));
+    }
+    $('batteries').append(card);
   }
+  renderDetailActions();
   $('refresh').disabled = !state.available || !state.batteries.length;
   $('discover').disabled = !state.available || state.batteries.length >= state.capacity;
   $('scan').disabled = state.scan_pending;
-  $('scan-status').textContent = state.scan_pending ? 'Scanning or waiting for the current battery read…' :
-    state.scan_generation ? `${state.discovered.length} likely battery devices found. Select one to verify and add.` : 'Start a scan to find nearby batteries.';
+  const active = state.operations.filter(job => job.state === 'queued' || job.state === 'running');
+  renderScanStatus(active);
   $('candidates').replaceChildren();
   for (const device of state.discovered) {
-    const card = node('article', undefined, 'card');
+    const card = node('article', undefined, 'card candidate');
     card.append(node('h3', device.name || 'Unnamed battery'));
     card.append(node('p', `${device.address} · ${device.rssi} dBm`, 'muted'));
     const add = button(device.registered ? 'Already saved' : 'Add', () => edit(null, device));
@@ -94,25 +120,30 @@ function render() {
       (job.error ? `: ${friendly(job.error)}` : '') + (job.attempts > 1 ? ` (${job.attempts} attempts)` : '');
     $('jobs').append(node('li', label, job.error ? 'error' : ''));
   }
-  const active = jobs.filter(job => job.state === 'queued' || job.state === 'running');
-  if (state.error) message(friendly(state.error), true);
-  else if (state.ble_faulted) message('Bluetooth cleanup failed. Restart the ESP32 to recover.', true);
-  else if (active.length) message(`${active.length} operation${active.length === 1 ? '' : 's'} queued or in progress. Readings update as each completes.`);
+  setStatus('activity-status', active.length ? `${active.length} pending` : '');
+  if (state.error) setStatus('message', friendly(state.error));
+  else if (state.ble_faulted) setStatus('message', 'Bluetooth cleanup failed. Restart the ESP32 to recover.');
   else {
     const failures = jobs.filter(job => lastOperations.includes(job.id) && job.state === 'error');
-    if (failures.length) { message(failures.map(job => `${job.name || 'Operation'}: ${friendly(job.error)}`).join('; '), true); $('activity').open = true; }
-    else message('');
+    setStatus('message', failures.map(job => `${job.name || 'Operation'}: ${friendly(job.error)}`).join('; '));
+    if (failures.length) $('activity').open = true;
   }
   $('version').textContent = `Batdog ${state.firmware} · ${state.batteries.length}/${state.capacity} batteries saved`;
   if (focused) document.querySelector(`[data-focus="${focused}"]`)?.focus({preventScroll: true});
+}
+function renderScanStatus(active) {
+  const count = state.discovered.length;
+  if (state.scan_pending) setStatus('scan-status', 'Scan queued or in progress…');
+  else if (active.some(job => job.kind === 'register')) setStatus('scan-status', 'Checking battery before saving…');
+  else if (state.scan_generation) setStatus('scan-status', `${count} nearby ${count === 1 ? 'battery' : 'batteries'} found.`);
+  else setStatus('scan-status', 'Start a scan to find nearby batteries.');
 }
 async function load() {
   const sequence = ++loadSequence;
   const result = await api('/api/state');
   if (sequence < appliedSequence) return;
   appliedSequence = sequence; state = result; loadedAt = performance.now();
-  document.body.classList.remove('offline');
-  $('connection').textContent = 'Connected to monitor';
+  setConnection(true, 'Connected to monitor');
   render();
   if (firstLoad) {
     firstLoad = false;
@@ -121,21 +152,27 @@ async function load() {
       lastOperations = refreshed.operations || [];
     }
   }
-  if (detailId && $('detail').open) await loadDetail(detailId);
+  if (detailId && $('detail').open) {
+    if (detailBattery()) await loadDetail(detailId);
+    else $('detail-status').textContent = 'Battery is no longer saved.';
+  }
 }
 async function poll() {
   try { await load(); }
-  catch (_) { document.body.classList.add('offline'); $('connection').textContent = 'Monitor unreachable. Showing the last loaded readings; they may be out of date.'; }
+  catch (_) {
+    setConnection(false, 'Monitor unreachable. Showing the last loaded readings; they may be out of date.');
+    renderDetailActions();
+  }
   const busy = state?.operations.some(job => job.state === 'queued' || job.state === 'running');
   setTimeout(poll, busy ? 1000 : 5000);
 }
-async function mutate(path, body) {
+async function mutate(path, body, onError = text => setStatus('message', text)) {
   try {
     const result = await api(path, body);
     lastOperations = result.operations || (result.operation ? [result.operation] : []);
     await load();
     return true;
-  } catch (error) { message(error.message || 'Request failed. Try again.', true); return false; }
+  } catch (error) { onError(error.message || 'Request failed. Try again.'); return false; }
 }
 function edit(battery, device) {
   editorContext = battery ? {battery} : {device, scan_generation: state.scan_generation};
@@ -165,15 +202,31 @@ $('edit-form').addEventListener('submit', async event => {
   finally { $('edit-save').disabled = false; }
 });
 async function showDetail(id) {
-  detailId = id; $('detail-title').textContent = 'Battery details'; $('attributes').replaceChildren();
-  $('detail-status').textContent = 'Loading…'; $('detail').showModal();
-  try { await loadDetail(id); } catch (_) { $('detail-status').textContent = 'Could not load details.'; }
+  detailId = id;
+  $('detail-title').textContent = detailBattery()?.name || 'Battery details';
+  $('attributes').replaceChildren();
+  $('detail-status').textContent = 'Loading…';
+  $('detail-error').textContent = '';
+  renderDetailActions();
+  $('detail').showModal();
+  $('detail').scrollTop = 0;
+  await loadDetail(id);
 }
 async function loadDetail(id) {
-  const battery = await api(`/api/batteries/${id}`);
-  if (detailId !== id || !$('detail').open) return;
+  const sequence = ++detailLoadSequence;
+  let battery;
+  try { battery = await api(`/api/batteries/${id}`); }
+  catch (_) {
+    if (sequence === detailLoadSequence && detailId === id && $('detail').open && detailBattery()) {
+      $('detail-status').textContent = 'Could not load details.';
+    }
+    return;
+  }
+  if (sequence !== detailLoadSequence || detailId !== id || !$('detail').open || !detailBattery()) return;
   $('detail-title').textContent = battery.name;
-  $('detail-status').textContent = `${stamp(battery)}${battery.last_error ? ' · last read failed: ' + friendly(battery.last_error) : ''}`;
+  const readStatus = battery.last_error ? 'Last read failed: ' + friendly(battery.last_error) : '';
+  const progress = battery.pending ? 'Refresh queued or in progress…' : '';
+  $('detail-status').textContent = [stamp(battery), readStatus, progress].filter(Boolean).join(' · ');
   const labels = [
     ['address', 'Bluetooth address'], ['address_type', 'Address type'], ['advertised_name', 'Advertised name'], ['app_suffix', 'App serial suffix'],
     ['activity', 'Activity'], ['soc_pct', 'State of charge', '%'], ['voltage_v', 'Pack voltage', 'V'], ['current_a', 'Signed current', 'A'],
@@ -188,18 +241,62 @@ async function loadDetail(id) {
     $('attributes').append(node('dt', label), node('dd', formatted + (unit && value !== undefined && value !== null ? ' ' + unit : '')));
   }
 }
+async function mutateDetail(operation) {
+  const id = detailId;
+  if (!id || detailMutations.has(id)) return;
+  detailMutations.add(id);
+  $('detail-error').textContent = '';
+  renderDetailActions();
+  try {
+    const success = await mutate(`/api/batteries/${id}/${operation}`, {}, text => {
+      if (detailId === id && $('detail').open) $('detail-error').textContent = text;
+      else setStatus('message', text);
+    });
+    if (success && operation === 'remove' && detailId === id) $('detail').close();
+  } finally {
+    detailMutations.delete(id);
+    renderDetailActions();
+  }
+}
+function scan() {
+  setStatus('scan-status', 'Starting scan…');
+  mutate('/api/scan', {}, text => setStatus('scan-status', `Could not start scan. ${text}`));
+}
 $('refresh').addEventListener('click', () => mutate('/api/refresh', {}));
-$('discover').addEventListener('click', () => { $('discovery').hidden = false; mutate('/api/scan', {}); $('discovery').scrollIntoView({behavior: 'smooth'}); });
-$('scan').addEventListener('click', () => mutate('/api/scan', {}));
-$('hide-discovery').addEventListener('click', () => { $('discovery').hidden = true; });
+$('discover').addEventListener('click', () => {
+  $('discovery').hidden = false;
+  $('discover').setAttribute('aria-expanded', 'true');
+  scan();
+  $('discovery').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+});
+$('scan').addEventListener('click', scan);
+$('hide-discovery').addEventListener('click', () => {
+  $('discovery').hidden = true;
+  $('discover').setAttribute('aria-expanded', 'false');
+  $('discover').focus();
+});
 $('edit-cancel').addEventListener('click', () => $('editor').close());
+$('detail-refresh').addEventListener('click', () => mutateDetail('refresh'));
+$('detail-rename').addEventListener('click', () => {
+  const battery = detailBattery();
+  if (battery) edit(battery);
+});
+$('detail-remove').addEventListener('click', () => {
+  const battery = detailBattery();
+  if (battery && confirm(`Remove ${battery.name} from this monitor?`)) mutateDetail('remove');
+});
 $('detail-close').addEventListener('click', () => $('detail').close());
-$('detail').addEventListener('close', () => { detailId = null; });
+$('detail').addEventListener('close', () => {
+  if ($('detail').open) return;
+  const card = document.querySelector(`[data-focus="detail-${detailId}"]`);
+  detailId = null;
+  (card || $('batteries').querySelector('.name') || $('discover')).focus({preventScroll: true});
+});
 setInterval(() => {
   if (!state) return;
   for (const battery of state.batteries) {
     const element = document.querySelector(`[data-age="${battery.id}"]`);
-    if (element) element.textContent = stamp(battery);
+    if (element) element.textContent = stamp(battery, 'Read');
   }
 }, 1000);
 poll();
