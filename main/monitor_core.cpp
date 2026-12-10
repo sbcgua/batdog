@@ -72,12 +72,14 @@ const char *activity(double current) {
 }
 const char *state_name(State state) {
     switch (state) { case State::Queued: return "queued"; case State::Running: return "running";
-        case State::Done: return "done"; case State::Error: return "error"; default: return "empty"; }
+        case State::Done: return "done"; case State::Error: return "error";
+        case State::Cancelled: return "cancelled"; default: return "empty"; }
 }
 const char *kind_name(Kind kind) { return kind == Kind::Scan ? "scan" : kind == Kind::Register ? "register" : "refresh"; }
 void Store::initialize(const Config &value, Save save, void *context) {
     config = valid_config(value) ? value : Config{};
     cache = {}; jobs = {}; discovered_count = 0; scan_generation = 0; sequence_ = 0;
+    interval_minutes = 5; periodic_jobs_ = {};
     save_ = save; context_ = context;
 }
 int Store::find(const battery::Address &address) const {
@@ -129,11 +131,39 @@ const char *Store::refresh(size_t index, uint64_t now, bool only_stale, uint32_t
     id = 0;
     if (index >= config.count) return "not_found";
     const auto &entry = config.entries[index];
-    for (const auto &job : jobs) if (active(job) && job.kind != Kind::Scan && job.entry.address == entry.address) { id = job.id; return nullptr; }
+    for (auto &job : jobs) if (active(job) && job.kind != Kind::Scan && job.entry.address == entry.address) {
+        if (!only_stale) job.scheduled = false; // A manual request keeps its shared job if monitoring is turned off.
+        id = job.id; return nullptr;
+    }
     const auto &sample = cache[index];
-    if (only_stale && sample.valid && !*sample.error && now - sample.sampled_ms < kFreshMs) return nullptr;
+    if (only_stale && (interval_minutes ? sample.attempted_ms && now - sample.attempted_ms < freshness_ms() :
+        sample.valid && !*sample.error && now - sample.sampled_ms < kFreshMs)) return nullptr;
     auto *job = allocate(Kind::Refresh); if (!job) return "queue_full";
     job->entry = entry; id = job->id; return nullptr;
+}
+bool Store::set_interval(unsigned minutes) {
+    if (minutes > 60) return false;
+    interval_minutes = minutes;
+    if (!minutes) for (auto &job : jobs) if (job.scheduled && job.state == State::Queued) job.state = State::Cancelled;
+    return true;
+}
+uint64_t Store::next_check_ms(size_t index) const {
+    if (!interval_minutes || index >= config.count) return 0;
+    return cache[index].attempted_ms ? cache[index].attempted_ms + freshness_ms() : 5000;
+}
+void Store::schedule(uint64_t now) {
+    if (!interval_minutes) return;
+    // Finish one due batch before starting another; no overlapping or catch-up cycles.
+    for (uint32_t id : periodic_jobs_) if (id) for (const auto &job : jobs)
+        if (job.id == id && active(job)) return;
+    periodic_jobs_ = {};
+    for (size_t i = 0; i < config.count; ++i) {
+        if (pending(config.entries[i].address) || now < next_check_ms(i)) continue;
+        uint32_t id = 0;
+        if (refresh(i, now, false, id)) break; // Retry queue pressure on the next poll.
+        periodic_jobs_[i] = id;
+        for (auto &job : jobs) if (job.id == id) job.scheduled = true;
+    }
 }
 const char *Store::rename(size_t index, const char *alias, const char *suffix) {
     if (index >= config.count) return "not_found";

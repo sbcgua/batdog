@@ -15,6 +15,11 @@
 <section id="batteries" class="grid" aria-label="Registered batteries"></section>
 <section id="discovery" hidden><div class="section-head"><h2>Nearby batteries</h2><button id="scan">Scan again</button><button id="hide-discovery" class="quiet">Close</button></div><p>Close Redodo and disconnect its Bluetooth connection before reading a battery. Registration checks telemetry before saving.</p><div id="scan-status" role="status"></div><div id="candidates" class="grid"></div></section>
 <p id="message" class="error" role="status"></p>
+<details id="monitoring"><summary>Automatic checks <span id="monitoring-summary"></span></summary>
+  <form id="monitoring-form"><label for="interval">Check batteries</label><select id="interval" disabled></select><button id="save-interval" type="submit" disabled>Save</button></form>
+  <p class="muted">Checks run on the monitor even with this page closed. Off stops scheduled checks; an active read finishes. Refresh is always available.</p>
+  <p id="monitoring-message" role="status"></p>
+</details>
 <details id="activity"><summary>Recent activity <span id="activity-status" role="status"></span></summary><ol id="jobs"></ol></details>
 </main>
 <dialog id="editor"><form id="edit-form"><h2 id="edit-title">Add battery</h2><p id="edit-identity"></p><label>Battery name<input id="name" required maxlength="48" autocomplete="off"></label><label>App serial suffix <span class="muted">(optional)</span><input id="suffix" maxlength="16" autocomplete="off"></label><p id="edit-error" role="alert"></p><div class="actions"><button type="button" id="edit-cancel" class="quiet">Cancel</button><button id="edit-save" type="submit">Save</button></div></form></dialog>

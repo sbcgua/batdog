@@ -26,7 +26,7 @@ struct Cache {
     char error[64]{};
 };
 enum class Kind { Scan, Register, Refresh };
-enum class State { Empty, Queued, Running, Done, Error };
+enum class State { Empty, Queued, Running, Done, Error, Cancelled };
 struct Job {
     uint32_t id = 0;
     Kind kind = Kind::Scan;
@@ -37,6 +37,7 @@ struct Job {
     uint32_t duration_ms = 0;
     char error[64]{};
     char retry_error[64]{};
+    bool scheduled = false;
 };
 using Save = bool (*)(const Config &, void *);
 bool valid_label(const char *text, size_t capacity, bool empty = false);
@@ -56,6 +57,7 @@ public:
     std::array<battery::Discovery, battery::kMaxDiscovered> discovered{};
     size_t discovered_count = 0;
     uint32_t scan_generation = 0;
+    unsigned interval_minutes = 5;
     void initialize(const Config &value, Save save, void *context);
     const char *scan(uint32_t &id);
     const char *add(uint32_t scan_id, const Entry &entry, uint32_t &id);
@@ -69,10 +71,16 @@ public:
     void complete(uint32_t id, const battery::Result &result, uint64_t now);
     bool pending(const battery::Address &address) const;
     bool scan_pending() const;
+    bool set_interval(unsigned minutes);
+    void schedule(uint64_t now);
+    uint64_t next_check_ms(size_t index) const;
+    uint64_t freshness_ms() const { return interval_minutes ? uint64_t(interval_minutes) * 60000 : kFreshMs; }
+    uint64_t stale_ms() const { return interval_minutes ? freshness_ms() + 60000 : kStaleMs; }
 private:
     Save save_ = nullptr;
     void *context_ = nullptr;
     uint32_t sequence_ = 0;
+    std::array<uint32_t, kMaxBatteries> periodic_jobs_{};
     Job *allocate(Kind kind);
 };
 }  // namespace monitor

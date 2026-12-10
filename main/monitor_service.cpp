@@ -4,6 +4,10 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#ifdef BATDOG_MONITOR_HOST_TEST
+#include "monitor_test_sdk.hpp"
+#else
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -12,6 +16,7 @@
 #include "freertos/semphr.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#endif
 
 namespace monitor_service {
 namespace {
@@ -34,6 +39,20 @@ bool save(const monitor::Config &value, void *) {
     nvs_close(handle);
     if (error != ESP_OK) ESP_LOGE(kTag, "Registry save failed: %s", esp_err_to_name(error));
     return error == ESP_OK;
+}
+const char *set_interval(unsigned minutes) {
+    if (minutes > 60) return "invalid_interval";
+    if (minutes == store.interval_minutes) return nullptr;
+    nvs_handle_t handle;
+    esp_err_t error = nvs_open("batdog_registry", NVS_READWRITE, &handle);
+    if (error != ESP_OK) return "settings_storage_failed";
+    error = nvs_set_u32(handle, "interval_min", minutes);
+    if (error == ESP_OK) error = nvs_commit(handle);
+    nvs_close(handle);
+    if (error != ESP_OK) return "settings_storage_failed";
+    store.set_interval(minutes);
+    ESP_LOGI(kTag, "Monitoring interval saved: %u minutes (0=off)", minutes);
+    return nullptr;
 }
 void completion(const battery::Result &result, void *context) {
     const uint32_t id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(context));
@@ -62,11 +81,16 @@ cJSON *battery_json(size_t index, bool details) {
     add_identity(json, entry);
     cJSON_AddBoolToObject(json, "has_sample", cache.valid);
     cJSON_AddBoolToObject(json, "pending", store.pending(entry.address));
-    cJSON_AddBoolToObject(json, "stale", !cache.valid || *cache.error || now - cache.sampled_ms > monitor::kStaleMs);
+    cJSON_AddBoolToObject(json, "stale", !cache.valid || *cache.error || now - cache.sampled_ms > store.stale_ms());
     cJSON_AddStringToObject(json, "last_error", cache.error);
     cJSON_AddStringToObject(json, "activity", cache.valid ? monitor::activity(cache.sample.current_a) : "Unknown");
     if (cache.attempted_ms) cJSON_AddNumberToObject(json, "last_attempt_age_ms", now - cache.attempted_ms);
     else cJSON_AddNullToObject(json, "last_attempt_age_ms");
+    cJSON_AddStringToObject(json, "last_check_result", !cache.attempted_ms ? "never" : *cache.error ? "error" : "ok");
+    if (store.interval_minutes && !store.pending(entry.address)) {
+        const auto due = store.next_check_ms(index);
+        cJSON_AddNumberToObject(json, "next_check_in_ms", due > now ? due - now : 0);
+    } else cJSON_AddNullToObject(json, "next_check_in_ms");
     if (!cache.valid) {
         cJSON_AddNullToObject(json, "age_ms"); cJSON_AddNullToObject(json, "soc_pct");
         cJSON_AddNullToObject(json, "voltage_v"); cJSON_AddNullToObject(json, "current_a");
@@ -118,13 +142,19 @@ bool initialize() {
     if (open != ESP_OK) { storage_error = "registry_storage_unavailable"; return false; }
     size_t size = sizeof(config);
     const esp_err_t read = nvs_get_blob(handle, "config", &config, &size);
+    uint32_t interval = 5;
+    const esp_err_t settings = nvs_get_u32(handle, "interval_min", &interval);
     nvs_close(handle);
     if (read != ESP_ERR_NVS_NOT_FOUND && (read != ESP_OK || size != sizeof(config) || !monitor::valid_config(config))) {
         storage_error = "invalid_saved_registry_not_erased"; return false;
     }
     if (read == ESP_OK) store.initialize(config, save, nullptr);
+    if ((settings != ESP_OK && settings != ESP_ERR_NVS_NOT_FOUND) || interval > 60) {
+        storage_error = "invalid_saved_monitor_settings_not_erased"; return false;
+    }
+    store.set_interval(interval);
     storage_error = nullptr;
-    ESP_LOGI(kTag, "Registry loaded: %u/%u batteries", unsigned(store.config.count), unsigned(monitor::kMaxBatteries));
+    ESP_LOGI(kTag, "Registry loaded: %u/%u batteries; monitoring interval=%u minutes", unsigned(store.config.count), unsigned(monitor::kMaxBatteries), interval);
     return true;
 }
 void poll() {
@@ -132,6 +162,7 @@ void poll() {
     monitor::Job operation;
     {
         Lock lock;
+        store.schedule(now_ms());
         auto *job = store.next(now_ms());
         if (!job) return;
         operation = *job;
@@ -162,7 +193,11 @@ cJSON *snapshot() {
     cJSON_AddBoolToObject(json, "ble_busy", battery_ble::is_busy());
     cJSON_AddBoolToObject(json, "ble_faulted", battery_ble::is_faulted());
     cJSON_AddNumberToObject(json, "capacity", monitor::kMaxBatteries);
-    cJSON_AddNumberToObject(json, "freshness_ms", monitor::kFreshMs);
+    cJSON_AddNumberToObject(json, "freshness_ms", store.freshness_ms());
+    cJSON_AddNumberToObject(json, "stale_after_ms", store.stale_ms());
+    auto *monitoring = cJSON_AddObjectToObject(json, "monitoring");
+    cJSON_AddNumberToObject(monitoring, "interval_minutes", store.interval_minutes);
+    cJSON_AddBoolToObject(monitoring, "enabled", store.interval_minutes != 0);
     auto *batteries = cJSON_AddArrayToObject(json, "batteries");
     for (size_t i = 0; i < store.config.count; ++i) cJSON_AddItemToArray(batteries, battery_json(i, false));
     auto *jobs = cJSON_AddArrayToObject(json, "operations");
@@ -177,6 +212,7 @@ cJSON *snapshot() {
         cJSON_AddStringToObject(item, "retry_error", job.retry_error);
         cJSON_AddNumberToObject(item, "attempts", job.attempts);
         cJSON_AddNumberToObject(item, "duration_ms", job.duration_ms);
+        cJSON_AddBoolToObject(item, "scheduled", job.scheduled);
         cJSON_AddItemToArray(jobs, item);
     }
     cJSON_AddNumberToObject(json, "scan_generation", store.scan_generation);
@@ -210,7 +246,12 @@ const char *action(const char *path, const cJSON *body, cJSON *&response) {
     const char *error = nullptr;
     response = cJSON_CreateObject();
     if (!response) return "out_of_memory";
-    if (std::strcmp(path, "/api/scan") == 0) error = store.scan(job_id);
+    if (std::strcmp(path, "/api/settings") == 0) {
+        const auto *interval = cJSON_GetObjectItemCaseSensitive(body, "interval_minutes");
+        if (!cJSON_IsNumber(interval) || interval->valuedouble < 0 || interval->valuedouble > 60 || interval->valuedouble != interval->valueint)
+            error = "invalid_interval";
+        else error = set_interval(unsigned(interval->valueint));
+    } else if (std::strcmp(path, "/api/scan") == 0) error = store.scan(job_id);
     else if (std::strcmp(path, "/api/register") == 0) {
         monitor::Entry entry;
         const auto *type = cJSON_GetObjectItemCaseSensitive(body, "address_type");
@@ -248,5 +289,31 @@ const char *action(const char *path, const cJSON *body, cJSON *&response) {
     if (!error && job_id) cJSON_AddNumberToObject(response, "operation", job_id);
     if (!error && !job_id && !cJSON_HasObjectItem(response, "operations")) cJSON_AddBoolToObject(response, "saved", true);
     return error;
+}
+bool command(const char *line) {
+    if (std::strcmp(line, "monitor status") == 0) {
+        auto *json = snapshot();
+        if (json) {
+            cJSON_DeleteItemFromObjectCaseSensitive(json, "operations");
+            cJSON_DeleteItemFromObjectCaseSensitive(json, "discovered");
+            auto *batteries = cJSON_GetObjectItemCaseSensitive(json, "batteries");
+            for (int i = 0; i < cJSON_GetArraySize(batteries); ++i) {
+                auto *item = cJSON_GetArrayItem(batteries, i);
+                for (const char *key : {"id", "address", "address_type", "name", "advertised_name", "app_suffix", "activity", "soc_pct", "voltage_v", "current_a"})
+                    cJSON_DeleteItemFromObjectCaseSensitive(item, key);
+                cJSON_AddNumberToObject(item, "index", i);
+            }
+        }
+        char *text = json ? cJSON_PrintUnformatted(json) : nullptr;
+        if (text) { std::printf("monitor_state %s\n", text); cJSON_free(text); }
+        else std::printf("error monitor_unavailable\n");
+        cJSON_Delete(json);
+    } else if (std::strncmp(line, "monitor interval ", 17) == 0) {
+        char *end = nullptr; const auto minutes = std::strtoul(line + 17, &end, 10);
+        if (end == line + 17 || *end || minutes > 60 || !mutex || storage_error) std::printf("error invalid_interval\n");
+        else { Lock lock; const char *error = set_interval(unsigned(minutes));
+            std::printf("monitor_settings %s\n", error ? error : "saved"); }
+    } else return false;
+    std::fflush(stdout); return true;
 }
 }  // namespace monitor_service

@@ -27,6 +27,7 @@ battery::Result reading(unsigned soc = 70) {
 void fleet(unsigned size) {
     Disk disk;
     monitor::Store store; store.initialize({}, persist, &disk);
+    store.set_interval(0); // Preserve explicit coverage of legacy freshness requests.
     uint32_t scan_id, duplicate;
     assert(!store.scan(scan_id)); assert(!store.scan(duplicate) && duplicate == scan_id);
     auto *job = store.next(0); assert(job && job->id == scan_id && !store.next(0));
@@ -74,8 +75,60 @@ void fleet(unsigned size) {
     assert(!store.remove(0) && store.config.count == size - 1);
     assert(store.cache[0].sample.soc_pct == 80); // Cache follows shifted identity.
 }
+void periodic() {
+    Disk disk; monitor::Config config; config.count = 10;
+    for (unsigned i = 0; i < 10; ++i) {
+        config.entries[i].address.bytes = {2,0,0,0,0,uint8_t(i+1)};
+        std::strcpy(config.entries[i].alias, "Periodic fixture");
+    }
+    monitor::Store store; store.initialize(config, persist, &disk);
+    assert(store.interval_minutes == 5 && store.stale_ms() == 360000);
+    assert(!store.set_interval(61) && store.interval_minutes == 5);
+    assert(store.next_check_ms(0) == 5000);
+    store.schedule(4999); assert(!store.next(4999));
+    store.schedule(5000);
+    auto *job = store.next(5000); assert(job && job->scheduled);
+    uint32_t first = job->id, manual = 0;
+    assert(!store.refresh(0, 5001, false, manual) && manual == first);
+    assert(!job->scheduled); // Manual requests share the read but survive Off.
+    battery::Result failed; failed.error = "response_timeout_or_disconnect";
+    store.complete(first, failed, 6000);
+    for (unsigned i = 1; i < 10; ++i) {
+        job = store.next(7000+i); assert(job && job->scheduled);
+        store.complete(job->id, reading(), 8000+i);
+    }
+    assert(!store.cache[0].valid && !std::strcmp(store.cache[0].error, failed.error));
+    store.schedule(305999); assert(!store.next(305999));
+    assert(!store.refresh(0, 10000, true, manual) && !manual); // Error does not cause tab-driven retry storms.
+    store.schedule(306000); job = store.next(306000); assert(job && job->entry.address == config.entries[0].address);
+    store.schedule(400000); // No second batch while the first is running.
+    store.complete(job->id, reading(91), 400000);
+    assert(store.next_check_ms(0) == 700000);
+    store.schedule(400000); // Other batteries are due; one read per entry, no catch-up.
+    job = store.next(400000); assert(job);
+    uint32_t keep = 0;
+    assert(!store.refresh(2, 400000, false, keep));
+    assert(store.set_interval(0));
+    assert(store.next_check_ms(0) == 0);
+    unsigned cancelled = 0;
+    for (const auto &item : store.jobs) if (item.state == monitor::State::Cancelled) ++cancelled;
+    assert(cancelled == 7); // One running and one manual read remain.
+    store.complete(job->id, failed, 401000);
+    assert(store.cache[1].valid && store.cache[1].sample.soc_pct == 70 && *store.cache[1].error);
+    job = store.next(401000); assert(job && job->id == keep);
+    store.complete(keep, reading(), 402000);
+    store.schedule(9999999); assert(!store.next(9999999));
+    assert(store.set_interval(1));
+    store.schedule(9999999);
+    unsigned queued = 0;
+    for (const auto &item : store.jobs) if (item.state == monitor::State::Queued) ++queued;
+    assert(queued == 10 && disk.writes == 0); // Scheduling never persists telemetry.
+    assert(store.stale_ms() == 120000);
+    monitor::Store rebooted; rebooted.initialize(config, persist, &disk); rebooted.set_interval(0);
+    rebooted.schedule(5000); assert(!rebooted.next(5000) && !rebooted.cache[0].valid);
+}
 int main() {
-    fleet(5); fleet(10);
+    fleet(5); fleet(10); periodic();
     assert(std::strcmp(monitor::activity(-0.051), "Discharging") == 0);
     assert(std::strcmp(monitor::activity(0.051), "Charging") == 0);
     assert(std::strcmp(monitor::activity(-0.04), "Idle") == 0);
@@ -109,5 +162,5 @@ int main() {
     assert(store.config.count == 1); // Failed registration was not persisted.
     monitor::Config corrupt = disk.config; corrupt.version = 99; assert(!monitor::valid_config(corrupt));
     corrupt = disk.config; corrupt.count = 11; assert(!monitor::valid_config(corrupt));
-    std::puts("PASS monitor core: 5/10 fixtures, dedup, unknown reboot, stale retention, bounded retry, atomic storage, limits, labels, activity");
+    std::puts("PASS monitor core: 5/10 fixtures, dedup, periodic timing/Off/manual sharing, no catch-up, stale retention, bounded retry, atomic storage, limits, labels, activity");
 }

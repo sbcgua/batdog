@@ -27,19 +27,23 @@ function label(value, limit, optional = false) {
   return value;
 }
 
-export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRefresh = false} = {}) {
-  const started = performance.now(), registry = new Map(), jobs = [];
+export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRefresh = false, clock = () => performance.now()} = {}) {
+  const started = clock(), registry = new Map(), jobs = [];
   let sequence = 0, scanGeneration = 0, discovered = false, workerTimer, closed = false;
-  const now = () => Math.floor(performance.now() - started);
+  let intervalMinutes = 5, periodicJobs = [];
+  const now = () => Math.floor(clock() - started);
+  const freshness = () => intervalMinutes ? intervalMinutes * 60000 : 30000;
+  const staleAfter = () => intervalMinutes ? freshness() + 60000 : 60000;
   const pending = id => jobs.some(job => active(job) && job.entry?.id === id);
   const scanPending = () => jobs.some(job => active(job) && job.kind === 'scan');
   const snapshotBattery = (entry, details = false) => {
     const sample = entry.fixture, age = now() - entry.sampled;
     const result = {id: entry.id, address: sample.address, address_type: sample.address_type,
       name: entry.name, advertised_name: sample.name, app_suffix: entry.app_suffix,
-      has_sample: true, pending: pending(entry.id), stale: Boolean(entry.last_error) || age > 60000,
+      has_sample: true, pending: pending(entry.id), stale: Boolean(entry.last_error) || age > staleAfter(),
       last_error: entry.last_error, activity: sample.current_a > 0.05 ? 'Charging' : sample.current_a < -0.05 ? 'Discharging' : 'Idle',
-      last_attempt_age_ms: now() - entry.attempted, age_ms: age,
+      last_attempt_age_ms: now() - entry.attempted, last_check_result: entry.last_error ? 'error' : 'ok', age_ms: age,
+      next_check_in_ms: intervalMinutes && !pending(entry.id) ? Math.max(0, entry.attempted + freshness() - now()) : null,
       soc_pct: sample.soc_pct, voltage_v: sample.voltage_v, current_a: sample.current_a};
     if (details) {
       for (const key of ['cells_v', 'temperature_slots_raw_c', 'remaining_ah', 'reported_capacity_ah', 'cycles', 'soh_raw', 'protection_raw', 'balancing_raw', 'heater_raw']) result[key] = sample[key];
@@ -50,8 +54,9 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
   };
   const state = () => ({firmware: 'dev-simulator', uptime_ms: now(), heap_free: 92620,
     available: true, error: '', ble_busy: jobs.some(job => job.state === 'running'), ble_faulted: false,
-    capacity: 10, freshness_ms: 30000, batteries: [...registry.values()].map(entry => snapshotBattery(entry)),
-    operations: jobs.map(({id, kind, state, name, error, retry_error, attempts, duration_ms}) => ({id, kind, state, name, error, retry_error, attempts, duration_ms})),
+    capacity: 10, freshness_ms: freshness(), stale_after_ms: staleAfter(), monitoring: {enabled: intervalMinutes > 0, interval_minutes: intervalMinutes},
+    batteries: [...registry.values()].map(entry => snapshotBattery(entry)),
+    operations: jobs.map(({id, kind, state, name, error, retry_error, attempts, duration_ms, scheduled}) => ({id, kind, state, name, error, retry_error, attempts, duration_ms, scheduled})),
     scan_generation: scanGeneration, scan_pending: scanPending(), discovered: discovered ? fixtures.map(sample => ({
       address: sample.address, address_type: sample.address_type, name: sample.name, rssi: sample.rssi,
       manufacturer_id: 0, connectable: true, registered: registry.has(sample.id)})) : []});
@@ -76,24 +81,43 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
       job.duration_ms = now() - began; job.state = job.error ? 'error' : 'done'; runNext();
     }, job.kind === 'scan' ? scanDelayMs : readDelayMs);
   }
-  function queue(kind, entry) {
+  function queue(kind, entry, scheduled = false) {
     const duplicate = jobs.find(job => active(job) && (kind === 'scan' ? job.kind === 'scan' : job.kind !== 'scan' && job.entry.id === entry.id));
-    if (duplicate) return duplicate.id;
+    if (duplicate) { if (!scheduled && kind === 'refresh') duplicate.scheduled = false; return duplicate.id; }
     if (jobs.length === 24) {
       const oldest = jobs.filter(job => !active(job)).sort((a, b) => a.id - b.id)[0];
       if (!oldest) fail('queue_full');
       jobs.splice(jobs.indexOf(oldest), 1);
     }
-    jobs.push({id: ++sequence, kind, entry, name: entry?.name || '', state: 'queued', attempts: 0, duration_ms: 0, error: '', retry_error: ''});
+    jobs.push({id: ++sequence, kind, entry, name: entry?.name || '', state: 'queued', attempts: 0, duration_ms: 0, error: '', retry_error: '', scheduled});
     // Yield so responses expose queued/running transitions without blocking HTTP.
     setImmediate(runNext); return sequence;
   }
   function refresh(entry, onlyStale) {
-    if (pending(entry.id)) return jobs.find(job => active(job) && job.entry?.id === entry.id).id;
-    if (onlyStale && !entry.last_error && now() - entry.sampled < 30000) return 0;
+    if (pending(entry.id)) {
+      const job = jobs.find(job => active(job) && job.entry?.id === entry.id);
+      if (!onlyStale) job.scheduled = false;
+      return job.id;
+    }
+    if (onlyStale && (intervalMinutes ? now() - entry.attempted < freshness() : !entry.last_error && now() - entry.sampled < 30000)) return 0;
     return queue('refresh', entry);
   }
+  function schedule() {
+    if (closed || !intervalMinutes || periodicJobs.some(id => jobs.some(job => job.id === id && active(job)))) return;
+    periodicJobs = [];
+    for (const entry of registry.values()) {
+      if (pending(entry.id) || now() < entry.attempted + freshness()) continue;
+      try { periodicJobs.push(queue('refresh', entry, true)); }
+      catch (error) { if (error.message === 'queue_full') break; throw error; }
+    }
+  }
   function action(url, body) {
+    if (url === '/api/settings') {
+      if (!Number.isInteger(body.interval_minutes) || body.interval_minutes < 0 || body.interval_minutes > 60) fail('invalid_interval', 400);
+      intervalMinutes = body.interval_minutes;
+      if (!intervalMinutes) for (const job of jobs) if (job.scheduled && job.state === 'queued') job.state = 'cancelled';
+      return {saved: true};
+    }
     if (url === '/api/scan') return {operation: queue('scan')};
     if (url === '/api/register') {
       let name, suffix;
@@ -165,7 +189,9 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
     }
   });
   server.requestTimeout = 3000; server.headersTimeout = 3000;
-  server.on('close', () => { closed = true; clearTimeout(workerTimer); });
+  const periodicTimer = setInterval(schedule, 100);
+  periodicTimer.unref();
+  server.on('close', () => { closed = true; clearTimeout(workerTimer); clearInterval(periodicTimer); });
   return server;
 }
 

@@ -94,6 +94,12 @@ def main():
                     str(root / "main/web_server.cpp"), str(root / "tests/web_server_test.cpp"),
                     str(cjson_object), "-o", str(http_test)], check=True)
     subprocess.run([str(http_test)], check=True)
+    monitor_service_test = build / "monitor_service_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    "-I", str(root / "tests"), "-I", str(cjson), str(root / "main/monitor_core.cpp"),
+                    str(root / "tests/monitor_service_test.cpp"), str(cjson_object),
+                    "-o", str(monitor_service_test)], check=True)
+    subprocess.run([str(monitor_service_test)], check=True)
     ota_test = build / "ota_policy_test"
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
                     str(root / "tests/ota_policy_test.cpp"), "-o", str(ota_test)], check=True)

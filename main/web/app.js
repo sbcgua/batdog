@@ -9,6 +9,7 @@ const node = (tag, text, className) => {
 const friendly = text => String(text || '').replaceAll('_', ' ');
 let state = null, loadedAt = 0, firstLoad = true, loadSequence = 0, appliedSequence = 0;
 let editorContext = null, detailId = null, lastOperations = [];
+let intervalDirty = false, savingInterval = false;
 let detailLoadSequence = 0;
 const detailMutations = new Set();
 async function api(path, body) {
@@ -45,6 +46,26 @@ function stamp(battery, label = 'Last good reading') {
   if (!battery.has_sample) return 'Not read yet';
   return `${label} ${age(battery.age_ms + performance.now() - loadedAt)}`;
 }
+function nextCheck(battery) {
+  if (battery.pending) return 'Checking…';
+  if (!state?.monitoring?.enabled) return 'Automatic checks off';
+  if (battery.next_check_in_ms === null || battery.next_check_in_ms === undefined) return 'Next check pending';
+  const ms = Math.max(0, battery.next_check_in_ms - (performance.now() - loadedAt));
+  return ms <= 0 ? 'Check due' : `Next in ${ms < 60000 ? Math.ceil(ms / 1000) + 's' : Math.ceil(ms / 60000) + 'm'}`;
+}
+function lastCheck(battery) {
+  if (battery.last_attempt_age_ms === null || battery.last_attempt_age_ms === undefined) return 'Not checked yet';
+  return `Last check ${age(battery.last_attempt_age_ms + performance.now() - loadedAt)} · ${battery.last_check_result === 'error' ? 'Failed' : 'OK'}`;
+}
+function renderMonitoring() {
+  if (!state) return;
+  const minutes = state.monitoring?.interval_minutes ?? 0;
+  setStatus('monitoring-summary', minutes ? `· Every ${minutes} min` : '· Off');
+  if (!intervalDirty) $('interval').value = String(minutes);
+  const unavailable = !state.available || document.body.classList.contains('offline') || savingInterval;
+  $('interval').disabled = unavailable;
+  $('save-interval').disabled = unavailable || !intervalDirty;
+}
 function detailBattery() {
   return state?.batteries.find(battery => battery.id === detailId);
 }
@@ -72,7 +93,7 @@ function render() {
   if (!state.batteries.length) $('batteries').append(node('p', 'No batteries saved yet. Choose Add battery to find one.', 'muted'));
   for (const battery of state.batteries) {
     const card = node('article', undefined, 'card battery-card');
-    const stale = battery.stale || battery.has_sample && battery.age_ms > 60000;
+    const stale = battery.stale || battery.has_sample && battery.age_ms + performance.now() - loadedAt > (state.stale_after_ms ?? 60000);
     card.classList.toggle('stale', stale);
     const title = button(battery.name, () => showDetail(battery.id), `detail-${battery.id}`);
     title.className = 'name';
@@ -90,7 +111,8 @@ function render() {
     const readingAge = node('span', stamp(battery, 'Read'));
     readingAge.dataset.age = battery.id;
     timestamp.append(readingAge);
-    if (battery.pending) timestamp.append(' · Refreshing…');
+    const next = node('span', ' · ' + nextCheck(battery));
+    next.dataset.next = battery.id; timestamp.append(next);
     card.append(title, soc, readout, timestamp);
     if (battery.last_error) {
       const retained = battery.has_sample ? '. Showing the last good reading.' : '.';
@@ -99,6 +121,7 @@ function render() {
     $('batteries').append(card);
   }
   renderDetailActions();
+  renderMonitoring();
   $('refresh').disabled = !state.available || !state.batteries.length;
   $('discover').disabled = !state.available || state.batteries.length >= state.capacity;
   $('scan').disabled = state.scan_pending;
@@ -147,7 +170,9 @@ async function load() {
   render();
   if (firstLoad) {
     firstLoad = false;
-    if (state.available && state.batteries.length) {
+    // Scheduled mode owns freshness. Off retains the original one-time page
+    // freshness request; ordinary state polling never starts battery reads.
+    if (!state.monitoring?.enabled && state.available && state.batteries.length) {
       const refreshed = await api('/api/refresh', {only_stale: true});
       lastOperations = refreshed.operations || [];
     }
@@ -162,6 +187,7 @@ async function poll() {
   catch (_) {
     setConnection(false, 'Monitor unreachable. Showing the last loaded readings; they may be out of date.');
     renderDetailActions();
+    renderMonitoring();
   }
   const busy = state?.operations.some(job => job.state === 'queued' || job.state === 'running');
   setTimeout(poll, busy ? 1000 : 5000);
@@ -226,7 +252,7 @@ async function loadDetail(id) {
   $('detail-title').textContent = battery.name;
   const readStatus = battery.last_error ? 'Last read failed: ' + friendly(battery.last_error) : '';
   const progress = battery.pending ? 'Refresh queued or in progress…' : '';
-  $('detail-status').textContent = [stamp(battery), readStatus, progress].filter(Boolean).join(' · ');
+  $('detail-status').textContent = [stamp(battery), lastCheck(battery), nextCheck(battery), readStatus, progress].filter(Boolean).join(' · ');
   const labels = [
     ['address', 'Bluetooth address'], ['address_type', 'Address type'], ['advertised_name', 'Advertised name'], ['app_suffix', 'App serial suffix'],
     ['activity', 'Activity'], ['soc_pct', 'State of charge', '%'], ['voltage_v', 'Pack voltage', 'V'], ['current_a', 'Signed current', 'A'],
@@ -262,6 +288,24 @@ function scan() {
   setStatus('scan-status', 'Starting scan…');
   mutate('/api/scan', {}, text => setStatus('scan-status', `Could not start scan. ${text}`));
 }
+for (let minutes = 0; minutes <= 60; minutes++) {
+  const option = node('option', minutes ? `Every ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : 'Off');
+  option.value = String(minutes); $('interval').append(option);
+}
+$('interval').addEventListener('change', () => { intervalDirty = true; setStatus('monitoring-message', ''); renderMonitoring(); });
+$('monitoring-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (savingInterval || !intervalDirty) return;
+  const interval = Number($('interval').value);
+  savingInterval = true; renderMonitoring();
+  try {
+    await api('/api/settings', {interval_minutes: interval});
+    intervalDirty = false;
+    setStatus('monitoring-message', interval ? `Saved: checks every ${interval} min.` : 'Saved: automatic checks off.');
+    await load();
+  } catch (error) { setStatus('monitoring-message', error.message || 'Could not save interval.'); }
+  finally { savingInterval = false; renderMonitoring(); }
+});
 $('refresh').addEventListener('click', () => mutate('/api/refresh', {}));
 $('discover').addEventListener('click', () => {
   $('discovery').hidden = false;
@@ -297,6 +341,8 @@ setInterval(() => {
   for (const battery of state.batteries) {
     const element = document.querySelector(`[data-age="${battery.id}"]`);
     if (element) element.textContent = stamp(battery, 'Read');
+    const next = document.querySelector(`[data-next="${battery.id}"]`);
+    if (next) next.textContent = ' · ' + nextCheck(battery);
   }
 }, 1000);
 poll();

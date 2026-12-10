@@ -24,6 +24,8 @@ function battery(index) {
     advertised_name: `Fixture ${index + 1}`, app_suffix: index === 0 ? 'ABC' : '',
     has_sample: index !== 3, pending: false, stale: index >= 3, age_ms: index === 3 ? null : index === 4 ? 120000 : 2000,
     last_error: index === 4 ? 'response_timeout_or_disconnect' : '',
+    last_attempt_age_ms: index === 3 ? null : 2000, last_check_result: index === 3 ? 'never' : index === 4 ? 'error' : 'ok',
+    next_check_in_ms: 300000,
     soc_pct: index === 3 ? null : 80 - index, voltage_v: index === 3 ? null : 13.1,
     current_a: index === 3 ? null : current,
     activity: index === 3 ? 'Unknown' : current > 0 ? 'Charging' : current < 0 ? 'Discharging' : 'Idle'};
@@ -31,7 +33,8 @@ function battery(index) {
 
 function setFleet(count) {
   fixture = {firmware: 'fixture', available: true, error: '', ble_busy: false, ble_faulted: false,
-    capacity: 10, freshness_ms: 30000, uptime_ms: 100000, batteries: Array.from({length: count}, (_, i) => battery(i)),
+    capacity: 10, freshness_ms: 300000, stale_after_ms: 360000, monitoring: {enabled: true, interval_minutes: 5},
+    uptime_ms: 100000, batteries: Array.from({length: count}, (_, i) => battery(i)),
     operations: [], scan_pending: false, scan_generation: 0, discovered: []};
 }
 
@@ -59,6 +62,13 @@ const server = http.createServer(async (req, res) => {
     if (req.headers['x-batdog-request'] !== '1') return send({error: 'missing_header'}, 403);
     let raw = ''; for await (const part of req) raw += part;
     const body = JSON.parse(raw || '{}'); requests.push({path: url.pathname, body});
+    if (url.pathname === '/api/settings') {
+      assert(Number.isInteger(body.interval_minutes) && body.interval_minutes >= 0 && body.interval_minutes <= 60);
+      fixture.monitoring = {enabled: body.interval_minutes > 0, interval_minutes: body.interval_minutes};
+      fixture.freshness_ms = body.interval_minutes ? body.interval_minutes * 60000 : 30000;
+      fixture.stale_after_ms = body.interval_minutes ? fixture.freshness_ms + 60000 : 60000;
+      return send({saved: true}, 202);
+    }
     if (url.pathname === '/api/refresh') return send({operations: [job('refresh')]});
     if (url.pathname === '/api/scan') {
       fixture.scan_generation = job('scan'); fixture.discovered = [{address: '02:00:00:00:01:01', address_type: 0, name: 'New fixture', rssi: -65, connectable: true, registered: false}];
@@ -159,8 +169,19 @@ try {
   for (const label of ['Charging', 'Discharging', 'Idle', 'Unknown', 'Read failed', 'last observed']) assert(text.includes(label), label);
   assert.equal(await evaluate("new Set([...document.querySelectorAll('#batteries .badge')].slice(0, 3).map(badge => getComputedStyle(badge).backgroundColor)).size"), 3,
     'Charging, Discharging, and Idle have distinct badge colors');
-  for (let i = 0; i < 30 && !requests.some(request => request.path === '/api/refresh' && request.body.only_stale === true); i++) await delay(100);
-  assert(requests.some(request => request.path === '/api/refresh' && request.body.only_stale === true));
+  assert(!requests.some(request => request.path === '/api/refresh'), 'Opening a page does not trigger BLE reads');
+  await evaluate("document.getElementById('monitoring').open=true; document.getElementById('interval').value='1'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");
+  await waitFor("document.getElementById('monitoring-summary').textContent.includes('Every 1 min') && document.getElementById('save-interval').disabled");
+  await evaluate("document.getElementById('interval').value='0'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");
+  await waitFor("document.getElementById('monitoring-summary').textContent.includes('Off') && document.getElementById('save-interval').disabled");
+  const freshnessBefore = requests.filter(request => request.path === '/api/refresh' && request.body.only_stale).length;
+  await reload(5);
+  for (let i = 0; i < 30 && requests.filter(request => request.path === '/api/refresh' && request.body.only_stale).length === freshnessBefore; ++i) await delay(100);
+  assert.equal(requests.filter(request => request.path === '/api/refresh' && request.body.only_stale).length, freshnessBefore + 1,
+    'Off preserves the one-time page-load freshness request');
+  await evaluate("document.getElementById('interval').value='5'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");
+  await waitFor("document.getElementById('monitoring-summary').textContent.includes('Every 5 min') && document.getElementById('save-interval').disabled");
+  await evaluate("document.getElementById('monitoring').open=false");
 
   const hitCard = await evaluate(`(() => {
     const soc = document.querySelector('#batteries .soc').getBoundingClientRect();
@@ -206,13 +227,13 @@ try {
   for (const [width, height, mobile] of [[1280, 720, false], [390, 650, true], [320, 568, true]]) {
     await cdp('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile});
     await reload(4);
-    assert(await evaluate("document.getElementById('version').getBoundingClientRect().bottom <= innerHeight"),
-      `Four batteries and footer fit within ${width} × ${height}`);
+    const image = await cdp('Page.captureScreenshot', {format: 'png'});
+    fs.writeFileSync(path.join(output, `compact-4-${width}.png`), Buffer.from(image.data, 'base64'));
+    const footerBottom = await evaluate("document.getElementById('version').getBoundingClientRect().bottom");
+    assert(footerBottom <= height, `Four batteries and footer fit within ${width} × ${height} (footer at ${footerBottom})`);
     assert(await evaluate("document.querySelector('header').getBoundingClientRect().height < 70"),
       `Header fits on one line at ${width} px`);
     assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'), `No overflow at ${width} px`);
-    const image = await cdp('Page.captureScreenshot', {format: 'png'});
-    fs.writeFileSync(path.join(output, `compact-4-${width}.png`), Buffer.from(image.data, 'base64'));
   }
 
   setFleet(10); await reload(10);
@@ -228,7 +249,7 @@ try {
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
     checks: ['cached/unknown/stale/error/activity display', 'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
-      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'freshness request', 'mobile overflow', 'four batteries fit on phone and laptop'],
+      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'mobile overflow', 'four batteries fit on phone and laptop'],
     requests: requests.map(request => request.path),
     screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'desktop-10.png', 'mobile-10.png']};
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n');

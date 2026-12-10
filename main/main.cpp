@@ -67,6 +67,7 @@ void command(const char *line) {
         reply("error ota_busy"); return;
     }
     if (wifi_network::command(line)) return;
+    if (monitor_service::command(line)) return;
     if (std::strcmp(line, "ping") == 0) {
         reply("pong");
     } else if (std::strncmp(line, "ping ", 5) == 0) {
@@ -102,7 +103,7 @@ void command(const char *line) {
             reply(battery_ble::read(static_cast<unsigned>(index)));
         }
     } else if (std::strcmp(line, "help") == 0) {
-        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, ota status, help; use tools/wifi.py and tools/ota.py for private setup");
+        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, ota status, monitor status, monitor interval <0..60>, help; use tools/wifi.py and tools/ota.py for private setup");
     } else {
         // Do not echo arbitrary input: future configuration commands may contain secrets.
         reply("error unknown_command");

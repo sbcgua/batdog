@@ -53,12 +53,17 @@ button {
 button:disabled { opacity: .55; cursor: default; }
 button.quiet { background: transparent; color: inherit; border-color: var(--line); }
 button.danger { color: var(--danger); }
-button:focus-visible, input:focus-visible, summary:focus-visible {
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 3px solid #64b6e0;
   outline-offset: 2px;
 }
 header button { font-size: .875rem; white-space: nowrap; }
 .refresh-short { display: none; }
+#monitoring { margin-block: 2px; }
+#monitoring summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+#monitoring-summary { color: var(--muted); font-size: .85em; }
+#monitoring-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 10px; }
+#interval { font: inherit; min-height: 44px; max-width: 100%; padding: 4px 8px; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 
 #monitor-status summary {
   display: flex;
@@ -136,6 +141,7 @@ button.name:hover { text-decoration: underline; }
 .readout { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; font-size: .8rem; }
 .stats, .age { color: var(--muted); font-variant-numeric: tabular-nums; }
 .age { font-size: .75rem; }
+@media (max-width: 359px) { .battery-card { padding-bottom: 3px; } }
 .badge {
   padding: 2px 6px;
   border-radius: 6px;

@@ -114,6 +114,45 @@ try {
   checks.push('bounded operation history and HTTP errors including 513-byte rejection; server stays responsive');
   const occupied = spawnSync(process.execPath, [script, '--port', String(server.address().port)], {encoding: 'utf8', windowsHide: true, timeout: 5000});
   assert.equal(occupied.status, 1); assert.match(occupied.stderr, /already in use/);
+  await close();
+  let clockMs = 0;
+  await start({clock: () => clockMs, readDelayMs: 250, failRefresh: true});
+  assert.equal((await state()).monitoring.interval_minutes, 5);
+  value = (await complete((await request('/api/scan', {}, 202)).operation)).value;
+  for (const device of value.discovered) {
+    await complete((await request('/api/register', registration(device, value.scan_generation), 202)).operation);
+  }
+  value = await state();
+  assert(value.batteries.every(b => b.next_check_in_ms === 300000 && b.last_check_result === 'ok'));
+  for (const interval of [-1, 61, 1.5, '5', null]) await request('/api/settings', {interval_minutes: interval}, 400);
+  assert.equal((await state()).monitoring.interval_minutes, 5, 'invalid settings are atomic');
+  await request('/api/settings', {interval_minutes: 1}, 202);
+  clockMs = 59000; await delay(150);
+  assert(!(await state()).operations.some(job => job.scheduled));
+  clockMs = 60000; await delay(120);
+  value = await state();
+  const scheduled = value.operations.filter(job => job.scheduled);
+  assert.equal(scheduled.length, 4);
+  const shared = await request(`/api/batteries/${value.batteries[3].id}/refresh`, {}, 202);
+  assert.equal(shared.operation, scheduled[3].id);
+  await request('/api/settings', {interval_minutes: 0}, 202);
+  value = await state();
+  assert.equal(value.operations.filter(job => job.state === 'cancelled').length, 2);
+  await complete(shared.operation);
+  assert((await state()).batteries.every(b => b.next_check_in_ms === null));
+  const countBeforeOff = (await state()).operations.length;
+  clockMs = 660000; await delay(150);
+  assert.equal((await state()).operations.length, countBeforeOff);
+  await request('/api/settings', {interval_minutes: 1}, 202);
+  await delay(1300); // The server schedules and finishes reads without state polling or an open page.
+  value = await state();
+  assert.equal(value.operations.length, countBeforeOff + 4, 'one due read per battery, no catch-up burst');
+  const failure = value.batteries.find(b => b.name === 'Demo Load');
+  assert.equal(failure.last_check_result, 'error');
+  assert(failure.has_sample && failure.soc_pct === 80 && failure.stale && failure.last_error);
+  assert(value.batteries.filter(b => b.last_check_result === 'ok').length === 3);
+  assert.deepEqual(await request('/api/refresh', {only_stale: true}, 202), {operations: []});
+  checks.push('periodic scheduling without page polling, interval/Off validation, shared manual reads, cancelled queued work, no catch-up, failed-read retention');
   await close(); await start({failRefresh: true});
   value = (await complete((await request('/api/scan', {}, 202)).operation)).value;
   const load = value.discovered.find(device => device.name === 'Demo Load');

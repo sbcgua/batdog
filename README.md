@@ -4,11 +4,11 @@ ESP32 firmware for monitoring Redodo 12.8 V, 100 Ah RG24 Bluetooth batteries. Th
 
 **Resuming development:** start with [docs/RESUME.md](docs/RESUME.md). The T8 functional checkpoint is validated. The revised order is UI refinement with a Node.js device simulator, authenticated OTA, configurable periodic monitoring, an optional integration decision, then hardware selection. The local battery reference and build evidence are intentionally ignored by Git; retain this workspace or back them up separately when moving machines.
 
-**Current firmware: 0.4.0.** Authenticated HTTPS OTA and a rollback-enabled bootloader are installed on the T8. The compact UI is user-accepted on hardware. The first real HTTPS upload and boot confirmation passed in the user terminal. For setup and subsequent updates, use the commands in [docs/OTA.md](docs/OTA.md). All 62 Python tests and five native suites pass; USB enrollment/HTTPS server startup and serial smoke pass. Physical interrupted-update/rollback and concurrent TLS/BLE memory checks remain pending user-run LAN validation.
+**Current firmware: 0.5.0.** Periodic monitoring is implemented with a saved five-minute default, a 1-60-minute range and Off. Use **Automatic checks** below the battery cards to change it. Hardware checks passed for Off/interval restart persistence, four real battery reads, and repeated timer-driven reads; Wi-Fi, the registry and the enrolled OTA certificate were retained. The monitor reads through the existing BLE queue without a browser; cards show the next check, and details show the last check/outcome and last good sample. Authenticated HTTPS OTA and a rollback-enabled bootloader are installed on the T8. The compact UI is user-accepted on hardware. The first real HTTPS upload and boot confirmation passed in the user terminal. For setup and subsequent updates, use the commands in [docs/OTA.md](docs/OTA.md). All 62 Python tests and six native suites pass; USB enrollment/HTTPS server startup and serial smoke pass. Physical interrupted-update/rollback and concurrent TLS/BLE memory checks remain pending user-run LAN validation.
 
 **Previous monitor acceptance (0.3.2):** The T8 serves an embedded HTTP monitor with cached overview/details, scan/add, editable names, refresh, and removal, using a persistent ten-battery registry and one BLE worker. The user confirmed those main flows on two real batteries, including rename/remove/re-add and standalone iPhone Safari operation with saved registrations. Restart/power-loss persistence and automatic retry recovery are verified. The HTTP checker passes, with scan deduplication and polling up to 311 ms in this run. Build, serial smoke, three native C++ suites, all 53 Python host tests, and empty/five/ten-battery browser fixtures pass. Synthetic fleet tests remain separate from two-pack hardware acceptance and broader radio/protocol reliability checks. The agent's Windows environment blocks direct LAN sockets, so user-run checks supply actual HTTP evidence.
 
-Wi-Fi setup, credential persistence through software reboot and physical power loss, and recovery from rejected credentials were verified on 0.3.0 before this increment. Wi-Fi/BLE coexistence yielded five successful telemetry reads from six attempts; one BLE connection failure recovered, and all sampled Wi-Fi/serial checks passed. Periodic monitoring, optional MQTT, and later boards remain future phases; OTA acceptance is the current task.
+Wi-Fi setup, credential persistence through software reboot and physical power loss, and recovery from rejected credentials were verified on 0.3.0 before this increment. Wi-Fi/BLE coexistence yielded five successful telemetry reads from six attempts; one BLE connection failure recovered, and all sampled Wi-Fi/serial checks passed. Optional MQTT and later boards remain future phases; periodic monitoring is now deployed for user review.
 
 **UI development:** the dependency-free [Node.js simulator](tools/dev_server.mjs) serves the firmware web assets and four synthetic batteries through scan/add. Each server restart starts with an empty registry. Browser reload keeps process state and loads the compact overview. Tap a battery card to see details and use Refresh, Rename, or Remove. See [docs/UI_DEV.md](docs/UI_DEV.md) for preview and verification. Hardware work is postponed. M5Stamp C3 is now owned, a LILYGO T-Display is under consideration, and Stamp Pico is optional.
 
@@ -17,6 +17,24 @@ Wi-Fi setup, credential persistence through software reboot and physical power l
 **Historical phase-2 checkpoint:** firmware 0.2.1 passed serial smoke checks and read real telemetry from three batteries; a fourth was subsequently verified. Battery-initiated MTU negotiation succeeded at 131 bytes. An initial run had ten of thirteen reads succeed in about 1.5–2.2 seconds; three connection failures recovered cleanly, and all concurrent serial pings passed. The user confirmed SOC (100%, 100%, 68%) and voltage agreed with the Redodo app at its displayed precision. A subsequent known-discharge test confirmed negative current means discharge. Positive charging, current magnitude, temperatures, and other provisional fields remain under validation. The phase-1 measurements below describe firmware 0.1.0.
 
 Verified hardware: ESP32-D0WD revision 1.0, two cores, 40 MHz crystal, 4 MB flash, and a CP210x USB-to-UART bridge. The application binary is 185,456 bytes; initial free heap was 301,508 bytes. These observations replace assumptions based solely on the generic T8 product page; external PSRAM has not been tested or required.
+
+## Periodic battery checks
+
+Open **Automatic checks**, choose Off or an interval from 1 to 60 minutes, then Save. The default is five minutes. The setting survives restart and normal USB/OTA updates; telemetry stays in RAM. After a restart with monitoring enabled, the first queued checks begin after five seconds. Each battery is next due one interval after its completed attempt, including failures. A manual read satisfies that battery's due time; manual/timer requests share an existing pending job. One due batch finishes before another begins, with no catch-up bursts after scans, slow reads or OTA.
+
+Off cancels queued scheduled reads; an active read and explicit manual requests finish. Refresh all and per-battery Refresh remain available. Scheduled mode opens the page from cached data without starting extra reads. Off preserves the original one-time page-load freshness request (30 seconds); ordinary status polling never reads batteries.
+
+Cards show the last good reading's age and next-check countdown. Details also show the last completed check/outcome. Failed reads immediately show an error and retain the old sample. Otherwise a sample becomes stale after the selected interval plus a one-minute grace; Off uses the previous 60-second stale threshold. Ages and countdowns use uptime and need no internet/time server. Temporarily disable phone Bluetooth or disconnect Redodo when comparing real pack readings so it does not hold the battery connection.
+
+USB diagnostics, useful when LAN access is unavailable:
+
+```text
+monitor status
+monitor interval 0
+monitor interval 5
+```
+
+`monitor status` is a bounded credential-free summary with indexed battery check/sample ages and due times. The interval commands use the same saved setting as the page; zero means Off. The HTTP contract adds `POST /api/settings` with `{"interval_minutes": 5}` and the existing same-origin JSON request header. `GET /api/state` adds `monitoring`, `stale_after_ms`, and per-battery `last_check_result`/`next_check_in_ms`; a pending read or Off has no next-check countdown. See RESUME.md for current hardware evidence.
 
 ## Preview and develop the UI without an ESP32
 
