@@ -1,6 +1,6 @@
 # Batdog firmware plan
 
-**Current, 2026-12-10:** firmware 0.5.0 periodic monitoring is deployed on the T8. The user-approved five-minute default, 1-60 minute range and Off are implemented. Native, host, simulator and browser checks pass; bounded hardware checks confirm saved settings across restart and real scheduled reads. The real UI is ready for user review; longer mixed-result stability and older OTA failure/rollback gaps remain explicit. See RESUME.md.
+**Current, 2026-12-10:** firmware 0.5.0 periodic monitoring is deployed on the T8. The user-approved five-minute default, 1-60 minute range and Off are implemented. Native, host, simulator and browser checks pass; bounded hardware checks confirm saved settings across restart and real scheduled reads. The user subsequently accepted the real monitor after approximately 24 hours of operation with no issues noticed. The user has decided to postpone MQTT/Home Assistant because there is no active installation. Next is discussion of accumulated analytics directly on the device; feature requests and implementation scope are still pending. Hardware selection remains later. The duration report has no accompanying uptime/heap trace; longer measured mixed-result stability and older OTA failure/rollback gaps remain explicit. See RESUME.md.
 
 **Revised roadmap, 2026-11-15:** continue on the existing TTGO T8. Next: a dependency-free Node.js device simulator and interactive UI/UX refinement; then authenticated OTA; then configurable periodic monitoring. MQTT/Home Assistant integration is a separate decision after discussing its usefulness. Hardware selection and ports move to the end. Stamp Pico is no longer the mandatory next target; the user now owns an M5Stamp C3 and is also considering a LILYGO T-Display.
 
@@ -206,6 +206,8 @@ Validate first on the T8, without a Pico prerequisite. Include bounded remote di
 
 ### 6. Periodic monitoring on the T8
 
+Status, 2026-12-10: The user reports that the 0.5.0 monitor worked for approximately 24 hours with no issues noticed. Periodic monitoring is accepted for normal use. This is user-reported operational evidence without a new uptime/heap trace; OTA interruption/rollback, longer measured mixed-result stability and protocol-field verification remain tracked separately. The integration decision has since been made: postpone MQTT/HA and discuss on-device analytics. No specific failure-injection result or physical five/ten-pack acceptance is inferred from the duration report.
+
 Confirmed goals: poll without an open browser, roughly every 5-10 minutes, with a page-configurable interval; show when checks occurred; tolerate some batteries being unavailable. User-approved defaults: enabled at 5 minutes, a global interval adjustable from 1 to 60 minutes, plus Off. Firmware 0.5.0 implements these settings through the existing worker. Persist only configuration in NVS, never every telemetry sample. See README.md for controls and RESUME.md for validation evidence.
 
 Feed the existing single BLE queue; do not create a second worker. Schedule each registered battery when due, spread work sequentially, and let successful manual reads satisfy that battery's next due time. Deduplicate timer/browser requests. Bound connection retries/backoff, yield after failures, continue other batteries, and retry an unavailable one at its next due time. Prevent overlapping cycles and catch-up bursts when a scan, slow operation or OTA makes a deadline pass. After reboot read configured batteries once through the queue, then resume the interval; no history backfill.
@@ -216,7 +218,13 @@ Replace the current fixed 60-second stale policy with one appropriate to the con
 
 Done when interval/Off survives restart, reads continue without browsers, timer/manual requests share jobs, one unreachable battery cannot prevent others updating, overdue work cannot grow without bound, UI freshness matches the interval, and repeated mixed-result cycles have stable queue/memory behavior on hardware. Test five/ten policies synthetically and real radio behavior separately.
 
-### 7. Optional MQTT / Home Assistant integration decision
+### 7. Accumulated on-device analytics (requirements discussion)
+
+User decision, 2026-12-10: add accumulated analytics directly on the device rather than an external integration at this stage. The user has several feature requests to discuss first. No metrics, retention period, persistence policy, time model, storage layout or UI has been agreed. Do not implement analytics or select a storage architecture before that discussion. The existing firmware keeps telemetry in RAM; persistent sample history is not already available. Continue on the accepted T8 baseline and keep hardware selection later.
+
+### Deferred: MQTT / Home Assistant integration
+
+Decision, 2026-12-10: the user explicitly postpones MQTT/HA because they have no active installation. It is not the next implementation task or a dependency for on-device analytics. Retain the considerations below for a future user-requested revisit; no broker/integration work is currently authorized.
 
 Recommendation: deliver periodic monitoring independently, keep MQTT deferred until there is a concrete broker/consumer requirement. MQTT is not needed to display status or to integrate initially with a Home Assistant instance on the same LAN. HA can poll the existing cached JSON endpoint with its RESTful integration; identify batteries by stable ID rather than array order and expose sample age/error. HA's HTTP polling must not start a BLE query per request. This route needs some HA configuration but no MQTT broker or custom firmware protocol.
 
@@ -242,7 +250,7 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 - All four known batteries returned telemetry without a pairing/PIN exchange; other revisions remain unverified. Scale is settled at at least five batteries, with ten as the current design target; the phone app is Redodo on iPhone.
 - Hardware selection is postponed; M5Stamp C3 is now physically owned, Pico is optional, and the T-Display variant/display interaction is undecided.
 - Standalone 5 V power without USB data is confirmed. Do not add deep sleep or require a host computer/internet for local monitoring.
-- OTA uses a separate HTTPS service, USB-enrolled certificate pin, privately provisioned password-derived bearer credential, inactive-slot upload and startup rollback. Physical upload/failure/memory acceptance remains pending; see OTA.md.
+- OTA uses a separate HTTPS service, USB-enrolled certificate pin, privately provisioned password-derived bearer credential, inactive-slot upload and startup rollback. Real HTTPS upload and boot confirmation passed; physical interruption/failed-startup rollback and concurrent TLS/BLE memory acceptance remain pending. See OTA.md.
 
 ## Research references
 
