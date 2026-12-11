@@ -4,6 +4,8 @@ Firmware 0.6.0 adds RAM-only battery analytics, optional network time, and mDNS.
 
 ## Battery details
 
+Prepared 0.6.2 also displays signed power beside the current row: pack voltage × signed current from the same reading, rounded to one decimal watt. Positive means charging, negative means discharging; missing input gives Unknown. This is browser-side arithmetic with no added device storage or history. Current text is green for fresh Charging, red for fresh Discharging, and neutral for Idle, stale, unavailable or offline readings. The existing activity deadband applies; card colors and the estimate averaging policy are unaffected.
+
 The cards stay compact. Open a battery to see the following near the top of its detail view:
 
 - SOC chart: rolling 24 hours, ten-minute buckets, latest successful reading per bucket. A missing bucket breaks the line; cached readings are never copied into empty buckets. Polling can be faster or slower than chart resolution. The chart does not initiate BLE reads.

@@ -170,6 +170,14 @@ try {
     await cdp('Page.navigate', {url: base});
     await waitFor(`!globalThis.__batdog_previous_document && document.readyState === 'complete' && document.querySelectorAll('#batteries .card').length === ${count} && document.getElementById('connection')?.textContent === 'Connected to monitor'`);
   }
+  async function checkCurrentColor(direction) {
+    for (const scheme of ['light', 'dark']) {
+      await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+      const rgb = await evaluate("getComputedStyle(document.querySelector('.detail-current')).color.match(/\\d+/g).map(Number)");
+      assert(direction === 'charging' ? rgb[1] > rgb[0] && rgb[1] > rgb[2] : rgb[0] > rgb[1] && rgb[0] > rgb[2], `${direction} current color in ${scheme} mode`);
+    }
+    await cdp('Emulation.setEmulatedMedia', {features: []});
+  }
 
   console.log(JSON.stringify(await cdp('Browser.getVersion')));
   await cdp('Page.enable'); await cdp('Runtime.enable');
@@ -213,6 +221,9 @@ try {
   assert(hitCard, 'Tapping the SOC opens details through the card button');
   await waitFor("document.getElementById('attributes').textContent.includes('Cell voltages')");
   assert(await evaluate("document.getElementById('attributes').textContent.includes('Health (raw)')"));
+  assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '+19.7 W');
+  assert(await evaluate("document.querySelector('.detail-current').classList.contains('charging')"));
+  await checkCurrentColor('charging');
   await evaluate("document.getElementById('discharge-session-info').focus()");
   assert(await evaluate("getComputedStyle(document.getElementById('discharge-session-help')).display === 'block'"));
   assert(await evaluate("document.getElementById('discharge-session-help').textContent.includes('including idle time')"));
@@ -289,24 +300,38 @@ try {
   const mobile = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'mobile-10.png'), Buffer.from(mobile.data, 'base64'));
   setFleet(5); await reload(5);
+  await evaluate("document.querySelectorAll('#batteries .name')[2].click()");
+  await waitFor("document.querySelector('.detail-power')?.textContent === '0.0 W'");
+  assert(await evaluate("document.querySelector('.detail-current').className === 'detail-current'"), 'Idle current is neutral');
+  fixture.batteries[2].current_a = -0.001;
+  await evaluate('loadDetail(detailId)');
+  assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '0.0 W', 'Power does not display negative zero');
+  await evaluate("document.getElementById('detail-close').click()");
   await evaluate("document.querySelectorAll('#batteries .name')[3].click()");
   await waitFor("document.getElementById('analytics-values').textContent.includes('Lowest SOC')");
   assert(await evaluate("document.getElementById('analytics-values').querySelector('dd').textContent === '—'"));
   assert(await evaluate("document.getElementById('soc-chart').getAttribute('aria-label').includes('0 ten-minute slots')"));
+  assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), 'Unknown');
+  fixture.batteries[4].current_a = 2; fixture.batteries[4].activity = 'Charging';
   await evaluate("document.getElementById('detail-close').click(); document.querySelectorAll('#batteries .name')[4].click()");
   await waitFor("document.getElementById('detail-status').textContent.includes('Last read failed')");
   assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Failed sample has no ETA');
+  assert(await evaluate("document.querySelector('.detail-current').className === 'detail-current'"), 'Stale current is neutral');
   await evaluate("document.getElementById('detail-close').click(); document.querySelectorAll('#batteries .name')[1].click()");
   await waitFor("document.getElementById('analytics-values').textContent.includes('Time to empty12.3 h')");
+  assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '-31.4 W');
+  assert(await evaluate("document.querySelector('.detail-current').classList.contains('discharging')"));
+  await checkCurrentColor('discharging');
   await evaluate("setConnection(false, 'Fixture offline')");
   assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Offline details hide old ETA');
   assert(await evaluate("document.querySelector('#monitor-status summary').textContent.trim() === ''"), 'Offline header has only the circle');
   assert(await evaluate("document.querySelector('#monitor-status summary').title === 'Fixture offline'"), 'Offline tooltip is preserved');
   assert(await evaluate("[...document.querySelectorAll('.card-estimate')].every(e => getComputedStyle(e).display === 'none')"), 'Offline cards hide cached ETAs');
+  assert(await evaluate("getComputedStyle(document.querySelector('.detail-current')).color === getComputedStyle(document.getElementById('attributes')).color"), 'Offline current is neutral');
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
     checks: ['cached/unknown/stale/error/activity display', 'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
-      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'current/ETA cards without detail requests or voltage, circle-only offline state, focusable session help', 'mobile overflow', 'four batteries fit on phone and laptop'],
+      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'current/ETA cards without detail requests or voltage, circle-only offline state, focusable session help', 'signed power/zero/unknown and charging/discharging current colors in light/dark, neutral idle/stale/offline', 'mobile overflow', 'four batteries fit on phone and laptop'],
     requests: requests.map(request => request.path),
     screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'analytics-detail-1280.png', 'analytics-detail-390.png', 'analytics-detail-320.png', 'desktop-10.png', 'mobile-10.png']};
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n');

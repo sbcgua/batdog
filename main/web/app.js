@@ -277,18 +277,36 @@ async function loadDetail(id) {
   const readStatus = battery.last_error ? 'Last read failed: ' + friendly(battery.last_error) : '';
   const progress = battery.pending ? 'Refresh queued or in progress…' : '';
   $('detail-status').textContent = [stamp(battery), lastCheck(battery), nextCheck(battery), readStatus, progress].filter(Boolean).join(' · ');
+  const measuredPower = battery.has_sample && Number.isFinite(battery.voltage_v) && Number.isFinite(battery.current_a)
+    ? battery.voltage_v * battery.current_a : null;
+  const powerW = Number.isFinite(measuredPower) ? measuredPower : null;
   const labels = [
     ['address', 'Bluetooth address'], ['address_type', 'Address type'], ['advertised_name', 'Advertised name'], ['app_suffix', 'App serial suffix'],
     ['activity', 'Activity'], ['soc_pct', 'State of charge', '%'], ['voltage_v', 'Pack voltage', 'V'], ['current_a', 'Signed current', 'A'],
+    ['power_w', 'Power', 'W'],
     ['cells_v', 'Cell voltages', 'V'], ['temperature_slots_raw_c', 'Temperature slots (raw)', '°C'],
     ['remaining_ah', 'Remaining capacity (provisional)', 'Ah'], ['reported_capacity_ah', 'Reported capacity (provisional)', 'Ah'],
     ['cycles', 'Cycles'], ['soh_raw', 'Health (raw)'], ['protection_raw', 'Protection flags (raw)'], ['balancing_raw', 'Balancing (raw)'], ['heater_raw', 'Heater (raw)']
   ];
   $('attributes').replaceChildren();
   for (const [key, label, unit] of labels) {
-    const value = battery[key];
-    const formatted = value === undefined || value === null ? 'Unknown' : Array.isArray(value) ? value.join(', ') : String(value || (value === 0 ? 0 : '—'));
-    $('attributes').append(node('dt', label), node('dd', formatted + (unit && value !== undefined && value !== null ? ' ' + unit : '')));
+    const value = key === 'power_w' ? powerW : battery[key];
+    const roundedPower = key === 'power_w' && value !== null ? Math.round(value * 10) / 10 : null;
+    const formatted = value === undefined || value === null ? 'Unknown' : key === 'power_w'
+      ? `${roundedPower > 0 ? '+' : ''}${roundedPower.toFixed(1)}`
+      : Array.isArray(value) ? value.join(', ') : String(value || (value === 0 ? 0 : '—'));
+    const term = node('dt', label);
+    const output = node('dd', formatted + (unit && value !== undefined && value !== null ? ' ' + unit : ''));
+    if (key === 'power_w') {
+      output.className = 'detail-power';
+      term.title = 'Pack voltage × signed current. Positive = charging; negative = discharging.';
+    }
+    if (key === 'current_a') {
+      output.className = 'detail-current';
+      if (battery.has_sample && !battery.stale && Number.isFinite(value) && ['Charging', 'Discharging'].includes(battery.activity))
+        output.classList.add(battery.activity.toLowerCase());
+    }
+    $('attributes').append(term, output);
   }
 }
 function renderAnalytics(stats) {

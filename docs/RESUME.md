@@ -1,5 +1,13 @@
 # Resume checkpoint - 2026-12-11
 
+## Latest: 0.6.2 power and detail-current colors, ready for OTA
+
+The user resolved their browser locale issue; no formatter change was needed. They then requested power in battery details and green/red current for charging/discharging. Prepared 0.6.2 computes signed watts in the browser from voltage and current from the same cached sample, displays one decimal beside the current row, and uses the existing activity classification for colors. Idle/stale/offline current stays neutral. Missing telemetry yields Unknown, and tiny negative values do not display negative zero. No API, BMS, sampling, history or persistence changes.
+
+Eight native suites and Edge fixtures pass, including positive/negative/zero/missing power, neutral idle/stale/offline current, charging/discharging colors in light/dark, and the existing phone/desktop layouts. Build: build-ssh-20261211T211121497933Z.log. Image: 1308640 bytes, 33% OTA-slot headroom, file SHA-256 724618123b5d594a53b9eebe3b1dbd1bf3300dc38dc6c44e8a5d26e0536ca657, image digest c1404ee8d764ad5feb7b7b5730fa38c889d9c7171888ab1b1c7c4003bd521ace. Evidence: build/ttgo-t8/ui-062.json and build/web-tests/ui-062-20261211/.
+
+No USB/reboot/upload was performed. OTA is the authorized deployment route; the agent holds only the public pin and the user enters the administrator password in the local helper's hidden prompt. The existing upload command targets the newly prepared build; after user completion, verify 0.6.2/assets/retained settings over HTTP. The deployed baseline below remains 0.6.1 until that authenticated update is confirmed. No staging/commit.
+
 ## Latest UI revision, selected favicon and OTA
 
 The user reports 0.6.0 generally works and is still testing; they will check router configuration for mDNS/NTP. Prepared 0.6.1 implements a circle-only offline indicator/tooltip, Discharge session question-mark help, and current then time-to-full/empty on cards. Overview adds only two shared estimate fields, not history. Stale/failed/offline estimates are hidden. Phone layouts/help focus pass the fixtures.
