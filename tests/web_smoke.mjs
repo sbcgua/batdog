@@ -37,6 +37,16 @@ function setFleet(count) {
     uptime_ms: 100000, batteries: Array.from({length: count}, (_, i) => battery(i)),
     operations: [], scan_pending: false, scan_generation: 0, discovered: []};
 }
+function analyticsFor(entry) {
+  if (entry.analytics) return entry.analytics;
+  return {minimum_soc_pct: entry.has_sample ? 23 : null, minimum_age_ms: 187200000, minimum_unix_ms: null,
+    discharge_session: entry.current_a < 0, discharge_hours: 6, discharge_paused: false, discharge_interrupted: false,
+    nominal_capacity_ah: 100, estimate_observations: entry.current_a ? 3 : 0,
+    estimate_target: entry.current_a > 0 ? 'full' : entry.current_a < 0 ? 'empty' : 'none',
+    estimate_hours: !entry.has_sample || entry.stale || !entry.current_a ? null : 12.345,
+    history: {slot_ms: 600000, end_age_ms: 2000, soc_hex: Array.from({length: 144}, (_, i) =>
+      !entry.has_sample || i < 100 || i === 120 ? 'ff' : (90 - Math.floor((i - 100) / 4)).toString(16)).join('')}};
+}
 
 function job(kind, name = '') {
   const id = sequence++;
@@ -55,7 +65,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/api/state') return send(fixture);
   if (req.method === 'GET' && url.pathname.startsWith('/api/batteries/')) {
     const entry = fixture.batteries.find(item => item.id === url.pathname.split('/').at(-1));
-    return entry ? send({...entry, cells_v: [3.275, 3.275, 3.275, 3.275], temperature_slots_raw_c: [20, 21, 0, 0, 0],
+    return entry ? send({...entry, analytics: analyticsFor(entry), cells_v: [3.275, 3.275, 3.275, 3.275], temperature_slots_raw_c: [20, 21, 0, 0, 0],
       remaining_ah: 80, reported_capacity_ah: 100, cycles: 42, soh_raw: 101, protection_raw: '0x0000000000000000', balancing_raw: 0, heater_raw: 0}) : send({error: 'not_found'}, 404);
   }
   if (req.method === 'POST') {
@@ -192,6 +202,13 @@ try {
   assert(hitCard, 'Tapping the SOC opens details through the card button');
   await waitFor("document.getElementById('attributes').textContent.includes('Cell voltages')");
   assert(await evaluate("document.getElementById('attributes').textContent.includes('Health (raw)')"));
+  assert(await evaluate("document.getElementById('analytics-values').textContent.includes('23% · 2d 4h ago')"));
+  assert(await evaluate("document.getElementById('analytics-values').textContent.includes('Time to full12.3 h')"));
+  assert(await evaluate("document.getElementById('soc-chart').getAttribute('aria-label').includes('43 ten-minute slots')"));
+  assert(await evaluate("document.querySelector('#batteries canvas') === null"), 'Chart stays out of cards');
+  fixture.batteries[0].analytics = {...analyticsFor(fixture.batteries[0]), minimum_unix_ms: 1700000000000};
+  await evaluate('loadDetail(detailId)');
+  assert(await evaluate("!document.getElementById('analytics-values').textContent.includes('2d 4h ago')"), 'Synchronized minimum uses calendar time');
 
   await evaluate("document.getElementById('detail-refresh').click()");
   await waitFor("!document.getElementById('detail-refresh').disabled");
@@ -234,6 +251,13 @@ try {
     assert(await evaluate("document.querySelector('header').getBoundingClientRect().height < 70"),
       `Header fits on one line at ${width} px`);
     assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'), `No overflow at ${width} px`);
+    await evaluate("document.querySelectorAll('#batteries .name')[2].click()");
+    await waitFor("document.getElementById('analytics-values').textContent.includes('Discharge session')");
+    assert(await evaluate("document.getElementById('analytics-values').textContent.includes('6.0 h')"));
+    assert(await evaluate("document.getElementById('detail').scrollWidth <= document.getElementById('detail').clientWidth"), `Detail/chart fits at ${width}px`);
+    const detailImage = await cdp('Page.captureScreenshot', {format: 'png'});
+    fs.writeFileSync(path.join(output, `analytics-detail-${width}.png`), Buffer.from(detailImage.data, 'base64'));
+    await evaluate("document.getElementById('detail-close').click()");
   }
 
   setFleet(10); await reload(10);
@@ -246,12 +270,24 @@ try {
 
   const mobile = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'mobile-10.png'), Buffer.from(mobile.data, 'base64'));
+  setFleet(5); await reload(5);
+  await evaluate("document.querySelectorAll('#batteries .name')[3].click()");
+  await waitFor("document.getElementById('analytics-values').textContent.includes('Lowest SOC')");
+  assert(await evaluate("document.getElementById('analytics-values').querySelector('dd').textContent === '—'"));
+  assert(await evaluate("document.getElementById('soc-chart').getAttribute('aria-label').includes('0 ten-minute slots')"));
+  await evaluate("document.getElementById('detail-close').click(); document.querySelectorAll('#batteries .name')[4].click()");
+  await waitFor("document.getElementById('detail-status').textContent.includes('Last read failed')");
+  assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Failed sample has no ETA');
+  await evaluate("document.getElementById('detail-close').click(); document.querySelectorAll('#batteries .name')[1].click()");
+  await waitFor("document.getElementById('analytics-values').textContent.includes('Time to empty12.3 h')");
+  await evaluate("setConnection(false, 'Fixture offline')");
+  assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Offline details hide old ETA');
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
     checks: ['cached/unknown/stale/error/activity display', 'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
-      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'mobile overflow', 'four batteries fit on phone and laptop'],
+      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'mobile overflow', 'four batteries fit on phone and laptop'],
     requests: requests.map(request => request.path),
-    screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'desktop-10.png', 'mobile-10.png']};
+    screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'analytics-detail-1280.png', 'analytics-detail-390.png', 'analytics-detail-320.png', 'desktop-10.png', 'mobile-10.png']};
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));
   await cdp('Browser.close').catch(() => {});

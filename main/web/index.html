@@ -27,6 +27,13 @@
   <div class="detail-body">
     <h2 id="detail-title">Battery details</h2>
     <p id="detail-status" role="status"></p>
+    <section id="analytics" aria-label="Battery analytics">
+      <h3>SOC · Last 24 hours</h3>
+      <canvas id="soc-chart" role="img" aria-label="SOC history; no readings yet"></canvas>
+      <p id="chart-note" class="muted"></p>
+      <dl id="analytics-values"></dl>
+      <p id="estimate-note" class="muted"></p>
+    </section>
     <dl id="attributes"></dl>
     <p class="footnote">Capacity, raw health and status fields, and temperature-slot meanings remain provisional. Zero temperature slots may be unused. Negative current has been confirmed as discharge; positive charging still awaits a hardware comparison.</p>
   </div>

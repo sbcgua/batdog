@@ -84,6 +84,15 @@ def main():
                     str(root / "main/monitor_core.cpp"), str(root / "tests/monitor_core_test.cpp"),
                     "-o", str(monitor_test)], check=True)
     subprocess.run([str(monitor_test)], check=True)
+    analytics_test = build / "battery_analytics_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    str(root / "tests/battery_analytics_test.cpp"), "-o", str(analytics_test)], check=True)
+    subprocess.run([str(analytics_test)], check=True)
+    network_test = build / "network_services_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    "-I", str(root / "tests"), str(root / "tests/network_services_test.cpp"),
+                    "-o", str(network_test)], check=True)
+    subprocess.run([str(network_test)], check=True)
     # Compile the actual HTTP handlers against host I/O seams and pinned cJSON.
     cjson = sdk / "components/json/cJSON"
     cjson_object = build / "http_test_cjson.o"

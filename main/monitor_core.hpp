@@ -1,5 +1,6 @@
 #pragma once
 #include "battery_types.hpp"
+#include "battery_analytics.hpp"
 
 // SDK-independent policy/store; the adapter serializes access with one mutex.
 namespace monitor {
@@ -53,6 +54,8 @@ class Store {
 public:
     Config config;
     std::array<Cache, kMaxBatteries> cache{};
+    std::array<analytics::Battery, kMaxBatteries> analytics{};
+    std::array<double, kMaxBatteries> nominal_ah{};
     std::array<Job, kMaxJobs> jobs{};
     std::array<battery::Discovery, battery::kMaxDiscovered> discovered{};
     size_t discovered_count = 0;
@@ -73,6 +76,8 @@ public:
     bool scan_pending() const;
     bool set_interval(unsigned minutes);
     void schedule(uint64_t now);
+    void analytics_tick(uint64_t now);
+    uint64_t analytics_gap_ms() const { return (interval_minutes ? freshness_ms() : kStaleMs) * 3 + 60000; }
     uint64_t next_check_ms(size_t index) const;
     uint64_t freshness_ms() const { return interval_minutes ? uint64_t(interval_minutes) * 60000 : kFreshMs; }
     uint64_t stale_ms() const { return interval_minutes ? freshness_ms() + 60000 : kStaleMs; }

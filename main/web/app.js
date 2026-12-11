@@ -11,6 +11,7 @@ let state = null, loadedAt = 0, firstLoad = true, loadSequence = 0, appliedSeque
 let editorContext = null, detailId = null, lastOperations = [];
 let intervalDirty = false, savingInterval = false;
 let detailLoadSequence = 0;
+let detailAnalytics = null;
 const detailMutations = new Set();
 async function api(path, body) {
   const controller = new AbortController();
@@ -40,6 +41,7 @@ function age(ms) {
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds >= 86400) return `${Math.floor(seconds / 86400)}d ${Math.floor(seconds % 86400 / 3600)}h ago`;
   return `${Math.floor(seconds / 3600)}h ago`;
 }
 function stamp(battery, label = 'Last good reading') {
@@ -78,6 +80,7 @@ function renderDetailActions() {
 }
 function setConnection(online, text) {
   document.body.classList.toggle('offline', !online);
+  if (!online && detailAnalytics) renderAnalytics({...detailAnalytics, estimate_hours: null});
   $('monitor-status').classList.toggle('online', online);
   if ($('connection').textContent !== text) {
     $('connection').textContent = text;
@@ -229,12 +232,16 @@ $('edit-form').addEventListener('submit', async event => {
 });
 async function showDetail(id) {
   detailId = id;
+  detailAnalytics = null;
+  $('analytics-values').replaceChildren(); $('estimate-note').textContent = '';
+  $('chart-note').textContent = 'Loading history…';
   $('detail-title').textContent = detailBattery()?.name || 'Battery details';
   $('attributes').replaceChildren();
   $('detail-status').textContent = 'Loading…';
   $('detail-error').textContent = '';
   renderDetailActions();
   $('detail').showModal();
+  drawChart();
   $('detail').scrollTop = 0;
   await loadDetail(id);
 }
@@ -245,11 +252,13 @@ async function loadDetail(id) {
   catch (_) {
     if (sequence === detailLoadSequence && detailId === id && $('detail').open && detailBattery()) {
       $('detail-status').textContent = 'Could not load details.';
+      if (detailAnalytics) renderAnalytics({...detailAnalytics, estimate_hours: null});
     }
     return;
   }
   if (sequence !== detailLoadSequence || detailId !== id || !$('detail').open || !detailBattery()) return;
   $('detail-title').textContent = battery.name;
+  renderAnalytics(battery.analytics);
   const readStatus = battery.last_error ? 'Last read failed: ' + friendly(battery.last_error) : '';
   const progress = battery.pending ? 'Refresh queued or in progress…' : '';
   $('detail-status').textContent = [stamp(battery), lastCheck(battery), nextCheck(battery), readStatus, progress].filter(Boolean).join(' · ');
@@ -267,6 +276,59 @@ async function loadDetail(id) {
     $('attributes').append(node('dt', label), node('dd', formatted + (unit && value !== undefined && value !== null ? ' ' + unit : '')));
   }
 }
+function renderAnalytics(stats) {
+  detailAnalytics = stats || null;
+  $('analytics-values').replaceChildren();
+  const add = (label, value) => $('analytics-values').append(node('dt', label), node('dd', value));
+  if (!stats) {
+    $('chart-note').textContent = 'History unavailable.'; $('estimate-note').textContent = ''; drawChart(); return;
+  }
+  const minimum = stats.minimum_soc_pct;
+  const when = stats.minimum_unix_ms ? new Date(stats.minimum_unix_ms).toLocaleString() : age(stats.minimum_age_ms || 0);
+  add('Lowest SOC since restart', minimum === null ? '—' : `${minimum}% · ${when}`);
+  add('Discharge session (includes idle)', !stats.discharge_session ? '—' : `${stats.discharge_hours.toFixed(1)} h${stats.discharge_paused ? ' · paused' : ''}${stats.discharge_interrupted ? ' · gap excluded' : ''}`);
+  const target = stats.estimate_target === 'full' ? 'Time to full' : stats.estimate_target === 'empty' ? 'Time to empty' : 'Time to full / empty';
+  add(target, stats.estimate_hours === null ? '—' : `${stats.estimate_hours.toFixed(1)} h`);
+  $('estimate-note').textContent = `At the recent rate · ${stats.estimate_observations}/3 current readings · nominal capacity ${stats.nominal_capacity_ah} Ah. Capacity/current remain provisional; charging may slow near full.`;
+  drawChart();
+}
+function drawChart() {
+  const canvas = $('soc-chart'), width = canvas.clientWidth;
+  if (!width) return;
+  const height = 170, ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d'); ctx.scale(ratio, ratio);
+  const colors = getComputedStyle(document.documentElement), ink = colors.getPropertyValue('--muted').trim();
+  const left = 36, right = width - 8, top = 10, bottom = height - 26;
+  ctx.font = '11px system-ui'; ctx.lineWidth = 1;
+  for (const soc of [0, 50, 100]) {
+    const y = bottom - soc / 100 * (bottom - top);
+    ctx.strokeStyle = colors.getPropertyValue('--line').trim(); ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+    ctx.fillStyle = ink; ctx.textAlign = 'right'; ctx.fillText(soc + '%', left - 5, y + 4);
+  }
+  ctx.textAlign = 'left'; ctx.fillText('24h ago', left, height - 6);
+  ctx.textAlign = 'center'; ctx.fillText('12h ago', (left + right) / 2, height - 6);
+  ctx.textAlign = 'right'; ctx.fillText('Now', right, height - 6);
+  const history = detailAnalytics?.history;
+  if (!history || !/^[0-9a-f]{288}$/i.test(history.soc_hex)) {
+    canvas.setAttribute('aria-label', 'SOC history; no readings yet'); return;
+  }
+  let previous = null, count = 0;
+  ctx.strokeStyle = colors.getPropertyValue('--accent').trim(); ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 2;
+  for (let i = 0; i < 144; i++) {
+    const soc = parseInt(history.soc_hex.slice(i * 2, i * 2 + 2), 16);
+    if (soc > 100) { previous = null; continue; }
+    const ageMs = (143 - i) * history.slot_ms + history.end_age_ms;
+    const x = right - ageMs / 86400000 * (right - left), y = bottom - soc / 100 * (bottom - top);
+    if (previous) { ctx.beginPath(); ctx.moveTo(...previous); ctx.lineTo(x, y); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill(); previous = [x, y]; count++;
+  }
+  const description = `${count} ten-minute slots with readings. Gaps indicate no recorded sample. History resets when the monitor restarts.`;
+  $('chart-note').textContent = description;
+  canvas.setAttribute('aria-label', `SOC over the last 24 hours. ${description}`);
+}
+new ResizeObserver(() => { if ($('detail').open) drawChart(); }).observe($('soc-chart'));
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawChart);
 async function mutateDetail(operation) {
   const id = detailId;
   if (!id || detailMutations.has(id)) return;

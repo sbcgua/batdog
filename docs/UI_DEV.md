@@ -1,5 +1,7 @@
 # UI development server and interactive refinement handoff
 
+Analytics increment, 2026-12-10: the approved 0.6.0 work adds a Canvas SOC chart and minimum/session/estimate values near the top of battery details. Cards are unchanged. The simulator models RAM history, smoothing and session/gap behavior in `tools/analytics.mjs`, imported by the server; both use Node built-ins only. Eight simulator check groups and updated Edge fixtures pass, including detail screenshots at 320/390/1280px, calendar/relative minima, both estimate directions, empty history and stale/offline estimates. Firmware 0.6.0 is deployed; the actual device detail/chart rendered in Edge at 390px without overflow or runtime errors. User review and same-LAN naming remain; see [ANALYTICS.md](ANALYTICS.md). Older task-scope restrictions below describe the completed standalone simulator task, not a prohibition on this user-approved firmware increment.
+
 Status, 2026-12-10. Periodic monitoring adds the Automatic checks interval/Off controls and next-check countdowns. The simulator matches this API and schedules reads even without page polling; simulator restarts reset its interval to five minutes as well as clearing batteries. The compact layout and settings flows pass the updated Edge fixture suite. The compact UI was accepted on the physical T8 before this monitoring increment.
 
 Previous layout checkpoint, 2026-12-09. Compact battery cards are implemented in the firmware web assets and available on reload in the simulator. The desktop overview uses two columns and the narrow view uses one. Tap anywhere on a card to open details with Refresh, Rename, Remove, and Close. The connection indicator opens monitor status, and a divider separates Nearby batteries from the saved fleet. The cards show reading age and errors and label stale activity as “last observed.” Idle uses slate, Charging green, Discharging blue, and stale samples amber.
@@ -24,7 +26,7 @@ Work on the T8's existing web interface. Do not implement OTA, periodic monitori
 
 ## Deliverable and startup
 
-- Implemented as a single `tools/dev_server.mjs`, using only Node.js built-ins. Node 24 is already the baseline for the existing optional browser harness. No npm packages, framework, asset bundler or install step.
+- Implemented as `tools/dev_server.mjs` with its analytics model in `tools/analytics.mjs`, using only Node.js built-ins. Node 24 is already the baseline for the existing optional browser harness. No npm packages, framework, asset bundler or install step.
 - Invocation: `node tools/dev_server.mjs`. Default `http://127.0.0.1:8080`; `--port` and explicit `--host` support other ports/LAN preview. Occupied ports and invalid arguments produce a clear error/nonzero exit. `--help` lists options; startup prints the address and Ctrl+C instruction.
 - Resolve files relative to the script/repository, independent of shell cwd. Serve only an explicit web asset allowlist from `main/web/`, never arbitrary repository paths. Read assets per request with no-store caching so save + browser reload picks up changes. A live-reload system is unnecessary.
 - Match device asset URLs, MIME types and relevant headers/CSP. Keep ordinary API and assets same-origin. Default loopback; LAN exposure is opt-in for the fake device and contains no actual credentials.

@@ -9,6 +9,7 @@
 #include "monitor_service.hpp"
 #include "web_server.hpp"
 #include "ota_service.hpp"
+#include "network_services.hpp"
 
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -68,6 +69,7 @@ void command(const char *line) {
     }
     if (wifi_network::command(line)) return;
     if (monitor_service::command(line)) return;
+    if (network_services::command(line)) return;
     if (std::strcmp(line, "ping") == 0) {
         reply("pong");
     } else if (std::strncmp(line, "ping ", 5) == 0) {
@@ -103,7 +105,7 @@ void command(const char *line) {
             reply(battery_ble::read(static_cast<unsigned>(index)));
         }
     } else if (std::strcmp(line, "help") == 0) {
-        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, ota status, monitor status, monitor interval <0..60>, help; use tools/wifi.py and tools/ota.py for private setup");
+        reply("commands: ping [token], status, reboot, ble status, ble scan, ble read <index>, wifi status, ota status, monitor status, monitor interval <0..60>, monitor capacity <id> <Ah>, network status, network hostname <name>, network ntp <router|server>, help; setup: tools/wifi.py, tools/ota.py; settings: tools/settings.py");
     } else {
         // Do not echo arbitrary input: future configuration commands may contain secrets.
         reply("error unknown_command");
@@ -157,6 +159,7 @@ extern "C" void app_main() {
     if (!wifi_ok) {
         ESP_LOGE(kTag, "Wi-Fi unavailable; BLE and serial diagnostics remain usable");
     }
+    if (!network_services::initialize()) ESP_LOGE(kTag, "Network settings unavailable; monitoring remains usable");
     const bool monitor_ok = monitor_service::initialize();
     if (!monitor_ok) ESP_LOGE(kTag, "Battery registry unavailable; HTTP will report the error");
     const bool web_ok = web_server::initialize();
@@ -174,6 +177,7 @@ extern "C" void app_main() {
         esp_task_wdt_reset();
         ota_service::poll(ble_ok && wifi_ok && monitor_ok && web_ok && ota_ok && !battery_ble::is_faulted());
         monitor_service::poll();
+        network_services::poll();
         wifi_network::poll_serial();
         uint8_t byte = 0;
         const int received = uart_read_bytes(kUart, &byte, 1, pdMS_TO_TICKS(100));

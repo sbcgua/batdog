@@ -4,6 +4,7 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {BatteryAnalytics} from './analytics.mjs';
 
 const webRoot = fileURLToPath(new URL('../main/web/', import.meta.url));
 const assets = {'/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css']};
@@ -27,17 +28,18 @@ function label(value, limit, optional = false) {
   return value;
 }
 
-export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRefresh = false, clock = () => performance.now()} = {}) {
+export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRefresh = false, clock = () => performance.now(), readSample = sample => sample} = {}) {
   const started = clock(), registry = new Map(), jobs = [];
   let sequence = 0, scanGeneration = 0, discovered = false, workerTimer, closed = false;
   let intervalMinutes = 5, periodicJobs = [];
   const now = () => Math.floor(clock() - started);
   const freshness = () => intervalMinutes ? intervalMinutes * 60000 : 30000;
   const staleAfter = () => intervalMinutes ? freshness() + 60000 : 60000;
+  const analyticsGap = () => (intervalMinutes ? freshness() : 60000) * 3 + 60000;
   const pending = id => jobs.some(job => active(job) && job.entry?.id === id);
   const scanPending = () => jobs.some(job => active(job) && job.kind === 'scan');
   const snapshotBattery = (entry, details = false) => {
-    const sample = entry.fixture, age = now() - entry.sampled;
+    const sample = entry.sample || entry.fixture, age = now() - entry.sampled;
     const result = {id: entry.id, address: sample.address, address_type: sample.address_type,
       name: entry.name, advertised_name: sample.name, app_suffix: entry.app_suffix,
       has_sample: true, pending: pending(entry.id), stale: Boolean(entry.last_error) || age > staleAfter(),
@@ -46,6 +48,7 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
       next_check_in_ms: intervalMinutes && !pending(entry.id) ? Math.max(0, entry.attempted + freshness() - now()) : null,
       soc_pct: sample.soc_pct, voltage_v: sample.voltage_v, current_a: sample.current_a};
     if (details) {
+      result.analytics = entry.analytics.snapshot(sample, now(), result.stale, analyticsGap());
       for (const key of ['cells_v', 'temperature_slots_raw_c', 'remaining_ah', 'reported_capacity_ah', 'cycles', 'soh_raw', 'protection_raw', 'balancing_raw', 'heater_raw']) result[key] = sample[key];
       result.current_sign_verification = 'negative_discharge_confirmed_positive_charge_pending';
       result.provisional_fields = 'capacity, SOH, temperature-slot meaning, raw status flags; not calibrated measurements';
@@ -73,8 +76,11 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
         entry.attempted = now();
         if (failRefresh && job.kind === 'refresh' && entry.fixture.current_a < 0) {
           entry.last_error = job.error = 'response_timeout_or_disconnect';
+          entry.analytics.failed();
         } else {
           entry.sampled = entry.attempted; entry.last_error = '';
+          entry.sample = {...readSample(entry.fixture)};
+          entry.analytics.record(entry.sample, now(), analyticsGap());
           if (job.kind === 'register') registry.set(entry.id, entry);
         }
       }
@@ -103,6 +109,7 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
     return queue('refresh', entry);
   }
   function schedule() {
+    for (const entry of registry.values()) entry.analytics.expire(now(), analyticsGap());
     if (closed || !intervalMinutes || periodicJobs.some(id => jobs.some(job => job.id === id && active(job)))) return;
     periodicJobs = [];
     for (const entry of registry.values()) {
@@ -134,7 +141,7 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
       const fixture = fixtures.find(sample => sample.id === id);
       if (!discovered || !fixture) fail('not_a_discovered_battery');
       if (registry.size + jobs.filter(job => active(job) && job.kind === 'register').length >= 10) fail('registry_full');
-      return {operation: queue('register', {id, name, app_suffix: suffix, fixture, sampled: 0, attempted: 0, last_error: ''})};
+      return {operation: queue('register', {id, name, app_suffix: suffix, fixture, sampled: 0, attempted: 0, last_error: '', analytics: new BatteryAnalytics()})};
     }
     if (url === '/api/refresh') return {operations: [...registry.values()].map(entry => refresh(entry, body.only_stale === true)).filter(Boolean)};
     const match = /^\/api\/batteries\/([^/]+)\/(refresh|rename|remove)$/.exec(url);

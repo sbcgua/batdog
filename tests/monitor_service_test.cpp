@@ -45,6 +45,9 @@ bool is_faulted() { return false; }
 const char *scan(battery::Completion cb,void *ctx) { callback=cb; callback_context=ctx; busy=true; return "ble accepted"; }
 const char *read_address(const battery::Discovery &,battery::Completion cb,void *ctx) { return scan(cb,ctx); }
 }
+namespace network_services {
+int64_t unix_ms_at(uint64_t ms) { return 1700000000000LL + int64_t(ms); }
+}
 int main() {
     monitor::Config config; config.count=2;
     for(unsigned i=0;i<2;++i) { config.entries[i].address.bytes={2,0,0,0,0,uint8_t(i+1)}; std::strcpy(config.entries[i].alias,"Fixture"); }
@@ -80,8 +83,21 @@ int main() {
     assert(cJSON_GetObjectItemCaseSensitive(second,"next_check_in_ms")->valueint==60000);
     assert(cJSON_GetObjectItemCaseSensitive(snapshot,"stale_after_ms")->valueint==120000);
     cJSON_Delete(snapshot);
+    char battery_id[18]; monitor::identity(config.entries[1].address, battery_id, sizeof(battery_id));
+    auto *details=monitor_service::detail(battery_id);
+    auto *stats=cJSON_GetObjectItemCaseSensitive(details,"analytics");
+    assert(cJSON_GetObjectItemCaseSensitive(stats,"minimum_soc_pct")->valueint==75);
+    assert(cJSON_GetObjectItemCaseSensitive(stats,"minimum_unix_ms")->valuedouble==1700000007000.0);
+    assert(std::strlen(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(stats,"history"),"soc_hex")))==288);
+    cJSON_Delete(details);
+    char capacity_command[80]; std::snprintf(capacity_command,sizeof(capacity_command),"monitor capacity %s 50",battery_id);
+    assert(monitor_service::command(capacity_command));
+    assert(monitor_service::store.nominal_ah[1]==50);
+    writable=false; std::snprintf(capacity_command,sizeof(capacity_command),"monitor capacity %s 75",battery_id);
+    assert(monitor_service::command(capacity_command) && monitor_service::store.nominal_ah[1]==50); writable=true;
     const unsigned saved_writes=writes;
     assert(monitor_service::initialize() && !monitor_service::store.cache[1].valid && writes==saved_writes);
+    assert(monitor_service::store.nominal_ah[1]==50 && monitor_service::store.analytics[1].minimum==analytics::kMissing);
     assert(disk["config"]==registry);
     uint32_t invalid=61; assert(nvs_set_u32(1,"interval_min",invalid)==ESP_OK);
     assert(!monitor_service::initialize()); // Preserve invalid storage for diagnosis; never erase the registry.

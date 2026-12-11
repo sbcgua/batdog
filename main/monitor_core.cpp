@@ -79,6 +79,7 @@ const char *kind_name(Kind kind) { return kind == Kind::Scan ? "scan" : kind == 
 void Store::initialize(const Config &value, Save save, void *context) {
     config = valid_config(value) ? value : Config{};
     cache = {}; jobs = {}; discovered_count = 0; scan_generation = 0; sequence_ = 0;
+    analytics = {}; nominal_ah.fill(100);
     interval_minutes = 5; periodic_jobs_ = {};
     save_ = save; context_ = context;
 }
@@ -165,6 +166,9 @@ void Store::schedule(uint64_t now) {
         for (auto &job : jobs) if (job.id == id) job.scheduled = true;
     }
 }
+void Store::analytics_tick(uint64_t now) {
+    for (size_t i = 0; i < config.count; ++i) analytics[i].expire(now, analytics_gap_ms());
+}
 const char *Store::rename(size_t index, const char *alias, const char *suffix) {
     if (index >= config.count) return "not_found";
     if (!valid_label(alias, sizeof(Entry::alias)) || !valid_label(suffix, sizeof(Entry::app_suffix), true)) return "invalid_name";
@@ -181,7 +185,10 @@ const char *Store::remove(size_t index) {
     for (size_t i = index; i + 1 < next.count; ++i) next.entries[i] = next.entries[i + 1];
     next.entries[--next.count] = {};
     if (!save_ || !save_(next, context_)) return "storage_failed";
-    for (size_t i = index; i + 1 < config.count; ++i) cache[i] = cache[i + 1];
+    for (size_t i = index; i + 1 < config.count; ++i) {
+        cache[i] = cache[i + 1]; analytics[i] = analytics[i + 1]; nominal_ah[i] = nominal_ah[i + 1];
+    }
+    analytics[config.count - 1] = {}; nominal_ah[config.count - 1] = 100;
     cache[config.count - 1] = {}; config = next; return nullptr;
 }
 Job *Store::next(uint64_t now) {
@@ -223,7 +230,11 @@ void Store::complete(uint32_t id, const battery::Result &result, uint64_t now) {
         if (!error && job.kind != Kind::Scan && index >= 0) {
             auto &sample = cache[index]; sample.valid = true; sample.sample = result.sample;
             sample.sampled_ms = sample.attempted_ms = now; *sample.error = 0;
-        } else if (error && index >= 0 && job.kind != Kind::Scan) copy(cache[index].error, sizeof(cache[index].error), error);
+            analytics[index].record(result.sample, now, analytics_gap_ms());
+        } else if (error && index >= 0 && job.kind != Kind::Scan) {
+            copy(cache[index].error, sizeof(cache[index].error), error);
+            analytics[index].failed();
+        }
         copy(job.error, sizeof(job.error), error);
         job.state = error ? State::Error : State::Done;
         return;
