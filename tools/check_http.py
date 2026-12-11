@@ -56,10 +56,10 @@ def main():
 
     headers = {'Content-Type': 'application/json', 'X-Batdog-Request': '1'}
     try:
-        for route, name in [('/', 'index.html'), ('/app.js', 'app.js'), ('/style.css', 'style.css')]:
+        for route, name in [('/', 'index.html'), ('/app.js', 'app.js'), ('/style.css', 'style.css'), ('/favicon.ico', 'favicon.ico')]:
             data, received_headers, _ = request(route)
             source = (ROOT / 'main/web' / name).read_bytes()
-            if data.replace(b'\r\n', b'\n') != source.replace(b'\r\n', b'\n'):
+            if (data != source if name.endswith('.ico') else data.replace(b'\r\n', b'\n') != source.replace(b'\r\n', b'\n')):
                 raise ValueError(f'{route}: embedded asset differs from this checkout')
             if not received_headers.get('Content-Security-Policy'):
                 raise ValueError(f'{route}: missing content-security header')

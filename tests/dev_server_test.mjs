@@ -47,6 +47,10 @@ try {
     assert(response.headers.get('content-security-policy').includes("script-src 'self'"));
     assert.equal(await response.text(), await readFile(new URL('../main/web/' + file, import.meta.url), 'utf8'));
   }
+  const icon = await fetch(base + '/favicon.ico');
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get('content-type'), 'image/vnd.microsoft.icon');
+  assert.deepEqual(Buffer.from(await icon.arrayBuffer()), await readFile(new URL('../main/web/favicon.ico', import.meta.url)));
   await request('/README.md', undefined, 404);
   await request('/%2e%2e/README.md', undefined, 404);
   checks.push('empty startup, exact production assets, no-store/CSP and asset allowlist');
@@ -84,6 +88,10 @@ try {
   assert.equal(loadStats.discharge_session, true); assert.equal(loadStats.estimate_hours, 20);
   assert.equal(chargeStats.estimate_target, 'full'); assert.equal(chargeStats.estimate_hours, 14);
   assert.equal(chargeStats.estimate_observations, 1);
+  assert.equal(value.batteries[2].estimate_target, 'empty');
+  assert.equal(value.batteries[2].estimate_hours, loadStats.estimate_hours);
+  assert.equal(value.batteries[3].estimate_target, 'full');
+  assert.equal(value.batteries[3].estimate_hours, chargeStats.estimate_hours);
   assert(!Object.hasOwn(value.batteries[2], 'analytics'), 'history is detail-only');
   assert.deepEqual(await request('/api/refresh', {only_stale: true}, 202), {operations: []});
   const refresh = await request('/api/refresh', {}, 202);
@@ -170,6 +178,7 @@ try {
   assert.equal(failed.job.state, 'error');
   assert.equal(failed.value.batteries[0].soc_pct, 80);
   assert(failed.value.batteries[0].stale && failed.value.batteries[0].last_error);
+  assert.equal(failed.value.batteries[0].estimate_hours, null);
   assert(failed.value.batteries[0].age_ms >= previousAge + 30);
   checks.push('opt-in failed refresh retains last good sample and exposes error/stale');
   await close();

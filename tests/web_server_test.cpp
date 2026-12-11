@@ -14,6 +14,12 @@
 extern const unsigned char index_fixture[] asm("_binary_index_html_start") = "fixture";
 extern const unsigned char script_fixture[] asm("_binary_app_js_start") = "fixture";
 extern const unsigned char style_fixture[] asm("_binary_style_css_start") = "fixture";
+// Linker-style binary boundaries with embedded NULs, matching EMBED_FILES.
+asm(".pushsection .rodata\n"
+    ".global _binary_favicon_ico_start\n_binary_favicon_ico_start:\n"
+    ".byte 0,0,1,0,2,0,255,0\n"
+    ".global _binary_favicon_ico_end\n_binary_favicon_ico_end:\n"
+    ".popsection\n");
 struct Request {
     std::string body, status, response;
     std::map<std::string, std::string> headers{{"Content-Type", "application/json"}, {"X-Batdog-Request", "1"}};
@@ -29,8 +35,10 @@ Request &state(httpd_req_t *request) { return *static_cast<Request *>(request->t
 int64_t esp_timer_get_time() { return clock_us; }
 esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *key, const char *value) { state(r).response_headers[key] = value; return ESP_OK; }
 esp_err_t httpd_resp_set_status(httpd_req_t *r, const char *status) { state(r).status = status; return ESP_OK; }
-esp_err_t httpd_resp_set_type(httpd_req_t *, const char *) { return ESP_OK; }
-esp_err_t httpd_resp_send(httpd_req_t *r, const char *text, int) { state(r).response = text; return ESP_OK; }
+esp_err_t httpd_resp_set_type(httpd_req_t *r, const char *type) { state(r).response_headers["Content-Type"] = type; return ESP_OK; }
+esp_err_t httpd_resp_send(httpd_req_t *r, const char *text, int length) {
+    state(r).response.assign(text, length == HTTPD_RESP_USE_STRLEN ? std::strlen(text) : size_t(length)); return ESP_OK;
+}
 esp_err_t httpd_resp_sendstr(httpd_req_t *r, const char *text) { return httpd_resp_send(r, text, -1); }
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r, const char *key, char *out, size_t size) {
     const auto found = state(r).headers.find(key);
@@ -68,6 +76,14 @@ void assert_status(const Request &value, const char *expected) {
 }
 int main() {
     assert(web_server::initialize()); assert(get_handler(HTTP_POST));
+    Request favicon;
+    httpd_req_t icon_request{"/favicon.ico", 0, &favicon};
+    Handler icon_handler = nullptr;
+    for (const auto &route : routes) if (!std::strcmp(route.uri, "/favicon.ico") && route.method == HTTP_GET) icon_handler = route.handler;
+    assert(icon_handler && icon_handler(&icon_request) == ESP_OK);
+    assert(favicon.response == std::string("\0\0\1\0\2\0\xff\0", 8));
+    assert(favicon.response_headers.at("Content-Type") == "image/vnd.microsoft.icon");
+    assert(favicon.response_headers.at("X-Content-Type-Options") == "nosniff");
     Request oversized; oversized.body.assign(513, 'x');
     assert(post(oversized) == ESP_OK); assert_status(oversized, "413");
     assert(oversized.consumed == 513 && actions == 0);

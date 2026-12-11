@@ -7,7 +7,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {BatteryAnalytics} from './analytics.mjs';
 
 const webRoot = fileURLToPath(new URL('../main/web/', import.meta.url));
-const assets = {'/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css']};
+const assets = {'/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.ico': ['favicon.ico', 'image/vnd.microsoft.icon']};
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 const fixtures = [
   ['Demo Full', 100, 0, 13.6], ['Demo Half', 50, 0, 13.2],
@@ -47,11 +47,15 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
       last_attempt_age_ms: now() - entry.attempted, last_check_result: entry.last_error ? 'error' : 'ok', age_ms: age,
       next_check_in_ms: intervalMinutes && !pending(entry.id) ? Math.max(0, entry.attempted + freshness() - now()) : null,
       soc_pct: sample.soc_pct, voltage_v: sample.voltage_v, current_a: sample.current_a};
+    const analytics = entry.analytics.snapshot(sample, now(), result.stale, analyticsGap());
     if (details) {
-      result.analytics = entry.analytics.snapshot(sample, now(), result.stale, analyticsGap());
+      result.analytics = analytics;
       for (const key of ['cells_v', 'temperature_slots_raw_c', 'remaining_ah', 'reported_capacity_ah', 'cycles', 'soh_raw', 'protection_raw', 'balancing_raw', 'heater_raw']) result[key] = sample[key];
       result.current_sign_verification = 'negative_discharge_confirmed_positive_charge_pending';
       result.provisional_fields = 'capacity, SOH, temperature-slot meaning, raw status flags; not calibrated measurements';
+    } else {
+      result.estimate_target = analytics.estimate_target;
+      result.estimate_hours = analytics.estimate_hours;
     }
     return result;
   };
@@ -166,7 +170,7 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
     try {
       if (request.method === 'GET') {
         if (Object.hasOwn(assets, url)) {
-          const [file, type] = assets[url]; return send(await readFile(path.join(webRoot, file)), 200, type + '; charset=utf-8');
+          const [file, type] = assets[url]; return send(await readFile(path.join(webRoot, file)), 200, type.startsWith('text/') ? type + '; charset=utf-8' : type);
         }
         if (url === '/api/state') return send(state());
         const entry = url.startsWith('/api/batteries/') && registry.get(url.slice(15));

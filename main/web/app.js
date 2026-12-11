@@ -59,6 +59,15 @@ function lastCheck(battery) {
   if (battery.last_attempt_age_ms === null || battery.last_attempt_age_ms === undefined) return 'Not checked yet';
   return `Last check ${age(battery.last_attempt_age_ms + performance.now() - loadedAt)} · ${battery.last_check_result === 'error' ? 'Failed' : 'OK'}`;
 }
+function readingStale(battery) {
+  return battery.stale || battery.has_sample && battery.age_ms + performance.now() - loadedAt > (state.stale_after_ms ?? 60000);
+}
+function cardEstimate(battery) {
+  if (!battery.has_sample || readingStale(battery) || document.body.classList.contains('offline') ||
+      !Number.isFinite(battery.estimate_hours) || battery.estimate_hours < 0) return '';
+  const target = battery.estimate_target === 'full' ? 'full' : battery.estimate_target === 'empty' ? 'empty' : '';
+  return target ? ` · ${battery.estimate_hours.toFixed(1)} h to ${target}` : '';
+}
 function renderMonitoring() {
   if (!state) return;
   const minutes = state.monitoring?.interval_minutes ?? 0;
@@ -96,7 +105,7 @@ function render() {
   if (!state.batteries.length) $('batteries').append(node('p', 'No batteries saved yet. Choose Add battery to find one.', 'muted'));
   for (const battery of state.batteries) {
     const card = node('article', undefined, 'card battery-card');
-    const stale = battery.stale || battery.has_sample && battery.age_ms + performance.now() - loadedAt > (state.stale_after_ms ?? 60000);
+    const stale = readingStale(battery);
     card.classList.toggle('stale', stale);
     const title = button(battery.name, () => showDetail(battery.id), `detail-${battery.id}`);
     title.className = 'name';
@@ -109,7 +118,13 @@ function render() {
     if (battery.activity === 'Charging') badge.classList.add('charging');
     if (battery.activity === 'Discharging') badge.classList.add('discharging');
     readout.append(badge);
-    if (battery.has_sample) readout.append(node('span', `${battery.voltage_v.toFixed(3)} V · ${battery.current_a.toFixed(3)} A`, 'stats'));
+    if (battery.has_sample) {
+      const stats = node('span', undefined, 'stats');
+      const estimate = node('span', cardEstimate(battery), 'card-estimate');
+      estimate.dataset.estimate = battery.id;
+      stats.append(node('span', `${battery.current_a.toFixed(3)} A`, 'current'), estimate);
+      readout.append(stats);
+    }
     const timestamp = node('div', undefined, 'age');
     const readingAge = node('span', stamp(battery, 'Read'));
     readingAge.dataset.age = battery.id;
@@ -277,19 +292,34 @@ async function loadDetail(id) {
   }
 }
 function renderAnalytics(stats) {
+  const restoreHelpFocus = document.activeElement?.id === 'discharge-session-info';
   detailAnalytics = stats || null;
   $('analytics-values').replaceChildren();
-  const add = (label, value) => $('analytics-values').append(node('dt', label), node('dd', value));
+  const add = (label, value) => {
+    const term = node('dt', label);
+    $('analytics-values').append(term, node('dd', value));
+    return term;
+  };
   if (!stats) {
     $('chart-note').textContent = 'History unavailable.'; $('estimate-note').textContent = ''; drawChart(); return;
   }
   const minimum = stats.minimum_soc_pct;
   const when = stats.minimum_unix_ms ? new Date(stats.minimum_unix_ms).toLocaleString() : age(stats.minimum_age_ms || 0);
   add('Lowest SOC since restart', minimum === null ? '—' : `${minimum}% · ${when}`);
-  add('Discharge session (includes idle)', !stats.discharge_session ? '—' : `${stats.discharge_hours.toFixed(1)} h${stats.discharge_paused ? ' · paused' : ''}${stats.discharge_interrupted ? ' · gap excluded' : ''}`);
+  const sessionTerm = add('', !stats.discharge_session ? '—' : `${stats.discharge_hours.toFixed(1)} h${stats.discharge_paused ? ' · paused' : ''}${stats.discharge_interrupted ? ' · gap excluded' : ''}`);
+  const sessionLabel = node('span', 'Discharge session', 'session-label');
+  const help = node('button', '?', 'help-trigger');
+  help.id = 'discharge-session-info'; help.type = 'button';
+  help.setAttribute('aria-label', 'About discharge session');
+  help.setAttribute('aria-describedby', 'discharge-session-help');
+  help.addEventListener('click', () => help.focus({preventScroll: true}));
+  const explanation = node('span', 'Elapsed time since the first observed discharge, including idle time. Charging resets it. Prolonged gaps in readings are excluded.', 'help-text');
+  explanation.id = 'discharge-session-help'; explanation.setAttribute('role', 'tooltip');
+  sessionLabel.append(help, explanation); sessionTerm.append(sessionLabel);
   const target = stats.estimate_target === 'full' ? 'Time to full' : stats.estimate_target === 'empty' ? 'Time to empty' : 'Time to full / empty';
   add(target, stats.estimate_hours === null ? '—' : `${stats.estimate_hours.toFixed(1)} h`);
   $('estimate-note').textContent = `At the recent rate · ${stats.estimate_observations}/3 current readings · nominal capacity ${stats.nominal_capacity_ah} Ah. Capacity/current remain provisional; charging may slow near full.`;
+  if (restoreHelpFocus) help.focus({preventScroll: true});
   drawChart();
 }
 function drawChart() {
@@ -405,6 +435,8 @@ setInterval(() => {
     if (element) element.textContent = stamp(battery, 'Read');
     const next = document.querySelector(`[data-next="${battery.id}"]`);
     if (next) next.textContent = ' · ' + nextCheck(battery);
+    const estimate = document.querySelector(`[data-estimate="${battery.id}"]`);
+    if (estimate) estimate.textContent = cardEstimate(battery);
   }
 }, 1000);
 poll();

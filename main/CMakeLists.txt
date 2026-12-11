@@ -3,4 +3,5 @@ idf_component_register(
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_driver_uart esp_system esp_timer esp_hw_support spi_flash esp_app_format esp_rom bt nvs_flash json esp_wifi esp_event esp_netif mbedtls esp_http_server esp_https_server app_update
     EMBED_TXTFILES "web/index.html" "web/app.js" "web/style.css"
+    EMBED_FILES "web/favicon.ico"
 )

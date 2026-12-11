@@ -14,7 +14,7 @@ const profile = fs.mkdtempSync(path.join(output, 'edge-'));
 const edge = process.env.BATDOG_EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let fixture, sequence = 1;
-const requests = [], browserErrors = [];
+const requests = [], browserErrors = [], detailRequests = [];
 
 function battery(index) {
   const address = `02:00:00:00:00:${(index + 1).toString(16).padStart(2, '0')}`;
@@ -62,8 +62,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
     res.end(JSON.stringify(value));
   };
-  if (req.method === 'GET' && url.pathname === '/api/state') return send(fixture);
+  if (req.method === 'GET' && url.pathname === '/api/state') return send({...fixture, batteries: fixture.batteries.map(entry => {
+    const {analytics, ...summary} = entry;
+    const stats = analyticsFor(entry);
+    return {...summary, estimate_target: stats.estimate_target, estimate_hours: stats.estimate_hours};
+  })});
   if (req.method === 'GET' && url.pathname.startsWith('/api/batteries/')) {
+    detailRequests.push(url.pathname);
     const entry = fixture.batteries.find(item => item.id === url.pathname.split('/').at(-1));
     return entry ? send({...entry, analytics: analyticsFor(entry), cells_v: [3.275, 3.275, 3.275, 3.275], temperature_slots_raw_c: [20, 21, 0, 0, 0],
       remaining_ah: 80, reported_capacity_ah: 100, cycles: 42, soh_raw: 101, protection_raw: '0x0000000000000000', balancing_raw: 0, heater_raw: 0}) : send({error: 'not_found'}, 404);
@@ -101,10 +106,10 @@ const server = http.createServer(async (req, res) => {
     else return send({error: 'not_found'}, 404);
     return send({saved: true});
   }
-  const assets = {'/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css']};
+  const assets = {'/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/favicon.ico': ['favicon.ico', 'image/vnd.microsoft.icon']};
   const asset = assets[url.pathname];
   if (!asset) {res.writeHead(404); res.end(); return;}
-  res.writeHead(200, {'Content-Type': asset[1] + '; charset=utf-8', 'Content-Security-Policy': csp, 'Cache-Control': 'no-store'});
+  res.writeHead(200, {'Content-Type': asset[1].startsWith('text/') ? asset[1] + '; charset=utf-8' : asset[1], 'Content-Security-Policy': csp, 'Cache-Control': 'no-store'});
   res.end(fs.readFileSync(path.join(root, 'main', 'web', asset[0])));
 });
 
@@ -170,6 +175,8 @@ try {
   await cdp('Page.enable'); await cdp('Runtime.enable');
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
   await reload(0);
+  assert(await evaluate("document.querySelector('link[rel=icon]').getAttribute('href') === '/favicon.ico'"));
+  assert(await evaluate("(async () => { const icon = new Image(); icon.src = '/favicon.ico'; await icon.decode(); return [16, 32, 48].includes(icon.naturalWidth) && icon.naturalWidth === icon.naturalHeight; })()"), 'Browser decodes the packaged B1 favicon');
   assert(await evaluate("document.getElementById('batteries').textContent.includes('No batteries saved')"));
 
   setFleet(5); await reload(5);
@@ -180,6 +187,10 @@ try {
   assert.equal(await evaluate("new Set([...document.querySelectorAll('#batteries .badge')].slice(0, 3).map(badge => getComputedStyle(badge).backgroundColor)).size"), 3,
     'Charging, Discharging, and Idle have distinct badge colors');
   assert(!requests.some(request => request.path === '/api/refresh'), 'Opening a page does not trigger BLE reads');
+  assert.equal(detailRequests.length, 0, 'Card estimates do not fetch battery details/history');
+  assert.equal(await evaluate("document.querySelectorAll('#batteries .stats')[0].textContent"), '1.500 A · 12.3 h to full');
+  assert.equal(await evaluate("document.querySelectorAll('#batteries .stats')[1].textContent"), '-2.400 A · 12.3 h to empty');
+  assert(await evaluate("[...document.querySelectorAll('#batteries .stats')].every(s => !s.textContent.includes(' V'))"), 'Voltage is absent from cards');
   await evaluate("document.getElementById('monitoring').open=true; document.getElementById('interval').value='1'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");
   await waitFor("document.getElementById('monitoring-summary').textContent.includes('Every 1 min') && document.getElementById('save-interval').disabled");
   await evaluate("document.getElementById('interval').value='0'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");
@@ -202,6 +213,12 @@ try {
   assert(hitCard, 'Tapping the SOC opens details through the card button');
   await waitFor("document.getElementById('attributes').textContent.includes('Cell voltages')");
   assert(await evaluate("document.getElementById('attributes').textContent.includes('Health (raw)')"));
+  await evaluate("document.getElementById('discharge-session-info').focus()");
+  assert(await evaluate("getComputedStyle(document.getElementById('discharge-session-help')).display === 'block'"));
+  assert(await evaluate("document.getElementById('discharge-session-help').textContent.includes('including idle time')"));
+  await evaluate('loadDetail(detailId)');
+  assert(await evaluate("document.activeElement.id === 'discharge-session-info'"), 'Help remains focused through detail polling');
+  await evaluate("document.getElementById('detail-close').focus()");
   assert(await evaluate("document.getElementById('analytics-values').textContent.includes('23% · 2d 4h ago')"));
   assert(await evaluate("document.getElementById('analytics-values').textContent.includes('Time to full12.3 h')"));
   assert(await evaluate("document.getElementById('soc-chart').getAttribute('aria-label').includes('43 ten-minute slots')"));
@@ -254,6 +271,7 @@ try {
     await evaluate("document.querySelectorAll('#batteries .name')[2].click()");
     await waitFor("document.getElementById('analytics-values').textContent.includes('Discharge session')");
     assert(await evaluate("document.getElementById('analytics-values').textContent.includes('6.0 h')"));
+    assert(await evaluate("document.querySelector('.session-label').getBoundingClientRect().height <= 24"), `Discharge label stays on one line at ${width}px`);
     assert(await evaluate("document.getElementById('detail').scrollWidth <= document.getElementById('detail').clientWidth"), `Detail/chart fits at ${width}px`);
     const detailImage = await cdp('Page.captureScreenshot', {format: 'png'});
     fs.writeFileSync(path.join(output, `analytics-detail-${width}.png`), Buffer.from(detailImage.data, 'base64'));
@@ -282,10 +300,13 @@ try {
   await waitFor("document.getElementById('analytics-values').textContent.includes('Time to empty12.3 h')");
   await evaluate("setConnection(false, 'Fixture offline')");
   assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Offline details hide old ETA');
+  assert(await evaluate("document.querySelector('#monitor-status summary').textContent.trim() === ''"), 'Offline header has only the circle');
+  assert(await evaluate("document.querySelector('#monitor-status summary').title === 'Fixture offline'"), 'Offline tooltip is preserved');
+  assert(await evaluate("[...document.querySelectorAll('.card-estimate')].every(e => getComputedStyle(e).display === 'none')"), 'Offline cards hide cached ETAs');
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
     checks: ['cached/unknown/stale/error/activity display', 'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
-      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'mobile overflow', 'four batteries fit on phone and laptop'],
+      'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'current/ETA cards without detail requests or voltage, circle-only offline state, focusable session help', 'mobile overflow', 'four batteries fit on phone and laptop'],
     requests: requests.map(request => request.path),
     screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'analytics-detail-1280.png', 'analytics-detail-390.png', 'analytics-detail-320.png', 'desktop-10.png', 'mobile-10.png']};
   fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n');

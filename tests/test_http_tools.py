@@ -23,14 +23,14 @@ class CheckerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=check_http.ROOT / 'build') as directory:
             root = Path(directory)
             web = root / 'main/web'; web.mkdir(parents=True)
-            for name in ('index.html', 'app.js', 'style.css'):
-                (web / name).write_bytes(name.encode())
+            for name in ('index.html', 'app.js', 'style.css', 'favicon.ico'):
+                (web / name).write_bytes(b'\0\0\1\0\r\n\xff' if name.endswith('.ico') else name.encode())
             class Opener:
                 def open(self, request, timeout):
                     route = request.selector
-                    if request.get_method() == 'GET' and route in ('/', '/app.js', '/style.css'):
+                    if request.get_method() == 'GET' and route in ('/', '/app.js', '/style.css', '/favicon.ico'):
                         name = 'index.html' if route == '/' else route[1:]
-                        return Response(name.encode())
+                        return Response((web / name).read_bytes())
                     if route == '/api/state':
                         return Response(json.dumps({'firmware': 'fixture', 'available': True, 'batteries': [],
                             'heap_free': 90000, 'discovered': [], 'operations': [{'id': 1, 'state': 'done'}]}).encode())

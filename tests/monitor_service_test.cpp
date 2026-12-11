@@ -73,7 +73,7 @@ int main() {
     battery::Result failed; failed.error="response_timeout_or_disconnect";
     now=6000; busy=false; callback(failed,callback_context);
     monitor_service::poll(); assert(busy); // Unavailable first battery does not stop the next one.
-    battery::Result good; good.has_sample=true; good.sample.soc_pct=75;
+    battery::Result good; good.has_sample=true; good.sample.soc_pct=75; good.sample.remaining_ah=75; good.sample.current_a=5;
     now=7000; busy=false; callback(good,callback_context);
     auto *snapshot=monitor_service::snapshot();
     const auto *first=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot,"batteries"),0);
@@ -82,14 +82,24 @@ int main() {
     assert(cJSON_GetObjectItemCaseSensitive(first,"next_check_in_ms")->valueint==59000);
     assert(cJSON_GetObjectItemCaseSensitive(second,"next_check_in_ms")->valueint==60000);
     assert(cJSON_GetObjectItemCaseSensitive(snapshot,"stale_after_ms")->valueint==120000);
+    assert(!cJSON_GetObjectItemCaseSensitive(second,"analytics")); // Never allocate history for overview cards.
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first,"estimate_target")),"none"));
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(first,"estimate_hours")));
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(second,"estimate_target")),"full"));
+    assert(cJSON_GetObjectItemCaseSensitive(second,"estimate_hours")->valuedouble==5);
     cJSON_Delete(snapshot);
     char battery_id[18]; monitor::identity(config.entries[1].address, battery_id, sizeof(battery_id));
     auto *details=monitor_service::detail(battery_id);
     auto *stats=cJSON_GetObjectItemCaseSensitive(details,"analytics");
+    assert(cJSON_GetObjectItemCaseSensitive(stats,"estimate_hours")->valuedouble==5);
     assert(cJSON_GetObjectItemCaseSensitive(stats,"minimum_soc_pct")->valueint==75);
     assert(cJSON_GetObjectItemCaseSensitive(stats,"minimum_unix_ms")->valuedouble==1700000007000.0);
     assert(std::strlen(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(stats,"history"),"soc_hex")))==288);
     cJSON_Delete(details);
+    now+=121000; snapshot=monitor_service::snapshot();
+    second=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot,"batteries"),1);
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(second,"estimate_hours"))); // Stale readings cannot retain an ETA.
+    cJSON_Delete(snapshot);
     char capacity_command[80]; std::snprintf(capacity_command,sizeof(capacity_command),"monitor capacity %s 50",battery_id);
     assert(monitor_service::command(capacity_command));
     assert(monitor_service::store.nominal_ah[1]==50);

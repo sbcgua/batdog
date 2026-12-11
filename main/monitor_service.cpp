@@ -107,10 +107,19 @@ void add_identity(cJSON *json, const monitor::Entry &entry) {
     cJSON_AddStringToObject(json, "advertised_name", entry.advertised_name);
     cJSON_AddStringToObject(json, "app_suffix", entry.app_suffix);
 }
-void add_analytics(cJSON *json, size_t index, uint64_t now) {
+void add_estimate(cJSON *json, size_t index, uint64_t now) {
     auto &stats = store.analytics[index];
     stats.expire(now, store.analytics_gap_ms());
     const auto &cache = store.cache[index];
+    cJSON_AddStringToObject(json, "estimate_target", stats.direction() > 0 ? "full" : stats.direction() < 0 ? "empty" : "none");
+    const double hours = cache.valid ? stats.estimate_hours(cache.sample, store.nominal_ah[index]) : -1;
+    if (hours >= 0 && std::isfinite(hours) && !*cache.error && now - cache.sampled_ms <= store.stale_ms())
+        cJSON_AddNumberToObject(json, "estimate_hours", hours);
+    else cJSON_AddNullToObject(json, "estimate_hours");
+}
+void add_analytics(cJSON *json, size_t index, uint64_t now) {
+    auto &stats = store.analytics[index];
+    stats.expire(now, store.analytics_gap_ms());
     auto *value = cJSON_AddObjectToObject(json, "analytics");
     if (stats.minimum != analytics::kMissing) {
         cJSON_AddNumberToObject(value, "minimum_soc_pct", stats.minimum);
@@ -130,11 +139,7 @@ void add_analytics(cJSON *json, size_t index, uint64_t now) {
     cJSON_AddNumberToObject(value, "nominal_capacity_ah", store.nominal_ah[index]);
     cJSON_AddStringToObject(value, "capacity_source", "nominal_unverified_bms");
     cJSON_AddNumberToObject(value, "estimate_observations", stats.observations());
-    cJSON_AddStringToObject(value, "estimate_target", stats.direction() > 0 ? "full" : stats.direction() < 0 ? "empty" : "none");
-    const double hours = cache.valid ? stats.estimate_hours(cache.sample, store.nominal_ah[index]) : -1;
-    if (hours >= 0 && std::isfinite(hours) && !*cache.error && now - cache.sampled_ms <= store.stale_ms())
-        cJSON_AddNumberToObject(value, "estimate_hours", hours);
-    else cJSON_AddNullToObject(value, "estimate_hours");
+    add_estimate(value, index, now);
     auto *history = cJSON_AddObjectToObject(value, "history");
     cJSON_AddNumberToObject(history, "slot_ms", analytics::kSlotMs);
     cJSON_AddNumberToObject(history, "end_age_ms", now % analytics::kSlotMs);
@@ -153,6 +158,7 @@ cJSON *battery_json(size_t index, bool details) {
     const uint64_t now = now_ms();
     add_identity(json, entry);
     if (details) add_analytics(json, index, now);
+    else add_estimate(json, index, now);
     cJSON_AddBoolToObject(json, "has_sample", cache.valid);
     cJSON_AddBoolToObject(json, "pending", store.pending(entry.address));
     cJSON_AddBoolToObject(json, "stale", !cache.valid || *cache.error || now - cache.sampled_ms > store.stale_ms());
@@ -402,7 +408,7 @@ bool command(const char *line) {
             auto *batteries = cJSON_GetObjectItemCaseSensitive(json, "batteries");
             for (int i = 0; i < cJSON_GetArraySize(batteries); ++i) {
                 auto *item = cJSON_GetArrayItem(batteries, i);
-                for (const char *key : {"id", "address", "address_type", "name", "advertised_name", "app_suffix", "activity", "soc_pct", "voltage_v", "current_a"})
+                for (const char *key : {"id", "address", "address_type", "name", "advertised_name", "app_suffix", "activity", "soc_pct", "voltage_v", "current_a", "estimate_target", "estimate_hours"})
                     cJSON_DeleteItemFromObjectCaseSensitive(item, key);
                 cJSON_AddNumberToObject(item, "index", i);
             }

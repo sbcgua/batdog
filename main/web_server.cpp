@@ -9,6 +9,8 @@
 extern const unsigned char index_start[] asm("_binary_index_html_start");
 extern const unsigned char script_start[] asm("_binary_app_js_start");
 extern const unsigned char style_start[] asm("_binary_style_css_start");
+extern const unsigned char favicon_start[] asm("_binary_favicon_ico_start");
+extern const unsigned char favicon_end[] asm("_binary_favicon_ico_end");
 
 namespace web_server {
 namespace {
@@ -65,6 +67,10 @@ esp_err_t reject(httpd_req_t *request, const char *message, const char *status) 
 esp_err_t asset(httpd_req_t *request) {
     headers(request);
     const char *uri = request->uri;
+    if (std::strcmp(uri, "/favicon.ico") == 0) {
+        httpd_resp_set_type(request, "image/vnd.microsoft.icon");
+        return httpd_resp_send(request, reinterpret_cast<const char *>(favicon_start), favicon_end - favicon_start);
+    }
     if (std::strcmp(uri, "/") == 0) {
         httpd_resp_set_type(request, "text/html; charset=utf-8");
         return httpd_resp_sendstr(request, reinterpret_cast<const char *>(index_start));
@@ -131,6 +137,7 @@ bool initialize() {
     config.uri_match_fn = httpd_uri_match_wildcard;
     if (httpd_start(&server, &config) != ESP_OK) { ESP_LOGE("http", "HTTP server could not start"); return false; }
     if (!route("/", HTTP_GET, asset) || !route("/app.js", HTTP_GET, asset) || !route("/style.css", HTTP_GET, asset) ||
+        !route("/favicon.ico", HTTP_GET, asset) ||
         !route("/api/*", HTTP_GET, api_get) || !route("/api/*", HTTP_POST, api_post)) {
         httpd_stop(server); server = nullptr; ESP_LOGE("http", "Cannot register HTTP routes"); return false;
     }
