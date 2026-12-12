@@ -1,10 +1,12 @@
 # Durable research and architecture notes
 
+> Historical research and verification log. See the [changelog](../CHANGELOG.md) for release milestones, the [setup guide](SETUP.md) for instructions, and the [roadmap](../ROADMAP.md) for current priorities.
+
 ## 2026-10-17: initial investigation
 
 The workspace was empty and was not a Git repository. No applicable AGENTS.md was found in the workspace or inspected ancestor directories. No firmware, setup, serial exchange, or battery test has been performed.
 
-Read-only host inspection found Python at `C:\Python314\python.exe`, Git, VS Code, and an enumerated COM4 port. Docker, PlatformIO, and idf.py were not found on PATH; this does not prove they are absent elsewhere. Enumeration confirms the port exists, not that flashing or serial exchange works. Use a Python version supported by the selected toolchain; do not assume the existing interpreter is compatible with every dependency.
+Read-only host inspection found Python 3.14, Git, VS Code, and an enumerated COM4 port. Docker, PlatformIO, and idf.py were not found on PATH; this does not prove they are absent elsewhere. Enumeration confirms the port exists, not that flashing or serial exchange works. Use a Python version supported by the selected toolchain; do not assume the existing interpreter is compatible with every dependency.
 
 ## Hardware evidence
 
@@ -15,7 +17,7 @@ Read-only host inspection found Python at `C:\Python314\python.exe`, Git, VS Cod
 
 ## Protocol evidence and unknowns
 
-The user requires at least five batteries and does not currently expect more than ten. Clients are iPhone and laptop browsers. The installed phone app is Redodo on iPhone; it shows no technical BLE name. A user-reported serial starts `BDR12100-BNN-B6Q...`. Record this only as a label/model clue, not proof of the BLE protocol, name, or address. Discover advertisements with the stage-2 ESP32 scanner. Plan scale checks with five/ten fixtures and distinguish those from actual tests on the couple of batteries available nearby.
+The user requires at least five batteries and does not currently expect more than ten. Clients are iPhone and laptop browsers. The installed phone app is Redodo on iPhone. The displayed serial is a label/model clue and does not establish the BLE protocol, name, or address. Discover advertisements with the stage-2 ESP32 scanner. Plan scale checks with five/ten fixtures and distinguish those from actual tests on the couple of batteries available nearby.
 
 [Redodo's Group 24 product page](https://www.redodopower.com/products/12v-100ah-group-24-battery-with-bluetooth) confirms a Bluetooth 12.8 V/100 Ah product. Its current model identifier does not establish the protocol revision of the user's RG24 units.
 
@@ -130,7 +132,7 @@ Remaining environment limitation: agent wslc execution is still unavailable, but
 
 ## Agent container-access diagnosis, 2026-10-18
 
-Read-only checks now identify the execution context: `whoami` reports the dedicated `codexsandboxoffline` account, and the user's Codex config has `[windows] sandbox = "elevated"`. Installed CLI version is 0.163.0. `wslc version` succeeds, but image listing still returns ERROR_FILE_NOT_FOUND and WSL distribution enumeration returns E_ACCESSDENIED. The legacy sandbox uses a separate restricted account; its execution context differs from the normal user terminal where the complete ESP-IDF build succeeded. This strongly implicates that sandbox boundary; it does not establish a broken WSL install or firmware tooling failure.
+Read-only checks identify a dedicated restricted sandbox account and `[windows] sandbox = "elevated"` in the Codex config. Installed CLI version is 0.163.0. `wslc version` succeeds, but image listing still returns ERROR_FILE_NOT_FOUND and WSL distribution enumeration returns E_ACCESSDENIED. The complete ESP-IDF build succeeded in the normal user terminal, which points to the separate sandbox context.
 
 The [official Windows sandbox documentation](https://learn.chatgpt.com/docs/windows/windows-sandbox) describes MXC as the recommended implementation on compatible devices, using process isolation without additional sandbox accounts. It documents a one-command compatibility probe with `codex -c windows.sandbox=mxc sandbox --include-managed-config --permission-profile :workspace -- <command>`, and `[features] prefer_mxc = true` to prefer it with legacy fallback. Recommended next diagnostic is to run that scoped probe against wslc image listing in the user's normal PowerShell terminal before changing persistent configuration. MXC startup alone would not establish wslc access; test the actual image-list operation. Availability and managed-policy compatibility remain to be verified, and MXC is not yet a proven fix for this workspace.
 

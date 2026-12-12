@@ -1,68 +1,68 @@
-# On-device analytics and local naming
+# Read the battery details
 
-Firmware 0.6.0 adds RAM-only battery analytics, optional network time, and mDNS. It is built and deployed on the T8; user UI review is next. Eight native suites, 65 Python tests, eight simulator groups and Edge fixtures pass. Real device checks cover settings persistence, four battery refreshes, relative-to-calendar minimum timestamps, actual UI rendering and TLS/BLE/HTTP memory coexistence. Same-LAN `batdog.local` resolution remains a user check because the validation runner reaches the device through a routed subnet boundary.
+Tap a battery card to see its state of charge (SOC), recent history, discharge session and electrical readings. **History lives in RAM.** Restarting, updating firmware or losing power clears it for every battery. Removing a battery clears its history. Renaming it preserves its history.
 
 ## Battery details
 
-Prepared 0.6.2 also displays signed power beside the current row: pack voltage × signed current from the same reading, rounded to one decimal watt. Positive means charging, negative means discharging; missing input gives Unknown. This is browser-side arithmetic with no added device storage or history. Current text is green for fresh Charging, red for fresh Discharging, and neutral for Idle, stale, unavailable or offline readings. The existing activity deadband applies; card colors and the estimate averaging policy are unaffected.
+| Reading | How to interpret it |
+| --- | --- |
+| SOC over the last 24 hours | Each ten-minute slot shows its latest successful reading. A gap means no sample was recorded in that slot. Opening the chart uses cached data. |
+| Lowest SOC since restart | The lowest reading since startup or registration, even if it falls outside the chart. Ties keep the first occurrence. |
+| Discharge session | Elapsed time from the first observed discharge, including idle periods. Observed charging resets it. Tap the question mark for a reminder. |
+| Time to empty or full | Estimated hours to 0% or 100% at the recent current. The estimate disappears for idle, stale, failed or offline readings. |
+| Signed current | The interface treats values above +0.05 A as charging and below −0.05 A as discharging. Values in between are idle. |
+| Power | From 0.6.2, the browser multiplies voltage by signed current from the same sample and rounds to one decimal watt. Missing inputs give **Unknown**. |
 
-The cards stay compact. Open a battery to see the following near the top of its detail view:
+Dates use the browser's language and time zone. Until the monitor synchronizes its clock, the minimum shows a relative age. Earlier observations can acquire approximate dates after synchronization without another battery read.
 
-- SOC chart: rolling 24 hours, ten-minute buckets, latest successful reading per bucket. A missing bucket breaks the line; cached readings are never copied into empty buckets. Polling can be faster or slower than chart resolution. The chart does not initiate BLE reads.
-- Lowest SOC: all successful observations since restart/registration, independent of the chart window. Equal minima retain the first occurrence. Show a calendar date in the browser's timezone after NTP synchronization; otherwise show elapsed days/hours/minutes. Earlier observations can be dated approximately after the first synchronization using their monotonic age.
-- Discharge session: starts with observed discharge, includes subsequent idle, resets on observed charging. Durations display hours with one decimal. This observes sampled states; it cannot detect a complete charge event between polls.
-- Time to empty/full: latest BMS remaining Ah divided by average discharge-current magnitude, or nominal full Ah minus remaining Ah divided by average charging current. Start with one observation, average two when available, then use the latest three successful readings in that direction. Idle, a direction change, or a prolonged interruption clears the average. Idle/stale/error readings have no estimate. Targets are reported 0% and 100% SOC, respectively. Charging can taper, so the estimate is explicitly at the recent rate.
+### Why a discharge session can get shorter
 
-Activity uses the existing +/-0.05 A deadband. Three consecutive failed *completed checks* pause the discharge session at its last successful reading and clear the estimate window; the worker's internal connection retry is not a separate missed check. Also pause after a gap longer than three configured intervals plus one minute, even if no checks occur (for example Off/OTA). With checks Off, use three 60-second periods plus one minute. Recovery excludes the unobserved gap and marks the session as interrupted. Before an interruption is established, the displayed session duration advances; identifying an interruption may reduce that provisional duration back to the last successful reading. A later observed charge resets the session and interruption marker.
+After three consecutive failed checks, the monitor pauses the session at the last successful reading. An internal connection retry belongs to the same check. A gap longer than three configured intervals plus one minute also pauses the session. With automatic checks off, that limit is four minutes.
 
-All history, minima, duration and averaging state reset on software restart, firmware update, power loss, or battery removal. Rename does not reset them. No analytics samples or counters are written to flash. A first discharge observation after restart starts a new observed session; its real-world start might be earlier.
+Before a pause is established, the displayed time continues to advance. When a pause is detected, the unobserved time is removed. On recovery the display marks the gap as excluded. A complete charge or discharge between samples can go undetected.
 
 ## Capacity and measurement limits
 
-Current magnitude, positive charging, remaining Ah and the BMS full-capacity field still lack complete hardware/app comparison. Earlier captures include capacity values above nominal. Do not automatically trust a plausible-looking reported capacity as verified. The implementation therefore uses a saved nominal capacity, default 100 Ah, until BMS full-capacity semantics can be confirmed. A 50 Ah battery needs its own override. This setting affects charge estimates, not battery/BMS settings or the decoder.
+Batdog starts with the latest current reading, then averages up to three successful observations in the same direction. Idle, a direction change or a prolonged interruption clears the average.
 
-An inconsistent remaining capacity above nominal gives no charging estimate (rather than a false zero); reported 100% is the full endpoint. Reported 0% is the empty endpoint. No extrapolation from voltage is used. Estimates are approximate, rounded only for display, and explicitly labeled with the nominal capacity and provisional measurement status.
+- **Time to empty** divides the latest remaining amp-hours (Ah) by average discharge current magnitude.
+- **Time to full** divides nominal capacity minus remaining Ah by average charging current. Charging can slow near full. If remaining Ah exceeds nominal capacity, the estimate is unavailable unless the pack already reports 100%.
+
+**The default nominal capacity is 100 Ah.** For a 50 Ah pack, [set its capacity](#usb-settings) to 50 Ah. This changes the charge estimate only. The setting stays associated with the Bluetooth identity even after removal and re-registration.
+
+Negative current was confirmed under load. Positive charging, current magnitude, capacity fields and temperature-slot meanings still need hardware comparisons. Some reported capacities have exceeded nominal values. Treat the estimates, raw health and status fields as provisional. Zero temperature slots may be unused.
 
 ## Local URL and network time
 
-Default URL: `http://batdog.local/`. The IP address still works. mDNS operates on the local multicast network; isolation/VLAN/firewall/client resolver behavior can prevent discovery. `network status` reports both the configured hostname and the current mDNS responder name, which can differ after a name conflict.
+Open [batdog.local](http://batdog.local/) on the same network. If the name fails, try the device IP address. Local name discovery (mDNS) depends on multicast reaching your client. The configured name and responder name can differ after a name conflict. The status command below reports both.
 
-NTP defaults to the current IPv4 gateway (`router`), without a public-server fallback. A router must actually offer NTP to synchronize. A hostname/IPv4 override can be saved through USB. Synchronization is asynchronous and does not gate BLE monitoring or local startup confirmation. A temporary NTP/network outage after successful synchronization does not discard time; the monotonic/epoch anchor continues this boot. Durations/history ordering always use monotonic time, so NTP corrections do not change them. No RTC module or persistent clock state is required.
-
-The managed mDNS dependency is pinned to `espressif/mdns` 1.15.1, with its registry checksum in `dependencies.lock`. Only the station HTTP service is advertised; browse/console/other interface features are disabled. Its internal interface capacity is two because the component's duplicate-interface check initializes two entries even with only STA enabled; a one-entry configuration produces a compiler warning. The component's default 4096-byte task stack is retained. References: [mDNS component](https://components.espressif.com/components/espressif/mdns/versions/1.15.1), [ESP-IDF SNTP service](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-reference/network/esp_netif_programming.html#sntp-service).
-
-During hardware validation, the router did not synchronize time within the bounded observation. A temporary `pool.ntp.org` override did, and existing minimum-SOC records acquired calendar timestamps without another battery read. The router default was restored. The synchronized anchor remains usable this boot; after restart, dates require another synchronization. Configure an available server if the router does not provide NTP.
+The default time server is the router's IPv4 gateway. If the router has no NTP service, set a server explicitly. Batdog does not automatically contact a public server. Time synchronization runs in the background. Once synchronized, the monitor keeps its time reference through temporary network outages until restart. Scheduling, durations and chart order use uptime.
 
 ## USB settings
 
-Use the existing host environment. Close serial monitors before opening another COM helper. Enumerate the port if it changed:
+Set up the [Windows tools](SETUP.md), close any serial monitor, and run these commands from the repository root. Substitute your port for `COM4`.
 
 ```powershell
 ./.tools/venv/Scripts/python.exe tools/device.py ports
 ./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 status
-./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 hostname batdog
-./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 ntp router
-./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 ntp pool.ntp.org
 ```
 
-`status` prints the stable battery IDs and their current nominal capacities. Substitute the actual ID for this synthetic example:
+Use the stable ID printed by `status` in place of the synthetic battery ID below. Run only the command for the setting you want to change.
 
-```powershell
-./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 capacity --battery 020000000001-0 --ah 50
-```
+| Goal | Example |
+| --- | --- |
+| Set a 50 Ah capacity | `./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 capacity --battery 020000000001-0 --ah 50` |
+| Restore the default hostname | `./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 hostname batdog` |
+| Choose a public NTP server | `./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 ntp pool.ntp.org` |
+| Use the router for NTP | `./.tools/venv/Scripts/python.exe tools/settings.py --port COM4 ntp router` |
 
-Names use a single lowercase DNS label, without `.local`; NTP hostnames/IPv4 addresses are limited to 63 characters. Nominal capacities accept 1-1000 Ah, saved to 0.001 Ah resolution. Changes apply without reboot and survive updates/restarts. Unchanged settings do not rewrite NVS. Device hostname/NTP settings use `batdog_network/settings`; capacity overrides use stable address/type keys in `batdog_capacity`. The registry v1 blob, monitoring interval, Wi-Fi credentials and OTA identity remain compatible. Saved capacity overrides remain associated with an identity if it is removed/re-added; analytics start empty.
+Use a single lowercase DNS label without `.local` for the hostname. Both hostname and NTP server accept up to 63 characters. Capacity accepts 1–1000 Ah at 0.001 Ah resolution. Changes apply immediately and survive restart. Unchanged settings skip the flash write.
 
-Equivalent firmware console commands: `network status`, `network hostname <name>`, `network ntp <router|server>`, `monitor capacities`, `monitor capacity <stable-id> <Ah>`.
+For a serial terminal, use `network status`, `network hostname <name>`, `network ntp <router|server>`, `monitor capacities` or `monitor capacity <stable-id> <Ah>`.
 
 ## RAM and API budget
 
-The raw chart is 144 bytes per battery (1440 bytes for ten). The native build measures 232 bytes per analytics object (compile-time limit 240), including minimum/session/current-average metadata, plus ten nominal-capacity doubles: 2400 bytes total for the ten-pack analytics/capacity state. No PSRAM or flash-history partition is needed. During a bounded real test with four BLE refreshes, HTTP details and three pinned TLS handshakes/authentication rejections, the minimum recorded free heap was 20540 bytes. End-of-test free heap was 66172 bytes with a 55296-byte largest free block. This is coexistence evidence, not a long-term heap trend or authenticated-upload test.
-
-`GET /api/batteries/<id>` adds `analytics`; `/api/state` does not carry history. History is 288 hex characters, two per oldest-to-newest slot, `ff` for missing. `slot_ms` is 600000; `end_age_ms` is the age of the newest bucket's start. This avoids allocating 144 JSON nodes per request. The browser draws the chart with Canvas and fetches details only while a battery is open. No library/CDN/frontend build is introduced.
-
-Prepared 0.6.1 UI revision: `/api/state` adds only `estimate_target` and `estimate_hours` to each battery summary, using the same estimate policy as details. Cards show signed current first, then hours to full/empty when available. Idle, stale/error and offline states omit the estimate; the browser also removes it when the cached sample ages past its limit. Cards do not fetch per-battery details/history. Voltage remains available in details/API. The visible label is now `Discharge session` with a small question-mark tooltip explaining idle time, reset and excluded gaps; it works on hover, keyboard focus and tap. B1 is selected and embedded as the favicon; A2 remains as a design alternative. This revision is built/tested and the user reports the OTA update works; the device is no longer on COM. The user also reports router NTP and mDNS now work after router configuration changes. Calendar formatting follows the browser default locale/timezone through bare toLocaleString(); no explicit regional format is forced.
-
-Validation includes pure native analytics policy, actual monitor adapter and network-service sources against host SDK seams, simulator API checks, Python settings validation, and Edge fixtures with phone/desktop detail screenshots. The real image is 1297792 bytes with 34% free in either OTA slot. USB flash hashes, startup confirmation, 20 serial pings/parser recovery/reboot/reopen, retained four-entry registry/names/suffixes/Wi-Fi/OTA certificate and ten-minute interval passed. The 50 Ah nominal override and temporary hostname/NTP override survived reboot; defaults were restored and survived the subsequent smoke-test reboot. Four real refreshes succeeded. The actual page/detail/chart also rendered in Edge at 390px without overflow or runtime errors. The existing real HTTP suite passed with a 780.99ms maximum sampled GET during a scan.
-
-Ignored evidence is under `build/ttgo-t8/analytics-*.json`, the dated build/HTTP logs, `serial-analytics-smoke.log`, and `build/web-tests/analytics-live-*`. User review, same-LAN mDNS resolution, longer analytics stability, real current/capacity app comparison and the broader authenticated OTA interruption/rollback checks remain separate validation items. The new firmware has not undergone a 24-hour analytics run; the earlier 24-hour report applies to 0.5.0.
+- [Analytics storage](../main/battery_analytics.hpp) uses 144 bytes of chart data per battery. The native build measured 232 bytes per analytics object including the chart, with a compile-time limit of 240. Including nominal capacity doubles, the measured total for ten batteries is 2,400 bytes.
+- `GET /api/state` includes `estimate_target` and `estimate_hours`. Only `GET /api/batteries/<id>` returns the full `analytics` object. Its `history.soc_hex` contains 288 hexadecimal characters, two per slot from oldest to newest. `ff` marks a missing slot. `slot_ms` is 600000 and `end_age_ms` is the age of the newest slot's start.
+- [Network settings](../main/network_services.cpp) use `batdog_network/settings`. [Capacity overrides](../main/monitor_service.cpp) use stable address/type keys in `batdog_capacity`. The registry stays at version 1.
+- The [mDNS component](https://components.espressif.com/components/espressif/mdns/versions/1.15.1) is pinned in [dependencies.lock](../dependencies.lock). Only the station HTTP service is advertised. The two-entry interface setting accommodates the component's duplicate-interface check. See [SDK defaults](../sdkconfig.defaults) and the [ESP-IDF SNTP service](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-reference/network/esp_netif_programming.html#sntp-service).

@@ -1,5 +1,7 @@
 # Batdog firmware plan
 
+> Historical design and delivery plan through December 2026. See the [roadmap](../ROADMAP.md) for current priorities and the [changelog](../CHANGELOG.md) for firmware milestones and verification.
+
 **Follow-up, 2026-12-11:** Prepared 0.6.2 adds browser-computed signed watts and green/red charging/discharging current to battery details, with neutral idle/stale/offline values. Build/native and browser checks pass; authenticated OTA upload remains the deployment step. No storage/API/history or locale changes. Current deployed acceptance below remains 0.6.1.
 
 **UI revision, 2026-12-11:** The user reports 0.6.0 generally works and continues testing; they will investigate router mDNS/NTP configuration. Prepared 0.6.1 removes the offline word, adds discharge-session question-mark help, and replaces card voltage with the shared charge/discharge estimate after current. B1 is now the selected favicon; A2 remains an alternative. The 6771-byte multi-size icon is embedded and tested. Native/host/simulator/browser checks and the build pass. The user subsequently confirmed the OTA update works and reports mDNS/NTP working after router configuration changes. This is user-reported acceptance; the historical measured checkpoint below is 0.6.0. COM remains disconnected. Date formatting follows the browser runtime default; locale preference is the current discussion, with no code change yet.
@@ -20,7 +22,7 @@ Monitor Redodo Bluetooth batteries described by the user as 12.8 V, 100 Ah, RG24
 
 Current hardware: TTGO T8 v1.8, last confirmed COM4 (enumerate ports before device actions). Later candidates: owned M5Stamp C3, a LILYGO T-Display with button-triggered battery summaries, and optionally the owned Stamp Pico. Exact T-Display variant and final target order are undecided.
 
-Confirmed scale and clients: support at least five registered batteries, with a design and validation target of ten. The web interface must work on iPhone Safari and regular laptop browsers with responsive layouts and touch-friendly controls. The user currently reads the batteries with the Redodo iPhone app. One reported battery serial prefix is `BDR12100-BNN-B6Q...`; this is not a verified BLE name or address.
+Confirmed scale and clients: support at least five registered batteries, with a design and validation target of ten. The web interface must work on iPhone Safari and regular laptop browsers with responsive layouts and touch-friendly controls. The user currently reads the batteries with the Redodo iPhone app. The app’s serial label does not establish a BLE name or address.
 
 ## Confirmed decisions
 

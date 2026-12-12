@@ -1,69 +1,62 @@
-# Authenticated updates on the T8
+# Update Batdog over Wi-Fi
 
-Firmware 0.4.0 adds a separate HTTPS service on port 443 for authenticated application updates and diagnostics. The existing HTTP monitor stays login-free. Both USB and Wi-Fi deployment remain supported. The application image contains the web UI, so one upload updates both.
+An over-the-air (OTA) update replaces the application and embedded web interface together. Your Wi-Fi settings, saved batteries, monitoring interval and OTA identity survive the update. The restart clears readings and analytics.
 
-## First installation and private setup
+If you already set up OTA, go straight to [upload an update](#upload-an-update). For a new T8 or a board running firmware older than 0.4.0, follow the [USB installation guide](SETUP.md) first. USB installation writes the rollback-enabled bootloader and partition table.
 
-Install the 0.4.0 baseline once through USB using the existing build/flash workflow. This also installs the rollback-enabled bootloader. Normal USB flashing preserves the Wi-Fi settings and battery registry; do not erase the entire flash.
+## Set up OTA once
 
-From the repository root in an interactive Windows terminal:
+Connect the T8 over USB and close any serial monitor. In an interactive PowerShell terminal at the repository root, substitute the actual port for `COM4`.
 
 ```powershell
 ./.tools/venv/Scripts/python.exe tools/ota.py setup --port COM4
 ```
 
-Enter and repeat an administrator password of 12–128 UTF-8 bytes at the hidden prompts. No password is accepted through arguments or saved to a file. Setup creates a unique P-256 certificate/key, sends the identity privately over USB, verifies the public certificate read back from the device, and reboots. There is no shared/default password. HTTPS is disabled until setup succeeds.
+Enter and repeat an administrator password of 12–128 UTF-8 bytes at the hidden prompts. The helper creates a device certificate and key, provisions them over USB, verifies the certificate read back from the board and reboots it. HTTPS stays disabled until setup succeeds.
 
-The device stores its TLS private key, random salt and a password verifier in a versioned NVS blob. The host derives a 32-byte bearer credential using PBKDF2-HMAC-SHA256 with 100,000 iterations; the device stores only its SHA-256 hash. The password itself is never sent to the device. USB setup has no raw serial transcript and writes no private key file. Immutable Python objects cannot promise forensic erasure from process memory. NVS remains unencrypted against physical flash extraction, consistent with Wi-Fi configuration storage.
+Keep the generated `.tools/ota/device.json`. It holds the public certificate pin, salt and iteration count. Git ignores it. For multiple boards, pass a different `--trust <path>` to each board's `setup`, `trust`, `status` and `upload` commands.
 
-Only the public certificate, salt and iteration count are saved under ignored `.tools/ota/device.json`. Keep that public trust file when moving the uploader to another computer, or re-export it over USB:
+**Running setup again changes the device identity.** If you only need another copy of the trust file, use [USB recovery](#usb-recovery).
 
-```powershell
-./.tools/venv/Scripts/python.exe tools/ota.py trust --port COM4
-```
+## Upload an update
 
-Use `--trust <path>` on setup/trust/status/upload to manage separate devices. A new setup intentionally rotates the certificate and password verifier; copy/re-export the new pin for other uploaders.
-
-## Build and upload
+[Build the firmware](SETUP.md#install-the-tools-and-build) and check that the build succeeded. Replace `<device-ip>` with the T8's current address. Run each command separately and enter the administrator password when prompted.
 
 ```powershell
-./.tools/venv/Scripts/python.exe tools/ssh_builder.py build
 ./.tools/venv/Scripts/python.exe tools/ota.py status --url https://<device-ip>
 ./.tools/venv/Scripts/python.exe tools/ota.py upload --url https://<device-ip>
 ```
 
-The default image is `build/ttgo-t8/batdog.bin`; use `--image <application.bin>` to select another successful build. Never upload a merged flash image, bootloader, partition table, or a pre-OTA release. Upload/status prompt for the password privately on every invocation. No proxy, external server, browser certificate exception, internet access, or USB connection is needed for a normal Wi-Fi update. The helper compares the exact DER certificate enrolled over USB **before sending any HTTP headers or credentials**. It does not use CA, hostname or wall-clock expiry validation; the USB pin is the device identity, even if DHCP changes its address. There is no insecure or pin-bypass option.
+The default image is `build/ttgo-t8/batdog.bin`. To select another application build, pass `--image <application.bin>`. Use USB for bootloader or partition changes. A merged flash image cannot be used for OTA.
 
-The helper validates the application target/project/version, length, segment checksum and SHA-256 before contacting the device. It checks a confirmed T8 boot, streams the image over TLS, and waits up to 60 seconds for the other application slot to report the expected version/image digest and successful boot confirmation. The command shows transfer percentage and bytes sent, image-validation status, and elapsed wait messages during restart/boot confirmation. Progress goes to stderr; the final JSON result remains on stdout. A terminal updates transfer progress on one line; redirected output uses occasional plain lines. Reaching 100% means the image bytes were sent; deployment succeeds only after the new boot is confirmed. An upload acknowledgement alone is not reported as deployment success. If connection is interrupted around acknowledgement, check status: the device may have accepted the image and rebooted.
+**Wait for “New firmware boot confirmed.”** At 100% the transfer is complete. The device still has to validate the image and restart. The helper waits up to 60 seconds for the other application slot to report the expected firmware version, digest and confirmed boot. Progress goes to stderr. The JSON report and final PASS message go to stdout.
 
-The agent's current LAN socket restriction still prevents direct uploads. Run the upload command in your normal terminal. The restricted SSH builder is used for compiling only; it is not a LAN proxy. USB deployment and serial diagnostics remain available to the agent while the board is attached.
+## Troubleshooting
 
-## Update behavior and recovery
+| Symptom | What to do |
+| --- | --- |
+| HTTP 409 | Wait for any Bluetooth read or scan to finish. Check `status` for an unconfirmed boot or pending restart before retrying. |
+| HTTP 401 or 429 | Check the administrator password and device selection. After five failed authentication attempts, wait 30 seconds. |
+| Connection interrupted or confirmation timed out | Run `status` again and check the running version, partition, digest and `boot_confirmed`. The device may already have accepted the image. |
+| Certificate mismatch | Verify the address and device identity. If the board was re-enrolled, obtain the new public pin over USB. |
+| Device unavailable after restart | Check its address and use USB diagnostics below. If the application cannot boot or accept updates, recover with [USB installation](SETUP.md). |
 
-- Only `/ota/status` (GET) and `/ota/upload` (POST) are registered on HTTPS. Both require the derived bearer credential. Credentials are checked before firmware body reads. Failed authentication is rate-limited; five failures produce a 30-second cooldown. Never put the bearer credential in a shell command or log.
-- Firmware streams through a 1 KiB buffer into the inactive application slot. It checks the ESP32/Batdog image prefix before beginning flash writes, bounds size to the slot, enforces a 120-second upload deadline with three-second receive/send timeouts, checks the full transmitted SHA-256, and invokes SDK image validation before changing the boot selection. Partial/invalid images leave the current boot selection intact.
-- One TLS client is allowed. An active BLE operation causes an upload to return HTTP 409; retry after it finishes. During an accepted upload the existing worker admission flag is reserved, so queued/manual BLE operations cannot start. Failure releases it; success holds it until reboot. Cached HTTP monitoring remains available, but readings pause during deployment.
-- At startup, firmware checks local BLE/Wi-Fi subsystem, registry, HTTP and OTA initialization. After five seconds it confirms a healthy image. No connected battery, DHCP response or internet access is required. A failed local startup rolls back; a crash/hang before confirmation is covered by rollback and a 15-second task watchdog. The initial USB baseline is also explicitly marked valid. This checks startup health, not every possible later UI/BLE regression.
-- Application updates preserve Wi-Fi, registry and OTA identity. Avoid incompatible configuration migrations that would break rollback. Flash layout and bootloader changes continue through USB.
+## USB recovery
 
-Inspect status without network access:
+Use these commands separately according to the problem. Replace `COM4` with the board's port.
 
-```powershell
-./.tools/venv/Scripts/python.exe tools/ota.py serial-status --port COM4
-```
+| Goal | Command |
+| --- | --- |
+| Inspect startup, partition, heap and OTA state | `./.tools/venv/Scripts/python.exe tools/ota.py serial-status --port COM4` |
+| Replace a lost trust file or set up another computer | `./.tools/venv/Scripts/python.exe tools/ota.py trust --port COM4` |
+| Reset a forgotten password and rotate the certificate | `./.tools/venv/Scripts/python.exe tools/ota.py setup --port COM4` |
+| Disable OTA and reboot, preserving Wi-Fi and battery registrations | `./.tools/venv/Scripts/python.exe tools/ota.py forget --port COM4` |
 
-It reports version, running partition/image digest, boot confirmation, OTA readiness, reboot/update state, uptime, reset reason, free/minimum heap and largest free block. It contains no passwords, private keys or battery identities.
+## How updates work
 
-Forgotten password or damaged trust file: rerun `setup` through USB. To remove only the OTA identity and disable HTTPS updates:
+- **Device identity.** The [host helper](../tools/ota.py) compares the exact USB-enrolled certificate before sending HTTP headers. The certificate pin identifies the device even if its IP changes. Setup uses a unique P-256 key and a salt. The helper derives a bearer credential with PBKDF2-HMAC-SHA256 and 100,000 iterations. The device stores its SHA-256 verifier and TLS identity in unencrypted NVS. Keep physical access in mind. The helper saves neither a password nor a private key file. Keep credentials out of commands and logs.
+- **Separate services.** The monitor uses HTTP on a trusted LAN. The [HTTPS service](../main/ota_service.cpp) on port 443 accepts one TLS client and requires authentication for `GET /ota/status` and `POST /ota/upload`. It checks credentials before reading the image. Cached monitoring stays available while an upload pauses new BLE work.
+- **Image validation.** The host checks target, project, version, length, segment checksum and SHA-256. The device checks the image prefix and slot size, then streams through a 1 KiB buffer to the inactive slot with a 120-second deadline and three-second socket timeouts. It verifies the transmitted digest and SDK image validation before changing the boot selection.
+- **Startup confirmation.** After five seconds the firmware checks local initialization results for BLE, Wi-Fi, registry, HTTP and OTA, plus the BLE fault flag. It requests rollback on a failed check for a pending image. A 15-second task watchdog covers main-loop stalls. Confirmation does not require BLE host synchronization, reachable batteries, DHCP or internet access.
 
-```powershell
-./.tools/venv/Scripts/python.exe tools/ota.py forget --port COM4
-```
-
-This reboots without erasing Wi-Fi or batteries. The previous local public trust file can remain, but will no longer authenticate a newly set up device. If the application cannot boot or serve updates, recover with the existing USB flash helper.
-
-## Verification
-
-Host checks: `./.tools/venv/Scripts/python.exe -m unittest discover -s tests`. The container build also runs the existing native suites, OTA policy tests and the actual OTA handlers against SDK seams. The latter cover authentication before body reads, fragmented uploads, inactive-slot selection, BLE exclusion, failed writes/truncated/hash-invalid images, SDK validation failure, startup confirmation and rollback selection. Host TLS tests use a synthetic local server; they do not establish device TLS memory use or physical rollback.
-
-The user supplied a passing real-device HTTPS upload result: firmware 0.4.0 booted in `ota_1`, matched the expected image digest, and confirmed startup. Its reported free/minimum heap was 52,012/46,672 bytes. Evidence is recorded in ignored `build/ttgo-t8/ota-user-upload-20261210.json`. This establishes the upload/boot path; physical interrupted-update/rollback and concurrent TLS/BLE memory acceptance remain unverified. See `RESUME.md` for the current checkpoint.
+The [native handler tests](../tests/ota_service_test.cpp) cover interrupted and invalid uploads, failed writes, boot confirmation and rollback selection with simulated SDK calls. The [host tests](../tests/test_ota_tools.py) exercise the uploader against a local TLS server. See the [changelog](../CHANGELOG.md) for deployment history and the [roadmap](../ROADMAP.md) for outstanding physical recovery tests.
