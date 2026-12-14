@@ -57,6 +57,8 @@ Open [http://batdog.local/](http://batdog.local/) from the same LAN, or enter th
 
 Under **Automatic checks**, choose an interval from 1 to 60 minutes or **Off**, then save. The default is five minutes. Batdog checks batteries in sequence and schedules the next check after the previous attempt completes. A manual refresh also updates the next due time. Selecting **Off** cancels queued automatic checks and lets active work and manual requests finish. With automatic checks off, opening the page can request a reading when cached data is missing, failed, or older than 30 seconds.
 
-Cards show the age of the last successful reading and, when available, the next check. Details show the latest check result. A failed check keeps the last good reading alongside the error. A reading also becomes stale when its age exceeds the interval plus one minute, or 60 seconds with automatic checks off. The registry and interval survive restarts. Readings and analytics start empty on each boot.
+Cards show the age of the last successful reading and, when available, the next check. Details show the latest completed check. During a connection retry, the check stays pending and the previous result remains visible. A failed check keeps the last good reading alongside the error. A reading also becomes stale when its age exceeds the interval plus one minute, or 60 seconds with automatic checks off. The registry and interval survive restarts. Readings and analytics start empty on each boot.
+
+If the saved interval is unreadable, Batdog uses five minutes and shows a warning. Choose **Automatic checks**, select the desired interval or **Off**, and press **Save**. You can save five minutes directly. The warning clears after the setting is written successfully.
 
 For packs other than 100 Ah, [set the nominal capacity](ANALYTICS.md#usb-settings) for more useful charge estimates. For access problems or missing readings, see [serial and BLE diagnostics](DEVELOPMENT.md).

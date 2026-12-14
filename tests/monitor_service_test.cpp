@@ -48,6 +48,100 @@ const char *read_address(const battery::Discovery &,battery::Completion cb,void 
 namespace network_services {
 int64_t unix_ms_at(uint64_t ms) { return 1700000000000LL + int64_t(ms); }
 }
+void run_next(const battery::Result &result) {
+    assert(!busy);
+    monitor_service::poll();
+    assert(busy && callback);
+    busy = false;
+    callback(result, callback_context);
+}
+void optional_settings(const monitor::Config &config, const battery::Result &good) {
+    auto &store = monitor_service::store;
+    char key[16], id[18];
+    monitor_service::capacity_key(0, key);
+    monitor::identity(config.entries[0].address, id, sizeof(id));
+    assert(nvs_set_u32(1, key, 999) == ESP_OK);
+    assert(nvs_set_u32(1, "interval_min", 61) == ESP_OK);
+    const auto before = disk;
+    const unsigned saved_writes = writes;
+    assert(monitor_service::initialize() && store.interval_minutes == 5);
+    assert(store.nominal_ah[1] == 50); // A valid override after the bad entry still loads.
+    auto reading = good;
+    reading.sample.remaining_ah = 40;
+    run_next(reading);
+    run_next(reading);
+    auto *state = monitor_service::snapshot();
+    assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(state, "available")));
+    auto *monitoring = cJSON_GetObjectItemCaseSensitive(state, "monitoring");
+    assert(cJSON_HasObjectItem(monitoring, "interval_error"));
+    auto *batteries = cJSON_GetObjectItemCaseSensitive(state, "batteries");
+    auto *first = cJSON_GetArrayItem(batteries, 0);
+    auto *second = cJSON_GetArrayItem(batteries, 1);
+    assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(first, "has_sample")));
+    assert(cJSON_HasObjectItem(first, "capacity_error"));
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(first, "estimate_hours")));
+    assert(!cJSON_HasObjectItem(second, "capacity_error"));
+    assert(cJSON_GetObjectItemCaseSensitive(second, "estimate_hours")->valuedouble == 2);
+    cJSON_Delete(state);
+    auto *details = monitor_service::detail(id);
+    auto *stats = cJSON_GetObjectItemCaseSensitive(details, "analytics");
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(stats, "nominal_capacity_ah")));
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")));
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(stats, "capacity_source")), "unavailable"));
+    cJSON_Delete(details);
+
+    // A failed repair must leave the warnings and all persisted settings intact.
+    writable = false;
+    assert(!std::strcmp(settings("{\"interval_minutes\":5}"), "settings_storage_failed"));
+    assert(!std::strcmp(monitor_service::set_capacity(0, 100), "capacity_storage_failed"));
+    assert(monitor_service::interval_error && store.nominal_ah[0] == monitor_service::kUnavailableAh);
+    writable = true;
+    assert(disk == before && writes == saved_writes);
+    assert(!settings("{\"interval_minutes\":5}") && !monitor_service::interval_error);
+
+    // Removing/re-adding an identity must neither leak the fault to another pack nor mask it.
+    assert(!store.remove(0) && store.nominal_ah[0] == 50);
+    uint32_t scan_id, add_id;
+    assert(!store.scan(scan_id));
+    battery::Result scan;
+    scan.scan = true;
+    scan.device_count = 1;
+    scan.devices[0].address = config.entries[0].address;
+    scan.devices[0].candidate = scan.devices[0].connectable = true;
+    run_next(scan);
+    assert(!store.add(scan_id, config.entries[0], add_id));
+    run_next(reading);
+    assert(store.nominal_ah[1] == monitor_service::kUnavailableAh);
+    assert(disk[key] == before.at(key));
+
+    // Time to empty depends only on remaining Ah and measured current.
+    uint32_t refresh_id;
+    assert(!store.refresh(1, now, false, refresh_id));
+    reading.sample.current_a = -5;
+    run_next(reading);
+    details = monitor_service::detail(id);
+    stats = cJSON_GetObjectItemCaseSensitive(details, "analytics");
+    assert(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")->valuedouble == 8);
+    cJSON_Delete(details);
+    assert(!store.refresh(1, now, false, refresh_id));
+    run_next(good);
+    char command[80];
+    std::snprintf(command, sizeof(command), "monitor capacity %s 100", id);
+    assert(monitor_service::command(command));
+    details = monitor_service::detail(id);
+    assert(!cJSON_HasObjectItem(details, "capacity_error"));
+    stats = cJSON_GetObjectItemCaseSensitive(details, "analytics");
+    assert(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")->valuedouble == 5);
+    cJSON_Delete(details);
+    assert(monitor_service::initialize() && store.interval_minutes == 5 && !monitor_service::interval_error);
+    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == 100);
+
+    // A read error is distinct from an absent key. A valid Off setting still applies.
+    assert(!settings("{\"interval_minutes\":0}"));
+    disk[key] = {0, 0, 0, 0, 0}; // Too large for the mock NVS uint32_t read.
+    assert(monitor_service::initialize() && !monitor_service::interval_error && store.interval_minutes == 0);
+    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor_service::kUnavailableAh);
+}
 int main() {
     monitor::Config config; config.count=2;
     for(unsigned i=0;i<2;++i) { config.entries[i].address.bytes={2,0,0,0,0,uint8_t(i+1)}; std::strcpy(config.entries[i].alias,"Fixture"); }
@@ -109,8 +203,9 @@ int main() {
     assert(monitor_service::initialize() && !monitor_service::store.cache[1].valid && writes==saved_writes);
     assert(monitor_service::store.nominal_ah[1]==50 && monitor_service::store.analytics[1].minimum==analytics::kMissing);
     assert(disk["config"]==registry);
-    uint32_t invalid=61; assert(nvs_set_u32(1,"interval_min",invalid)==ESP_OK);
-    assert(!monitor_service::initialize()); // Preserve invalid storage for diagnosis; never erase the registry.
-    assert(disk["config"]==registry);
-    std::puts("PASS monitor service: settings API validation/persistence/failure, rollback-compatible registry, Off, OTA reservation, background failures and diagnostics");
+    optional_settings(config, good);
+    disk["config"] = {1, 2, 3};
+    assert(!monitor_service::initialize()); // A corrupt registry must still fail closed.
+    assert(disk["config"].size() == 3);
+    std::puts("PASS monitor service: settings validation, persistence and repair, registry isolation, Off, OTA reservation, background failures and diagnostics");
 }

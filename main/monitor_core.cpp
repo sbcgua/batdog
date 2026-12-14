@@ -204,15 +204,12 @@ void Store::complete(uint32_t id, const battery::Result &result, uint64_t now) {
         if (job.id != id || job.state != State::Running) continue;
         const char *error = result.error;
         job.duration_ms += result.duration_ms;
-        int index = find(job.entry.address);
-        if (index >= 0 && job.kind != Kind::Scan) {
-            cache[index].attempted_ms = now;
-            copy(cache[index].error, sizeof(cache[index].error), error);
-        }
+        // Only a completed check updates the battery's last result and schedule.
         if (error && std::strcmp(error, "connect_failed") == 0 && job.attempts < 2) {
             copy(job.retry_error, sizeof(job.retry_error), error);
             job.state = State::Queued; job.eligible_ms = now + 1000; return;
         }
+        int index = find(job.entry.address);
         if (!error && job.kind == Kind::Scan) {
             discovered_count = std::min(result.device_count, discovered.size());
             std::copy_n(result.devices.begin(), discovered_count, discovered.begin());
@@ -232,6 +229,7 @@ void Store::complete(uint32_t id, const battery::Result &result, uint64_t now) {
             sample.sampled_ms = sample.attempted_ms = now; *sample.error = 0;
             analytics[index].record(result.sample, now, analytics_gap_ms());
         } else if (error && index >= 0 && job.kind != Kind::Scan) {
+            cache[index].attempted_ms = now;
             copy(cache[index].error, sizeof(cache[index].error), error);
             analytics[index].failed();
         }

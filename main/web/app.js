@@ -71,11 +71,13 @@ function cardEstimate(battery) {
 function renderMonitoring() {
   if (!state) return;
   const minutes = state.monitoring?.interval_minutes ?? 0;
-  setStatus('monitoring-summary', minutes ? `· Every ${minutes} min` : '· Off');
+  const summary = minutes ? `· Every ${minutes} min` : '· Off';
+  setStatus('monitoring-summary', state.monitoring?.interval_error
+    ? summary + ' · Saved interval unreadable. Save to repair.' : summary);
   if (!intervalDirty) $('interval').value = String(minutes);
   const unavailable = !state.available || document.body.classList.contains('offline') || savingInterval;
   $('interval').disabled = unavailable;
-  $('save-interval').disabled = unavailable || !intervalDirty;
+  $('save-interval').disabled = unavailable || (!intervalDirty && !state.monitoring?.interval_error);
 }
 function detailBattery() {
   return state?.batteries.find(battery => battery.id === detailId);
@@ -136,6 +138,7 @@ function render() {
       const retained = battery.has_sample ? '. Showing the last good reading.' : '.';
       card.append(node('p', `Read failed: ${friendly(battery.last_error)}${retained}`, 'battery-note error'));
     }
+    if (battery.capacity_error) card.append(node('p', 'Saved capacity unavailable. Set it again over USB.', 'battery-note error'));
     $('batteries').append(card);
   }
   renderDetailActions();
@@ -336,7 +339,9 @@ function renderAnalytics(stats) {
   sessionLabel.append(help, explanation); sessionTerm.append(sessionLabel);
   const target = stats.estimate_target === 'full' ? 'Time to full' : stats.estimate_target === 'empty' ? 'Time to empty' : 'Time to full / empty';
   add(target, stats.estimate_hours === null ? '—' : `${stats.estimate_hours.toFixed(1)} h`);
-  $('estimate-note').textContent = `At the recent rate · ${stats.estimate_observations}/3 current readings · nominal capacity ${stats.nominal_capacity_ah} Ah. Capacity/current remain provisional; charging may slow near full.`;
+  $('estimate-note').textContent = stats.nominal_capacity_ah === null
+    ? 'Set the nominal capacity again over USB to restore time to full.'
+    : `At the recent rate · ${stats.estimate_observations}/3 current readings · nominal capacity ${stats.nominal_capacity_ah} Ah. Capacity/current remain provisional; charging may slow near full.`;
   if (restoreHelpFocus) help.focus({preventScroll: true});
   drawChart();
 }
@@ -405,7 +410,7 @@ for (let minutes = 0; minutes <= 60; minutes++) {
 $('interval').addEventListener('change', () => { intervalDirty = true; setStatus('monitoring-message', ''); renderMonitoring(); });
 $('monitoring-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (savingInterval || !intervalDirty) return;
+  if (savingInterval || (!intervalDirty && !state?.monitoring?.interval_error)) return;
   const interval = Number($('interval').value);
   savingInterval = true; renderMonitoring();
   try {

@@ -2,6 +2,9 @@
 
 namespace wifi_network {
 bool initialize();
+// True after the SDK accepts the station configuration and starts the driver.
+// Association and DHCP are independent of local startup readiness.
+bool station_started();
 // Called only by the UART console task; consumes wifi-prefixed commands.
 bool command(const char *line);
 void poll_serial();

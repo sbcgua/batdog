@@ -199,6 +199,25 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('#batteries .stats')[0].textContent"), '1.500 A · 12.3 h to full');
   assert.equal(await evaluate("document.querySelectorAll('#batteries .stats')[1].textContent"), '-2.400 A · 12.3 h to empty');
   assert(await evaluate("[...document.querySelectorAll('#batteries .stats')].every(s => !s.textContent.includes(' V'))"), 'Voltage is absent from cards');
+  fixture.monitoring.interval_error = 'invalid_saved_monitor_settings_not_erased';
+  fixture.batteries[0].capacity_error = 'invalid_saved_capacity_not_erased';
+  fixture.batteries[0].analytics = {...analyticsFor(fixture.batteries[0]), nominal_capacity_ah: null,
+    capacity_source: 'unavailable', estimate_hours: null};
+  await evaluate('load()');
+  assert(await evaluate("document.getElementById('monitoring-summary').textContent.includes('Save to repair')"));
+  assert(await evaluate("!document.getElementById('save-interval').disabled"), 'Can save the fallback interval unchanged');
+  await evaluate("document.getElementById('monitoring').open=true; document.getElementById('monitoring-form').requestSubmit()");
+  await waitFor("!document.getElementById('monitoring-summary').textContent.includes('Save to repair') && document.getElementById('save-interval').disabled");
+  assert.equal(requests.at(-1).body.interval_minutes, 5);
+  assert(await evaluate("document.querySelector('#batteries .card').textContent.includes('Saved capacity unavailable')"));
+  assert.equal(await evaluate("document.querySelector('#batteries .stats').textContent"), '1.500 A');
+  await evaluate("document.querySelector('#batteries .name').click()");
+  await waitFor("document.getElementById('estimate-note').textContent.includes('over USB')");
+  delete fixture.batteries[0].capacity_error;
+  delete fixture.batteries[0].analytics;
+  await evaluate('load()');
+  assert(await evaluate("document.getElementById('estimate-note').textContent.includes('100 Ah')"));
+  await evaluate("document.getElementById('detail-close').click()");
   await evaluate("document.getElementById('monitoring').open=true; document.getElementById('interval').value='1'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");
   await waitFor("document.getElementById('monitoring-summary').textContent.includes('Every 1 min') && document.getElementById('save-interval').disabled");
   await evaluate("document.getElementById('interval').value='0'; document.getElementById('interval').dispatchEvent(new Event('change')); document.getElementById('monitoring-form').requestSubmit()");

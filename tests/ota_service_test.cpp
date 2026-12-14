@@ -12,14 +12,20 @@ bool reserved=false, selected=false, aborted=false, confirmed=false, rolled_back
 int begin_count=0, end_result=0, write_result=0;
 esp_ota_img_states_t boot_state=ESP_OTA_IMG_VALID;
 bool state_missing=false;
+bool synced=true, faulted=false;
+bool station=true, state_read_failed=false;
 std::vector<uint8_t> written;
 const esp_partition_t current{0x1e0000,"ota_0"}, next{0x1e0000,"ota_1"};
 Request &req(httpd_req_t *r) { return *static_cast<Request *>(r->test); }
 void reset() {
+    clock_us=10000000; synced=true; faulted=false;
+    station=true; state_read_failed=false;
+    ota_service::server=reinterpret_cast<void *>(1);
+    ota_service::boot_check=ota_service::BootCheck::Waiting;
     reserved=selected=aborted=confirmed=rolled_back=false; begin_count=0; end_result=write_result=0;
     boot_state=ESP_OTA_IMG_VALID; state_missing=false; written.clear();
     ota_service::failures=0; ota_service::auth_after=0; ota_service::reboot_at=0;
-    ota_service::updating=false; ota_service::restart_required=false; ota_service::boot_checked=false;
+    ota_service::updating=false; ota_service::restart_required=false;
 }
 Request valid() {
     Request r; r.body.resize(1500); r.body[0]=0xe9; r.body[1]=6; r.body[23]=1;
@@ -35,10 +41,15 @@ Request valid() {
 void run(Request &r, size_t total=0) { httpd_req_t request{total ? total : r.body.size(),&r}; ota_service::upload(&request); }
 }
 namespace battery_ble {
+bool is_synced() { return synced; }
+bool is_faulted() { return faulted; }
 bool reserve_maintenance() { if(reserved) return false; reserved=true; return true; }
 void release_maintenance() { reserved=false; }
 }
-namespace wifi_network { void clear_buffer(void *p,unsigned n) { std::memset(p,0,n); } }
+namespace wifi_network {
+bool station_started() { return station; }
+void clear_buffer(void *p,unsigned n) { std::memset(p,0,n); }
+}
 esp_err_t nvs_open(const char *,int,nvs_handle_t *) { return ESP_ERR_NVS_NOT_FOUND; }
 esp_err_t nvs_get_blob(nvs_handle_t,const char *,void *,size_t *) { return ESP_FAIL; }
 esp_err_t nvs_set_blob(nvs_handle_t,const char *,const void *,size_t) { return ESP_OK; }
@@ -55,7 +66,11 @@ void esp_restart() {}
 const esp_app_desc_t *esp_app_get_description() { static esp_app_desc_t d{"0.4.0"}; return &d; }
 const esp_partition_t *esp_ota_get_running_partition() { return &current; }
 const esp_partition_t *esp_ota_get_next_update_partition(const void *) { return &next; }
-esp_err_t esp_ota_get_state_partition(const esp_partition_t *,esp_ota_img_states_t *out) { *out=boot_state; return state_missing?ESP_ERR_NOT_FOUND:ESP_OK; }
+esp_err_t esp_ota_get_state_partition(const esp_partition_t *,esp_ota_img_states_t *out) {
+    if (state_read_failed) return ESP_FAIL;
+    *out=boot_state;
+    return state_missing ? ESP_ERR_NOT_FOUND : ESP_OK;
+}
 esp_err_t esp_partition_get_sha256(const esp_partition_t *,uint8_t *out) { std::memset(out,0,32); return ESP_OK; }
 esp_err_t esp_ota_begin(const esp_partition_t *p,size_t,esp_ota_handle_t *h) { assert(p==&next); ++begin_count; *h=1; return ESP_OK; }
 esp_err_t esp_ota_write(esp_ota_handle_t,const void *p,size_t n) { auto *b=static_cast<const uint8_t *>(p); written.insert(written.end(),b,b+n); return write_result; }
@@ -97,8 +112,114 @@ int main() {
     reset(); r=valid(); r.body.resize(600); run(r,1500); assert(aborted && !selected && !reserved);
     reset(); r=valid(); write_result=ESP_FAIL; run(r); assert(aborted && !selected && !reserved);
     reset(); r=valid(); end_result=ESP_FAIL; run(r); assert(!selected && !reserved);
-    reset(); state_missing=true; ota_service::poll(true); assert(selected && confirmed);
+    reset();
+    state_missing=true;
+    station=false;
+    ota_service::server=nullptr;
+    ota_service::poll(true);
+    assert(selected && confirmed); // First USB boot before Wi-Fi or OTA enrollment.
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    ota_service::server=nullptr;
+    ota_service::poll(true);
+    assert(rolled_back && !confirmed);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    station=false;
+    ota_service::poll(true);
+    assert(!rolled_back && !confirmed);
+    station=true;
+    ota_service::poll(true);
+    assert(confirmed && !rolled_back);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    station=false;
+    clock_us=15'000'000;
+    ota_service::poll(true);
+    assert(rolled_back && !confirmed);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    state_read_failed=true;
+    ota_service::poll(true);
+    assert(!confirmed && !rolled_back);
+    state_read_failed=false;
+    ota_service::poll(true);
+    assert(confirmed && !rolled_back);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    state_read_failed=true;
+    station=false;
+    clock_us=15'000'000;
+    ota_service::poll(true);
+    assert(!confirmed && !rolled_back);
+    state_read_failed=false;
+    station=true;
+    clock_us=16'000'000;
+    ota_service::poll(true);
+    assert(rolled_back && !confirmed);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    state_read_failed=true;
+    synced=false;
+    clock_us=15'000'000;
+    ota_service::poll(true);
+    assert(!confirmed && !rolled_back);
+    state_read_failed=false;
+    synced=true;
+    clock_us=16'000'000;
+    ota_service::poll(true);
+    assert(rolled_back && !confirmed);
     reset(); boot_state=ESP_OTA_IMG_PENDING_VERIFY; ota_service::poll(false); assert(rolled_back && !confirmed);
-    reset(); boot_state=ESP_OTA_IMG_PENDING_VERIFY; ota_service::poll(true); assert(confirmed && !rolled_back);
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    clock_us=4'999'999;
+    ota_service::poll(true);
+    assert(!confirmed && !rolled_back);
+    synced=false;
+    for (auto now : {5'000'000, 14'999'999}) {
+        clock_us=now;
+        ota_service::poll(true);
+        assert(!confirmed && !rolled_back);
+    }
+    synced=true;
+    ota_service::poll(true);
+    assert(confirmed && !rolled_back);
+    synced=false;
+    clock_us=16'000'000;
+    ota_service::poll(true);
+    assert(!rolled_back);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    faulted=true;
+    ota_service::poll(true);
+    assert(rolled_back && !confirmed);
+
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    synced=false;
+    clock_us=15'000'000;
+    ota_service::poll(true);
+    assert(rolled_back && !confirmed);
+    synced=true;
+    ota_service::poll(true);
+    assert(!confirmed);
+
+    reset();
+    synced=false;
+    clock_us=15'000'000;
+    ota_service::poll(true);
+    assert(!rolled_back && !confirmed && !selected);
+    reset();
+    state_missing=true;
+    synced=false;
+    ota_service::poll(true);
+    assert(!selected && !confirmed && !rolled_back);
     std::puts("PASS actual OTA handlers: auth-before-read, bounded fragmented stream, inactive slot, BLE exclusion, hash/truncation/write/end failure, boot confirmation and rollback");
 }

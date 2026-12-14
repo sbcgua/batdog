@@ -1,6 +1,7 @@
 #include "wifi_network.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -53,7 +54,7 @@ esp_netif_t *station = nullptr;
 esp_timer_handle_t retry_timer = nullptr;
 esp_event_handler_instance_t wifi_handler = nullptr, ip_handler = nullptr, app_handler = nullptr;
 // Network runtime is owned by the default event loop. UART reads snapshots only.
-bool started = false;
+std::atomic<bool> started{false};
 bool connecting = false;
 unsigned backoff_seconds = 1;
 int64_t timer_due_us = 0;
@@ -423,6 +424,8 @@ bool initialize() {
     clear_buffer(&saved, sizeof(saved));
     return true;
 }
+
+bool station_started() { return started.load(); }
 
 void poll_serial() {
     if (setup != Setup::None && esp_timer_get_time() > setup_deadline) {

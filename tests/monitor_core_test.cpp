@@ -127,8 +127,59 @@ void periodic() {
     monitor::Store rebooted; rebooted.initialize(config, persist, &disk); rebooted.set_interval(0);
     rebooted.schedule(5000); assert(!rebooted.next(5000) && !rebooted.cache[0].valid);
 }
+void refresh_retries() {
+    monitor::Config config;
+    config.count = 1;
+    auto &address = config.entries[0].address;
+    address.bytes = {2, 0, 0, 0, 0, 1};
+    std::strcpy(config.entries[0].alias, "Retry fixture");
+    monitor::Store store;
+    store.initialize(config, nullptr, nullptr);
+    const auto &cache = store.cache[0];
+    const auto &analytics = store.analytics[0];
+    battery::Result failed;
+    failed.error = "connect_failed";
+    failed.duration_ms = 500;
+
+    // The first scheduled check stays unreported throughout backoff.
+    store.schedule(5000);
+    auto *job = store.next(5000);
+    assert(job && job->scheduled);
+    store.complete(job->id, failed, 5500);
+    assert(job->state == monitor::State::Queued && store.pending(address));
+    assert(job->attempts == 1 && !*job->error && !std::strcmp(job->retry_error, failed.error));
+    assert(!cache.attempted_ms && !*cache.error && !analytics.failures);
+    assert(!store.next(6499) && store.next(6500) == job);
+    store.complete(job->id, reading(75), 8000);
+    assert(job->state == monitor::State::Done && job->attempts == 2 && job->duration_ms == 2000);
+    assert(!store.pending(address) && cache.valid && cache.attempted_ms == 8000 && !*cache.error);
+    assert(store.next_check_ms(0) == 308000 && !analytics.failures);
+
+    // A manual refresh must keep the previous good result until both attempts fail.
+    uint32_t id;
+    assert(!store.refresh(0, 9000, false, id));
+    job = store.next(9000);
+    assert(job && job->id == id);
+    store.complete(id, failed, 9500);
+    assert(store.pending(address) && !*cache.error && cache.attempted_ms == 8000);
+    assert(!analytics.failures && store.next_check_ms(0) == 308000);
+    assert(store.next(10500) == job);
+    store.complete(id, failed, 11000);
+    assert(job->state == monitor::State::Error && !store.pending(address));
+    assert(cache.attempted_ms == 11000 && !std::strcmp(cache.error, failed.error));
+    assert(cache.valid && cache.sampled_ms == 8000 && cache.sample.soc_pct == 75);
+    assert(analytics.failures == 1 && store.next_check_ms(0) == 311000);
+
+    // Turning checks off during backoff cancels the job without publishing its attempt.
+    store.schedule(311000);
+    job = store.next(311000);
+    assert(job && job->scheduled);
+    store.complete(job->id, failed, 311500);
+    assert(store.set_interval(0) && job->state == monitor::State::Cancelled);
+    assert(!store.pending(address) && cache.attempted_ms == 11000 && analytics.failures == 1);
+}
 int main() {
-    fleet(5); fleet(10); periodic();
+    fleet(5); fleet(10); periodic(); refresh_retries();
     assert(std::strcmp(monitor::activity(-0.051), "Discharging") == 0);
     assert(std::strcmp(monitor::activity(0.051), "Charging") == 0);
     assert(std::strcmp(monitor::activity(-0.04), "Idle") == 0);

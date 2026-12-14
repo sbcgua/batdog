@@ -175,7 +175,7 @@ extern "C" void app_main() {
     bool discard = false;
     while (true) {
         esp_task_wdt_reset();
-        ota_service::poll(ble_ok && wifi_ok && monitor_ok && web_ok && ota_ok && !battery_ble::is_faulted());
+        ota_service::poll(ble_ok && wifi_ok && monitor_ok && web_ok && ota_ok);
         monitor_service::poll();
         network_services::poll();
         wifi_network::poll_serial();

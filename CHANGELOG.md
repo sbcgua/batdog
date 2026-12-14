@@ -2,6 +2,14 @@
 
 Firmware milestones for the TTGO T8. Device checks and user reports are identified where recorded.
 
+## 0.6.3 · Reliability (hardware verification pending)
+
+- A scan timeout no longer disables future checks when discovery has stopped. Late scan callbacks cannot change the next operation. [USB diagnostics](docs/DEVELOPMENT.md#ble-diagnostics-on-hardware) capture raw data on request, and a capture failure leaves a valid reading intact.
+- [OTA confirmation](docs/OTA.md#how-updates-work) waits for BLE synchronization. Pending updates also require the HTTPS service and a locally started Wi-Fi station. Batteries and the access point can be out of range.
+- During a connection retry, the dashboard keeps the previous completed check. A failed check still retains the last good reading.
+- A bad [capacity setting](docs/ANALYTICS.md#capacity-and-measurement-limits) hides time to full for that pack. An unreadable [check interval](docs/SETUP.md#add-and-monitor-batteries) falls back to five minutes. The dashboard explains how to repair each setting.
+- The T8 build, nine native suites, 66 Python tests, simulator and Edge fixtures passed locally. The BLE and OTA failure cases used simulated SDK calls. No deployment or physical recovery test has been performed for this version.
+
 ## 0.6.2 · 2026-12-11
 
 - Battery details show signed power from voltage and current in the same reading. Charging current is green and discharging current red in both themes. Idle, stale, and offline values stay neutral.

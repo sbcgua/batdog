@@ -25,6 +25,10 @@ namespace {
 monitor::Store store;
 SemaphoreHandle_t mutex = nullptr;
 const char *storage_error = "not_initialized";
+bool interval_error = false;
+// Saved capacities are 1..1000 Ah. Keep the error with the value as entries move.
+constexpr double kUnavailableAh = 0;
+constexpr char kCapacityError[] = "invalid_saved_capacity_not_erased";
 constexpr char kTag[] = "monitor";
 uint64_t now_ms() { return esp_timer_get_time() / 1000; }
 struct Lock {
@@ -46,16 +50,21 @@ void capacity_key(size_t index, char (&key)[16]) {
     char id[18]; monitor::identity(store.config.entries[index].address, id, sizeof(id));
     key[0] = 'c'; std::memcpy(key + 1, id, 15); // 14-character identity plus NUL; NVS keys allow 15.
 }
-bool load_capacity(size_t index) {
+bool read_saved_capacity(size_t index) {
     nvs_handle_t handle;
     const auto open = nvs_open("batdog_capacity", NVS_READONLY, &handle);
     if (open == ESP_ERR_NVS_NOT_FOUND) return true;
     if (open != ESP_OK) return false;
-    char key[16]; capacity_key(index, key); uint32_t mah = 100000;
+    char key[16]; capacity_key(index, key); uint32_t mah = 0;
     const auto read = nvs_get_u32(handle, key, &mah); nvs_close(handle);
     if (read == ESP_ERR_NVS_NOT_FOUND) return true;
     if (read != ESP_OK || mah < 1000 || mah > 1000000) return false;
     store.nominal_ah[index] = mah / 1000.0; return true;
+}
+void load_capacity(size_t index) {
+    if (read_saved_capacity(index)) return;
+    store.nominal_ah[index] = kUnavailableAh;
+    ESP_LOGE(kTag, "Saved nominal capacity unavailable for battery %u; time to full disabled", unsigned(index));
 }
 const char *set_capacity(size_t index, double ah) {
     if (!std::isfinite(ah) || ah < 1 || ah > 1000) return "invalid_capacity";
@@ -72,7 +81,7 @@ const char *set_capacity(size_t index, double ah) {
 }
 const char *set_interval(unsigned minutes) {
     if (minutes > 60) return "invalid_interval";
-    if (minutes == store.interval_minutes) return nullptr;
+    if (!interval_error && minutes == store.interval_minutes) return nullptr;
     nvs_handle_t handle;
     esp_err_t error = nvs_open("batdog_registry", NVS_READWRITE, &handle);
     if (error != ESP_OK) return "settings_storage_failed";
@@ -80,6 +89,7 @@ const char *set_interval(unsigned minutes) {
     if (error == ESP_OK) error = nvs_commit(handle);
     nvs_close(handle);
     if (error != ESP_OK) return "settings_storage_failed";
+    interval_error = false;
     store.set_interval(minutes);
     ESP_LOGI(kTag, "Monitoring interval saved: %u minutes (0=off)", minutes);
     return nullptr;
@@ -91,7 +101,7 @@ void completion(const battery::Result &result, void *context) {
     // A re-added identity may already have a saved nominal-capacity override.
     for (const auto &job : store.jobs) if (job.id == id && job.kind == monitor::Kind::Register && job.state == monitor::State::Done) {
         const int index = store.find(job.entry.address);
-        if (index >= 0 && !load_capacity(index)) ESP_LOGE(kTag, "Saved nominal capacity unavailable; using default");
+        if (index >= 0) load_capacity(index);
     }
     ESP_LOGI(kTag, "Operation %" PRIu32 " result=%s duration_ms=%" PRIu32,
              id, result.error ? result.error : "ok", result.duration_ms);
@@ -136,8 +146,13 @@ void add_analytics(cJSON *json, size_t index, uint64_t now) {
     cJSON_AddBoolToObject(value, "discharge_paused", stats.paused());
     cJSON_AddBoolToObject(value, "discharge_interrupted", stats.interrupted);
     cJSON_AddNumberToObject(value, "missed_checks", stats.failures);
-    cJSON_AddNumberToObject(value, "nominal_capacity_ah", store.nominal_ah[index]);
-    cJSON_AddStringToObject(value, "capacity_source", "nominal_unverified_bms");
+    if (store.nominal_ah[index] == kUnavailableAh) {
+        cJSON_AddNullToObject(value, "nominal_capacity_ah");
+        cJSON_AddStringToObject(value, "capacity_source", "unavailable");
+    } else {
+        cJSON_AddNumberToObject(value, "nominal_capacity_ah", store.nominal_ah[index]);
+        cJSON_AddStringToObject(value, "capacity_source", "nominal_unverified_bms");
+    }
     cJSON_AddNumberToObject(value, "estimate_observations", stats.observations());
     add_estimate(value, index, now);
     auto *history = cJSON_AddObjectToObject(value, "history");
@@ -157,6 +172,7 @@ cJSON *battery_json(size_t index, bool details) {
     const auto &cache = store.cache[index];
     const uint64_t now = now_ms();
     add_identity(json, entry);
+    if (store.nominal_ah[index] == kUnavailableAh) cJSON_AddStringToObject(json, "capacity_error", kCapacityError);
     if (details) add_analytics(json, index, now);
     else add_estimate(json, index, now);
     cJSON_AddBoolToObject(json, "has_sample", cache.valid);
@@ -211,6 +227,7 @@ bool label(const cJSON *body, const char *key, char *out, size_t size, bool opti
 }  // namespace
 
 bool initialize() {
+    interval_error = false;
     mutex = xSemaphoreCreateMutex();
     if (!mutex) return false;
     monitor::Config config;
@@ -222,22 +239,21 @@ bool initialize() {
     if (open != ESP_OK) { storage_error = "registry_storage_unavailable"; return false; }
     size_t size = sizeof(config);
     const esp_err_t read = nvs_get_blob(handle, "config", &config, &size);
-    uint32_t interval = 5;
+    uint32_t interval = store.interval_minutes;
     const esp_err_t settings = nvs_get_u32(handle, "interval_min", &interval);
     nvs_close(handle);
     if (read != ESP_ERR_NVS_NOT_FOUND && (read != ESP_OK || size != sizeof(config) || !monitor::valid_config(config))) {
         storage_error = "invalid_saved_registry_not_erased"; return false;
     }
     if (read == ESP_OK) store.initialize(config, save, nullptr);
-    if ((settings != ESP_OK && settings != ESP_ERR_NVS_NOT_FOUND) || interval > 60) {
-        storage_error = "invalid_saved_monitor_settings_not_erased"; return false;
+    if (settings == ESP_OK) interval_error = !store.set_interval(interval);
+    else interval_error = settings != ESP_ERR_NVS_NOT_FOUND;
+    if (interval_error) {
+        ESP_LOGE(kTag, "Saved interval unavailable; using default of %u minutes", store.interval_minutes);
     }
-    store.set_interval(interval);
-    for (size_t i = 0; i < store.config.count; ++i) if (!load_capacity(i)) {
-        storage_error = "invalid_saved_capacity_not_erased"; return false;
-    }
+    for (size_t i = 0; i < store.config.count; ++i) load_capacity(i);
     storage_error = nullptr;
-    ESP_LOGI(kTag, "Registry loaded: %u/%u batteries; monitoring interval=%u minutes", unsigned(store.config.count), unsigned(monitor::kMaxBatteries), interval);
+    ESP_LOGI(kTag, "Registry loaded: %u/%u batteries; monitoring interval=%u minutes", unsigned(store.config.count), unsigned(monitor::kMaxBatteries), store.interval_minutes);
     return true;
 }
 void poll() {
@@ -283,6 +299,7 @@ cJSON *snapshot() {
     auto *monitoring = cJSON_AddObjectToObject(json, "monitoring");
     cJSON_AddNumberToObject(monitoring, "interval_minutes", store.interval_minutes);
     cJSON_AddBoolToObject(monitoring, "enabled", store.interval_minutes != 0);
+    if (interval_error) cJSON_AddStringToObject(monitoring, "interval_error", "invalid_saved_monitor_settings_not_erased");
     auto *batteries = cJSON_AddArrayToObject(json, "batteries");
     for (size_t i = 0; i < store.config.count; ++i) cJSON_AddItemToArray(batteries, battery_json(i, false));
     auto *jobs = cJSON_AddArrayToObject(json, "operations");
@@ -384,7 +401,11 @@ bool command(const char *line) {
             auto *item = cJSON_CreateObject(); char id[18];
             monitor::identity(store.config.entries[i].address, id, sizeof(id));
             cJSON_AddStringToObject(item, "id", id); cJSON_AddStringToObject(item, "name", store.config.entries[i].alias);
-            cJSON_AddNumberToObject(item, "nominal_capacity_ah", store.nominal_ah[i]); cJSON_AddItemToArray(items, item);
+            if (store.nominal_ah[i] == kUnavailableAh) {
+                cJSON_AddNullToObject(item, "nominal_capacity_ah");
+                cJSON_AddStringToObject(item, "capacity_error", kCapacityError);
+            } else cJSON_AddNumberToObject(item, "nominal_capacity_ah", store.nominal_ah[i]);
+            cJSON_AddItemToArray(items, item);
         }
         char *text = json ? cJSON_PrintUnformatted(json) : nullptr;
         if (text) { std::printf("monitor_capacities %s\n", text); cJSON_free(text); }

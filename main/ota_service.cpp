@@ -40,7 +40,10 @@ size_t staged_size = 0;
 int64_t setup_deadline = 0;
 unsigned failures = 0;
 int64_t auth_after = 0;
-bool boot_checked = false;
+enum class BootCheck { Waiting, Failed, Finished };
+BootCheck boot_check = BootCheck::Waiting;
+constexpr int64_t kEarliestConfirmationUs = 5'000'000;
+constexpr int64_t kStartupDeadlineUs = 15'000'000;
 constexpr char kTag[] = "ota";
 
 void clear_setup() {
@@ -224,26 +227,53 @@ bool initialize() {
     configured = true; available = start_server(); return available;
 }
 bool maintenance() { return updating || reboot_at; }
-void poll(bool startup_healthy) {
+void poll(bool services_initialized) {
     const int64_t now = esp_timer_get_time();
     if (setup_deadline && now >= setup_deadline) clear_setup();
     if (reboot_at && now >= reboot_at) esp_restart();
-    if (boot_checked || now < 5000000) return;
+    if (boot_check == BootCheck::Finished || now < kEarliestConfirmationUs) return;
+    // Keep polling the console and watchdog during asynchronous startup.
+    // Latch failures so a transient partition read error can't extend the deadline.
+    if (!services_initialized || battery_ble::is_faulted()) boot_check = BootCheck::Failed;
+    if (boot_check == BootCheck::Waiting && !battery_ble::is_synced()) {
+        if (now < kStartupDeadlineUs) return;
+        ESP_LOGE(kTag, "BLE host did not synchronize before the startup deadline");
+        boot_check = BootCheck::Failed;
+    }
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
     const auto *running = esp_ota_get_running_partition();
     const auto state_error = esp_ota_get_state_partition(running, &state);
-    if (!startup_healthy) {
-        boot_checked = true;
-        if (state == ESP_OTA_IMG_PENDING_VERIFY) {
+    if (state_error != ESP_OK && state_error != ESP_ERR_NOT_FOUND) {
+        // Without the partition state we cannot safely select USB setup or
+        // rollback. Retry classification, but never grant extra startup time.
+        if (now >= kStartupDeadlineUs && boot_check == BootCheck::Waiting) {
+            ESP_LOGE(kTag, "Cannot verify running partition before the startup deadline");
+            boot_check = BootCheck::Failed;
+        }
+        return;
+    }
+    const bool pending = state_error == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+    // Only a remote update needs an enrolled HTTPS service and a locally
+    // started Wi-Fi station. A fresh USB installation can be unprovisioned.
+    if (pending && boot_check == BootCheck::Waiting && (!server || !wifi_network::station_started())) {
+        if (server && now < kStartupDeadlineUs) return;
+        ESP_LOGE(kTag, "OTA service or Wi-Fi station unavailable after update");
+        boot_check = BootCheck::Failed;
+    }
+    if (boot_check == BootCheck::Failed) {
+        boot_check = BootCheck::Finished;
+        if (pending) {
             ESP_LOGE(kTag, "Local startup health failed; rolling back");
-            esp_ota_mark_app_invalid_rollback_and_reboot();
+            if (esp_ota_mark_app_invalid_rollback_and_reboot() != ESP_OK)
+                ESP_LOGE(kTag, "Rollback failed; image remains unconfirmed");
         }
         return;
     }
     // Also mark the initial USB baseline valid so it is a rollback candidate.
     if (state_error == ESP_ERR_NOT_FOUND && esp_ota_set_boot_partition(running) != ESP_OK) return;
     if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
-        boot_checked = true; ESP_LOGI(kTag, "Local startup confirmed; no battery/network reachability required");
+        boot_check = BootCheck::Finished;
+        ESP_LOGI(kTag, "Local startup confirmed; no battery/network reachability required");
     }
 }
 bool command(const char *line) {

@@ -8,11 +8,11 @@ The [README](README.md) covers everyday use and the demo. The [setup guide](docs
 
 ## Phase 1 · Reliability
 
-- Make BLE scan cancellation recover when discovery has stopped. Reserve the persistent fault state for genuinely unconfirmed cleanup.
-- Confirm an OTA boot only after a bounded startup check verifies required subsystems, including BLE readiness. Battery availability stays independent of firmware health. Verify failed startup and interrupted-update recovery on hardware.
-- Allow telemetry reads to complete when diagnostic capture or formatting fails. Keep verbose BLE tracing opt-in.
-- Keep retry-attempt details on the job. Publish a battery check failure only when the retryable operation reaches its final result.
-- Isolate invalid optional settings. Continue reading healthy batteries and suppress affected estimates until the setting is repaired.
+The five reliability changes are implemented in [0.6.3](CHANGELOG.md#063--reliability-hardware-verification-pending). Hardware verification remains open.
+
+- With USB recovery available, verify a healthy OTA boot, failed-startup rollback and interrupted-update recovery. Check that an unavailable battery or access point does not trigger rollback.
+- On the T8, verify that a cancelled scan can be followed by another scan and read. Compare an explicit USB capture with routine monitoring, and check the dashboard during a retry and after a final failure.
+- Verify that repairing an interval or capacity warning survives restart and leaves other batteries and settings intact.
 
 ## Phase 2 · Resource and stability validation
 

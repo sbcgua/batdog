@@ -243,7 +243,7 @@ def main(argv=None) -> int:
     parser.add_argument("--flash-baud", type=int, default=460800)
     parser.add_argument("--count", type=int, default=10, help="Pings before and after software reboot")
     parser.add_argument("--log", type=Path)
-    parser.add_argument("--index", type=int, help="One-based index from the latest firmware scan")
+    parser.add_argument("--index", type=int, help="One-based index from the latest successful serial scan")
     parser.add_argument("--repeat", type=int, default=1, help="BLE reads of the selected battery (1..10)")
     parser.add_argument("--capture", type=Path, help="Structured BLE capture JSON output")
     args = parser.parse_args(argv)

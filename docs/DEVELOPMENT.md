@@ -8,7 +8,7 @@ Use the [setup guide](SETUP.md) for the initial build and USB flash. Run the com
 - Use the [UI development guide](UI_DEV.md) to preview and test the embedded assets in `main/web/` via the simulator.
 - Edit `sdkconfig.defaults` for SDK configuration changes. The build regenerates `build/ttgo-t8/sdkconfig` and also copies selected SDK headers and ATT sources to `build/ttgo-t8/sdk-reference/`.
 
-The build runs the native C++ suites before compiling firmware. With the host tools installed, run Python checks separately.
+The build runs the native C++ suites before compiling firmware. The [BLE transport tests](../tests/battery_ble_test.cpp) exercise the firmware callbacks with simulated timing, resets and allocation failures. The [OTA tests](../tests/ota_service_test.cpp) simulate boot readiness and rollback decisions. With the host tools installed, run Python checks separately.
 
 ```powershell
 ./.tools/venv/Scripts/python.exe -m unittest discover -s tests -v
@@ -44,7 +44,7 @@ $port = "COM4"
 | `monitor status` | Show the interval and indexed battery check, sample, and due-time information without credentials. |
 | `monitor interval 5`, `monitor interval 0` | Save a five-minute check interval or turn automatic checks off. |
 | `wifi status`, `network status`, `ota status` | Inspect Wi-Fi, naming/time sync, and OTA state. `wifi status` can show the SSID. |
-| `ble status`, `ble scan`, `ble read 1` | Inspect BLE readiness or run an asynchronous scan/read. The read index comes from the latest scan. |
+| `ble status`, `ble scan`, `ble read 1` | Inspect BLE readiness or run an asynchronous scan/read. Use the index from a successful serial scan. |
 
 For an intentional Wi-Fi recovery test on a board that is already connected, use `tools/wifi.py check-recovery --port $port --wait 60` with the host Python interpreter. It asks for the working password, tests rejection of temporary invalid credentials while checking serial responsiveness, then restores the verified credentials. If the process or board loses power midway, rerun [USB Wi-Fi setup](SETUP.md#configure-wi-fi-over-usb).
 
@@ -57,9 +57,11 @@ Keep the board near a battery you own and disconnect the Redodo app before scann
 ./.tools/venv/Scripts/python.exe tools/device.py ble-read --port $port --index 1 --repeat 3
 ```
 
-A new scan or reboot replaces the scan results. Candidate flags are discovery hints. The read connects, sends the known Redodo status query, then disconnects. The helper checks serial responsiveness during BLE work and saves transcripts and structured captures under `build/ttgo-t8/`. Use `--log` and `--capture` to select other output paths. `--repeat` makes independent attempts, and any failed attempt makes the command return nonzero.
+Any new scan, including one from the dashboard, invalidates the previous serial indices. After a failed scan, a dashboard scan or a reboot, run `ble-scan` again. Candidate flags are discovery hints. The read connects, sends the known Redodo status query, then disconnects. The helper checks serial responsiveness during BLE work and saves transcripts and structured captures under `build/ttgo-t8/`. Use `--log` and `--capture` to select other output paths. `--repeat` makes independent attempts, and any failed attempt makes the command return nonzero.
 
-If a read times out, check distance, wake state, and whether a phone holds the connection. If `ble status` shows a cleanup fault, capture the status and reboot before further BLE work. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
+From 0.6.3, the USB commands above opt into detailed output for that operation. Dashboard and scheduled reads skip raw serial captures. The worker buffers up to 32 notifications or 518 bytes, whichever fills first. A truncated capture or missing diagnostic JSON can accompany a successful read. Check the capture contents before using it for protocol comparisons.
+
+If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Retry once `synced=1` and `faulted=0`. If cleanup could not be confirmed (`faulted=1`), capture the status and reboot before further BLE work. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
 
 For comparison, reconnect the app after the ESP32 read and check the same battery. Negative current was verified in a known-discharge test. Positive charging, current magnitude, capacity/health values, temperature slots, and status flags still need protocol validation. Keep pack identities in the ignored `docs/batteries.local.txt` inventory and keep raw captures out of Git.
 

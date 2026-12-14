@@ -71,7 +71,9 @@ public:
     double estimate_hours(const redodo::Sample &sample, double nominal_ah) const {
         const double current = average_a();
         if (!direction_ || !count_ || current <= 0.05 || !std::isfinite(sample.remaining_ah) ||
-            sample.remaining_ah < 0 || !std::isfinite(nominal_ah) || nominal_ah <= 0) return -1;
+            sample.remaining_ah < 0) return -1;
+        // Only time to full depends on the saved nominal capacity.
+        if (direction_ > 0 && (!std::isfinite(nominal_ah) || nominal_ah <= 0)) return -1;
         if ((direction_ < 0 && sample.soc_pct == 0) || (direction_ > 0 && sample.soc_pct == 100)) return 0;
         // An unverified BMS reading above nominal capacity cannot yield a useful charge estimate.
         if (direction_ > 0 && sample.remaining_ah > nominal_ah) return -1;

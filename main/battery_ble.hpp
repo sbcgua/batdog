@@ -13,5 +13,7 @@ bool is_busy();
 bool reserve_maintenance();
 void release_maintenance();
 bool is_faulted();
+// Set only after the host has established its local identity. Cleared on reset.
+bool is_synced();
 void status();
 }  // namespace battery_ble

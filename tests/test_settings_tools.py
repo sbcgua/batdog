@@ -1,9 +1,24 @@
 import argparse
+import io
+import json
 import unittest
+from unittest.mock import patch
 from tools import settings
 
 
 class SettingsTests(unittest.TestCase):
+    def test_status_preserves_unavailable_capacity_for_repair(self):
+        battery = {"id": "020000000001-0", "nominal_capacity_ah": None,
+                   "capacity_error": "invalid_saved_capacity_not_erased"}
+        with patch.object(settings, "open_serial") as open_serial, patch.object(settings, "synchronize"), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            port = open_serial.return_value.__enter__.return_value
+            port.in_waiting = 512
+            port.read.side_effect = [b"network_status {}\n",
+                                     b"monitor_capacities " + json.dumps({"batteries": [battery]}).encode() + b"\n"]
+            self.assertEqual(settings.main(["status"]), 0)
+        self.assertEqual(json.loads(output.getvalue())["batteries"], [battery])
+
     def test_no_uart_command_injection_or_invalid_names(self):
         for value in ("", "batdog.local", "bad name", "bad\nreboot", "-bad", "bad-", "BadDog", "a"*64):
             with self.assertRaises(ValueError):

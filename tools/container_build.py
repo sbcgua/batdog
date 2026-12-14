@@ -97,6 +97,11 @@ def main():
     cjson = sdk / "components/json/cJSON"
     cjson_object = build / "http_test_cjson.o"
     subprocess.run(["cc", "-I", str(cjson), "-c", str(cjson / "cJSON.c"), "-o", str(cjson_object)], check=True)
+    ble_test = build / "battery_ble_test"
+    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
+                    "-I", str(root / "tests"), "-I", str(cjson), str(root / "main/redodo_protocol.cpp"),
+                    str(root / "tests/battery_ble_test.cpp"), str(cjson_object), "-o", str(ble_test)], check=True)
+    subprocess.run([str(ble_test)], check=True)
     http_test = build / "web_server_test"
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(root / "tests/http_stubs"), "-I", str(cjson), "-I", str(root / "main"),
