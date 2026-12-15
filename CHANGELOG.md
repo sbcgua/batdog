@@ -2,18 +2,27 @@
 
 Firmware milestones for the TTGO T8. Device checks and user reports are identified where recorded.
 
-## 0.6.3 · Reliability (hardware verification pending)
+## 0.6.4 · Resource validation
+
+- Dashboard responses use 1 KiB buffers and preserve the full battery, operation and discovery lists. Failed response construction now returns HTTP 503 without sending partial JSON.
+- [Read-only monitoring](docs/DEVELOPMENT.md#resource-and-stability-checks) records concurrent HTTP and HTTPS requests. Authenticated and serial status include task stack headroom and state response measurements.
+- The [full host fixture](docs/NOTES.md#2026-12-15---http-resource-validation) used 21,504 peak tracked bytes, down from 116,364. Ten native suites, 75 Python tests, the simulator, Edge fixtures and the T8 build passed. The 72-hour run used simulated time.
+- The [five-minute T8 recording](docs/NOTES.md#2026-12-15---four-pack-hardware-run) showed a confirmed boot with the expected image digest. All 150 HTTP state requests succeeded. The final three of 150 HTTPS status requests failed while HTTP stayed available.
+
+## 0.6.3 · Reliability
 
 - A scan timeout no longer disables future checks when discovery has stopped. Late scan callbacks cannot change the next operation. [USB diagnostics](docs/DEVELOPMENT.md#ble-diagnostics-on-hardware) capture raw data on request, and a capture failure leaves a valid reading intact.
 - [OTA confirmation](docs/OTA.md#how-updates-work) waits for BLE synchronization. Pending updates also require the HTTPS service and a locally started Wi-Fi station. Batteries and the access point can be out of range.
 - During a connection retry, the dashboard keeps the previous completed check. A failed check still retains the last good reading.
 - A bad [capacity setting](docs/ANALYTICS.md#capacity-and-measurement-limits) hides time to full for that pack. An unreadable [check interval](docs/SETUP.md#add-and-monitor-batteries) falls back to five minutes. The dashboard explains how to repair each setting.
-- The T8 build, nine native suites, 66 Python tests, simulator and Edge fixtures passed locally. The BLE and OTA failure cases used simulated SDK calls. No deployment or physical recovery test has been performed for this version.
+- The T8 build, nine native suites, 66 Python tests, simulator and Edge fixtures passed locally. The BLE and OTA failure cases used simulated SDK calls.
+- The user reported a successful OTA update and normal operation on the T8. The supplied status showed a confirmed boot in `ota_1` with HTTPS ready. The image digest matched the local build. At 155 seconds of uptime, the status request reported 39,848 bytes free, a minimum of 22,840 bytes since boot and a largest free block of 29,696 bytes.
+- The user reported roughly a day of stable operation. The second status showed 16 h 27 min of uptime, 39,168 bytes free, the same 22,840-byte minimum and a 32,768-byte largest block.
 
 ## 0.6.2 · 2026-12-11
 
 - Battery details show signed power from voltage and current in the same reading. Charging current is green and discharging current red in both themes. Idle, stale, and offline values stay neutral.
-- The firmware build, eight native suites, and browser fixtures passed. [Build details](docs/archive/RESUME-2026-12-11.md#latest-062-power-and-detail-current-colors-ready-for-ota) are recorded. Deployment of 0.6.2 is unconfirmed. The last confirmed version on the T8 is 0.6.1.
+- The firmware build, eight native suites, and browser fixtures passed. [Build details](docs/archive/RESUME-2026-12-11.md#latest-062-power-and-detail-current-colors-ready-for-ota) are recorded. Deployment of 0.6.2 is unconfirmed.
 
 ## 0.6.1 · 2026-12-11
 

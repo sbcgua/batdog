@@ -1,0 +1,172 @@
+"""Mock both device connections. No network or hardware is needed."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+from tools import soak
+
+
+def status(uptime, **extra):
+    return dict(uptime_ms=uptime, heap_free=39000, heap_min=22000, largest_free_block=32000,
+                reset_reason=3, boot_confirmed=True, firmware='0.6.4', image_digest='a' * 64, **extra)
+
+
+def response(uptime, failed=False, cached=True, **extra):
+    battery = {'id': 'private-id', 'name': 'private-name', 'last_check_result': 'error' if failed else 'ok',
+               'last_error': 'private-error' if failed else '', 'stale': failed, 'estimate_hours': None,
+               'has_sample': cached, 'soc_pct': 70, 'current_a': -4.6, 'voltage_v': 12.8,
+               'age_ms': uptime - 80, 'last_attempt_age_ms': 20}
+    battery.update(extra)
+    if not cached:
+        battery.update(soc_pct=None, current_a=None, voltage_v=None, age_ms=None)
+    raw = json.dumps(dict(uptime_ms=uptime, heap_free=50000, available=True, ble_busy=True, ble_faulted=False,
+                          batteries=[battery], operations=[{}] * 24, discovered=[{}] * 32)).encode()
+    return Mock(status=200, read=Mock(return_value=raw))
+
+
+class SoakTests(unittest.TestCase):
+    def run_samples(self, states, statuses, duration=6):
+        clock = [0.0]
+        def advance(seconds):
+            clock[0] += seconds
+
+        client = Mock(host='device', status=Mock(side_effect=statuses))
+        connection = Mock(getresponse=Mock(side_effect=states))
+        logs, artifact = io.StringIO(), io.StringIO()
+        with patch.object(soak.http.client, 'HTTPConnection', return_value=connection), \
+             patch.object(soak.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.object(soak.time, 'sleep', side_effect=advance), \
+             contextlib.redirect_stdout(logs), contextlib.redirect_stderr(logs):
+            code = soak.record(client, artifact, duration, 2)
+        rows = [json.loads(line) for line in artifact.getvalue().splitlines()]
+        self.assertNotIn('private-', artifact.getvalue() + logs.getvalue())
+        self.assertEqual(connection.close.call_count, len(rows))
+        for call in connection.request.call_args_list:
+            self.assertEqual(call.args, ('GET', '/api/state'))
+        self.assertEqual(client.status.call_count, len(rows))
+        return code, rows
+
+    def test_retained_sample_and_optional_stacks(self):
+        code, rows = self.run_samples(
+            [response(100), response(2100, failed=True), response(4100)],
+            [status(110), status(2100, http_stack_min=800, main_stack_min=None, private='private-secret'),
+             status(4150, https_stack_min=700, ble_stack_min=900, main_stack_min=1000)])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1]['http']['failed_with_sample'], 1)
+        self.assertEqual(rows[1]['http']['error_checks'], 1)
+        self.assertEqual(rows[1]['http']['operations'], 24)
+        self.assertEqual(rows[1]['http']['discovered'], 32)
+        self.assertTrue(rows[1]['http']['ble_busy'])
+        self.assertGreater(rows[1]['http']['bytes'], 0)
+        self.assertEqual(rows[1]['https']['heap_min'], 22000)
+        self.assertEqual(rows[1]['https']['http_stack_min'], 800)
+        self.assertNotIn('main_stack_min', rows[1]['https'])
+        self.assertEqual(rows[2]['https']['main_stack_min'], 1000)
+        self.assertEqual(rows[2]['https']['image_digest'], 'a' * 64)
+        self.assertEqual(rows[2]['totals']['verified_retained'], 1)
+        self.assertEqual(rows[2]['totals']['ble_busy_polls'], 3)
+
+    def test_changed_cached_value_and_intervening_success(self):
+        code, rows = self.run_samples(
+            [response(100), response(2100, failed=True, current_a=8),
+             response(4100, failed=True, age_ms=500)],
+            [status(100), status(2100), status(4100)])
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[1]['http']['changed_samples'], 1)
+        self.assertEqual(rows[2]['http']['changed_samples'], 0)
+        self.assertEqual(rows[2]['totals']['changed_samples'], 1)
+        self.assertEqual(rows[2]['totals']['verified_retained'], 0)
+
+    def test_dropped_sample_and_uptime_drop(self):
+        code, rows = self.run_samples(
+            [response(9000), response(11000, failed=True, cached=False), response(100, failed=True, cached=False)],
+            [status(9010), status(11010), status(110)])
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[1]['http']['dropped_samples'], 1)
+        self.assertEqual(rows[2]['totals']['observed_resets'], 1)
+        self.assertEqual(rows[2]['totals']['dropped_samples'], 1)
+
+    def test_state_failures_since_first_poll_include_other_clients(self):
+        code, rows = self.run_samples(
+            [response(100), response(2100), response(4100)],
+            [status(100, state_failures=3), status(2100, state_failures=3),
+             status(4100, state_failures=4, state_block_min=12000, state_heap_min=15000, state_build_max_us=5500)])
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[1]['totals']['new_state_failures'], 0)
+        self.assertEqual(rows[2]['totals']['new_state_failures'], 1)
+        self.assertEqual(rows[2]['https']['state_block_min'], 12000)
+        self.assertEqual(rows[2]['https']['state_heap_min'], 15000)
+        self.assertEqual(rows[2]['https']['state_build_max_us'], 5500)
+
+    def test_network_failures_and_incomplete_response_survive_until_next_poll(self):
+        code, rows = self.run_samples(
+            [Mock(status=200, read=Mock(return_value=b'{"batteries":[]}')), response(3000), response(5000)],
+            [status(5000), TimeoutError('private-host'), status(510)])
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[0]['http']['error'], 'KeyError')
+        self.assertEqual(rows[1]['https']['error'], 'TimeoutError')
+        self.assertEqual(rows[2]['totals']['failed_polls'], 2)
+        self.assertEqual(rows[2]['totals']['observed_resets'], 1)
+
+    def test_rejected_status_stops_immediately(self):
+        code, rows = self.run_samples([response(100)], [soak.ota.OtaError('private-error')])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['https']['error'], 'ota_rejected')
+
+    def test_partial_cached_reading_oversized_and_unavailable_http(self):
+        partial = response(1000, failed=True)
+        state = json.loads(partial.read.return_value)
+        del state['batteries'][0]['voltage_v']
+        partial.read.return_value = json.dumps(state).encode()
+        code, rows = self.run_samples(
+            [partial, Mock(status=200, read=Mock(return_value=b'x' * 65537)),
+             Mock(status=503, read=Mock(return_value=b'private-message'))],
+            [status(1000), status(3000), status(5000)])
+        self.assertEqual(code, 1)
+        self.assertEqual([row['http']['error'] for row in rows], ['KeyError', 'oversized', 'http'])
+        self.assertEqual(rows[-1]['http']['status'], 503)
+        self.assertEqual(rows[-1]['totals']['failed_polls'], 3)
+
+    def test_concurrent_gets_and_cli_artifact(self):
+        barrier = threading.Barrier(2, timeout=3)
+        def sample():
+            barrier.wait()
+            return status(100)
+        def state():
+            barrier.wait()
+            return response(110)
+
+        client = Mock(host='device', status=Mock(side_effect=sample))
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(soak.ota, 'ROOT', Path(directory)), \
+             patch.object(soak.ota, 'validate_trust', return_value={}), \
+             patch.object(soak.ota, 'Client', return_value=client) as create, \
+             patch.object(soak.ota, 'password_prompt', return_value='private-password'), \
+             patch.object(soak.http.client, 'HTTPConnection') as connection, \
+             contextlib.redirect_stdout(io.StringIO()):
+            connection.return_value.getresponse.side_effect = state
+            path = Path(directory) / 'trust.json'
+            path.write_text('{}')
+            self.assertEqual(soak.main(['--url', 'https://device', '--trust', str(path), '--duration', '1']), 0)
+            create.assert_called_once_with('https://device', {}, 'private-password')
+            connection.assert_called_once_with('device', 80, timeout=8)
+            artifact, = (Path(directory) / 'build/ttgo-t8').glob('soak-*.jsonl')
+            self.assertEqual(json.loads(artifact.read_text())['totals']['samples'], 1)
+
+    def test_argument_bounds_before_prompt(self):
+        with patch.object(soak.ota, 'password_prompt') as prompt, contextlib.redirect_stderr(io.StringIO()):
+            for flag, value in (('--duration', '0'), ('--duration', '604801'), ('--interval', '1'), ('--interval', '3601')):
+                with self.subTest(flag=flag, value=value), self.assertRaises(SystemExit):
+                    soak.main(['--url', 'https://device', flag, value])
+            prompt.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,3 +1,4 @@
+#include "resource_metrics.hpp"
 #include <array>
 #include <cinttypes>
 #include <cstdio>
@@ -171,6 +172,7 @@ extern "C" void app_main() {
     std::fflush(stdout);
 
     std::array<char, 128> line{};
+    int64_t next_stack_sample = 0;
     size_t length = 0;
     bool discard = false;
     while (true) {
@@ -179,6 +181,10 @@ extern "C" void app_main() {
         monitor_service::poll();
         network_services::poll();
         wifi_network::poll_serial();
+        if (esp_timer_get_time() >= next_stack_sample) {
+            resource_metrics::main_task.sample();
+            next_stack_sample = esp_timer_get_time() + 10000000;
+        }
         uint8_t byte = 0;
         const int received = uart_read_bytes(kUart, &byte, 1, pdMS_TO_TICKS(100));
         if (received < 0) {

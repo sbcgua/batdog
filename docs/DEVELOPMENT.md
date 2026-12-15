@@ -63,7 +63,7 @@ From 0.6.3, the USB commands above opt into detailed output for that operation. 
 
 If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Retry once `synced=1` and `faulted=0`. If cleanup could not be confirmed (`faulted=1`), capture the status and reboot before further BLE work. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
 
-For comparison, reconnect the app after the ESP32 read and check the same battery. Negative current was verified in a known-discharge test. Positive charging, current magnitude, capacity/health values, temperature slots, and status flags still need protocol validation. Keep pack identities in the ignored `docs/batteries.local.txt` inventory and keep raw captures out of Git.
+For comparison, reconnect the app after the ESP32 read and check the same battery. Negative current was verified in a known-discharge test. Positive charging, current magnitude, capacity/health values, temperature slots, and status flags still need protocol validation. Keep pack identities in the ignored `.local/batteries.local.txt` inventory and keep raw captures out of Git.
 
 ## HTTP diagnostics
 
@@ -78,3 +78,37 @@ The checker compares embedded assets to the checkout, monitors cached state/deta
 The read endpoints are `GET /api/state` and `GET /api/batteries/<id>`. UI actions use JSON POSTs with `X-Batdog-Request: 1`. Scan, registration, refresh all, and interval updates use `/api/scan`, `/api/register`, `/api/refresh`, and `/api/settings`. Per-battery actions use `/api/batteries/<id>/{refresh,rename,remove}`. Poll state for any returned operation ID. The [UI development guide](UI_DEV.md) describes the simulator subset. See the [firmware handlers](../main/web_server.cpp) and [monitor service](../main/monitor_service.cpp) for device request and response fields.
 
 Build logs, screenshots, captures, and the private inventory are ignored by Git. Back them up separately if you need them when moving the checkout. See [historical verification notes](NOTES.md) for dated evidence.
+
+## Resource and stability checks
+
+The build runs the [HTTP resource test](../tests/http_resources_test.cpp) against the firmware handlers, monitor and pinned cJSON. Look for `HTTP host` and `HTTP virtual` in the build log. The full fixture fills 10 registrations, 24 operations and 32 candidates. Its regression limits are 24 KiB of live response allocations and 1 KiB per allocation. See the [host measurements](NOTES.md#2026-12-15---http-resource-validation) for the method and limitations.
+
+From 0.6.4, large JSON responses use HTTP chunked transfer. Read the whole response, including the terminating chunk. The monitor assembles the response under its lock and releases the lock before sending. If it cannot finish building the JSON, it frees the partial buffers and returns HTTP 503 with `{"error":"out_of_memory"}`. A connection lost mid-transfer still requires a fresh request.
+
+### Read-only hardware run
+
+Use a trusted LAN, a computer that will stay awake, and the [enrolled OTA trust file](OTA.md#set-up-ota-once). Replace the IP address and enter the administrator password at the hidden prompt. The [recorder](../tools/soak.py) sends concurrent GETs to HTTP `/api/state` and pinned HTTPS `/ota/status`. It leaves registration, scans, refreshes, settings and firmware alone. Stop the recorder before using another OTA client.
+
+Start with five minutes at a two-second interval. Keep the dashboard open and check a few details during scheduled reads. For a longer run, use the second command for 72 hours. Both time arguments are in seconds. Use `--trust <path>` for a different enrollment.
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/soak.py --url "https://<device-ip>" --duration 300 --interval 2
+./.tools/venv/Scripts/python.exe tools/soak.py --url "https://<device-ip>" --duration 259200 --interval 30
+```
+
+Keep automatic checks enabled. For mixed coverage, first obtain good readings, then let one pack go out of range while others remain reachable. Check that the dashboard keeps the old reading and its age, shows the final error and hides the estimate. Bring the pack back and verify recovery on its card and open details. Record actual battery, operation and candidate counts. A smaller fleet leaves full hardware capacity untested.
+
+Each poll appends to `build/ttgo-t8/soak-*.jsonl`. The file contains timings, counts, firmware identity and diagnostics. Battery identifiers and readings stay in memory. Compare early and late samples under similar load. HTTP and HTTPS sample heap at different points, with TLS active during HTTPS status.
+
+| Field | Interpretation |
+| --- | --- |
+| `latency_ms`, HTTP `bytes` | Client elapsed time per request and decoded response size. |
+| `heap_free`, `heap_min`, `largest_free_block` | Current free bytes, minimum since boot and largest available block during status. |
+| `state_heap_min`, `state_block_min` | Lowest free 8-bit heap and lowest largest block sampled with a complete state response buffered before sending. |
+| `state_build_max_us`, `state_failures` | Longest successful state build in microseconds including lock wait, and failed builds since boot across all HTTP clients. |
+| `http_stack_min`, `https_stack_min`, `ble_stack_min`, `main_stack_min` | Minimum unused stack bytes reported by the HTTP, HTTPS, BLE worker and main tasks. Unsampled values are null in status and omitted from the recording. |
+| `ble_busy_polls`, `mixed_polls`, `verified_retained` | Polls during BLE work, polls with both good and failed checks, and failed pack observations matching the preceding sample time within 100 ms and all three summary readings. |
+
+The stack and state metrics start with 0.6.4. On 0.6.3 the recorder still collects the earlier diagnostics. Inspect the coverage counts even if the command succeeds. Concurrent requests alone cannot establish exact overlap on the board. `observed_resets` counts decreases in HTTPS uptime and can miss a restart between samples. A later sample may reflect an intervening successful read.
+
+Exit code 1 indicates a failed poll, an observed restart, new state build failures, or dropped or changed retained samples. A normal final battery error is expected during an outage. HTTPS rejection stops the run. **Ctrl+C** ends it early and preserves completed lines.

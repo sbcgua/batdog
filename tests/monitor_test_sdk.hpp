@@ -1,10 +1,10 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-using esp_err_t = int;
+#include "http_stubs/esp_http_server.h"
 using nvs_handle_t = int;
 using SemaphoreHandle_t = void *;
-constexpr int ESP_OK=0, ESP_FAIL=-1, ESP_ERR_NVS_NOT_FOUND=2, NVS_READWRITE=1, NVS_READONLY=0;
+constexpr int ESP_ERR_NVS_NOT_FOUND=2, NVS_READWRITE=1, NVS_READONLY=0;
 constexpr int portMAX_DELAY=0;
 struct esp_app_desc_t { char version[32]; };
 #define ESP_LOGI(tag,...) ((void)(tag))

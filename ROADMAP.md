@@ -8,17 +8,20 @@ The [README](README.md) covers everyday use and the demo. The [setup guide](docs
 
 ## Phase 1 · Reliability
 
-The five reliability changes are implemented in [0.6.3](CHANGELOG.md#063--reliability-hardware-verification-pending). Hardware verification remains open.
+The five reliability changes are implemented in [0.6.3](CHANGELOG.md#063--reliability). The user confirmed a successful OTA boot on the T8. The remaining hardware checks cover recovery.
 
-- With USB recovery available, verify a healthy OTA boot, failed-startup rollback and interrupted-update recovery. Check that an unavailable battery or access point does not trigger rollback.
+- With USB recovery available, verify failed-startup rollback and interrupted-update recovery. Check that an unavailable battery or access point does not trigger rollback.
 - On the T8, verify that a cancelled scan can be followed by another scan and read. Compare an explicit USB capture with routine monitoring, and check the dashboard during a retry and after a final failure.
 - Verify that repairing an interval or capacity warning survives restart and leaves other batteries and settings intact.
 
 ## Phase 2 · Resource and stability validation
 
-- Exercise the full ten-battery registry with discovery and operation history at capacity. Measure worst-case HTTP response costs under concurrent HTTP, BLE, and authenticated HTTPS activity.
-- Record free heap, minimum free heap, largest free block, task stack headroom, response times, and reset counts. Use the measurements to guide response size and allocation changes.
-- Run an instrumented multi-day test with a mix of reachable and unavailable packs. Verify that final read failures retain the last good sample and surface correctly in HTTP and the browser.
+The [local 0.6.4 checks](docs/NOTES.md#2026-12-15---http-resource-validation) cover a full registry and histories, allocation failures, simulated mixed availability and browser recovery. The [15-minute T8 run](docs/NOTES.md#2026-12-15---dashboard-reloads-and-battery-recovery) covered four packs, 24 operations and four candidates. Two periods of failed reads showed retained samples and recovery.
+
+- Isolate the connection failures during repeated dashboard reloads. Compare timed reloads with quiet periods during [paired polling](docs/DEVELOPMENT.md#read-only-hardware-run). Correlate server accept and TLS errors over [USB serial](docs/DEVELOPMENT.md#usb-serial) with the recorder before changing socket limits.
+- Check the 5,376-byte heap minimum under repeated BLE and network load. Repeat with up to ten batteries and 32 candidates where available.
+- Compare heap, largest free block, task stack headroom, response times, failed state builds and observed resets under concurrent HTTP, BLE and authenticated HTTPS activity.
+- Collect several days of measurements with reachable and unavailable packs. Verify retained readings, final failures and recovery in HTTP and on the dashboard.
 - Complete hardware checks for positive charging and current magnitude. Keep unverified capacity, health, temperature, and flag meanings explicit while gathering comparisons.
 
 ## Phase 3 · Maintainability

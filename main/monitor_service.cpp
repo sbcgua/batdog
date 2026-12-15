@@ -106,114 +106,126 @@ void completion(const battery::Result &result, void *context) {
     ESP_LOGI(kTag, "Operation %" PRIu32 " result=%s duration_ms=%" PRIu32,
              id, result.error ? result.error : "ok", result.duration_ms);
 }
-void add_identity(cJSON *json, const monitor::Entry &entry) {
+void add_identity(JsonResponse &json, const monitor::Entry &entry) {
     char id[18], address[18];
     monitor::identity(entry.address, id, sizeof(id));
     monitor::address_text(entry.address, address, sizeof(address));
-    cJSON_AddStringToObject(json, "id", id);
-    cJSON_AddStringToObject(json, "address", address);
-    cJSON_AddNumberToObject(json, "address_type", entry.address.type);
-    cJSON_AddStringToObject(json, "name", entry.alias);
-    cJSON_AddStringToObject(json, "advertised_name", entry.advertised_name);
-    cJSON_AddStringToObject(json, "app_suffix", entry.app_suffix);
+    json.string("id", id);
+    json.string("address", address);
+    json.number("address_type", entry.address.type);
+    json.string("name", entry.alias);
+    json.string("advertised_name", entry.advertised_name);
+    json.string("app_suffix", entry.app_suffix);
 }
-void add_estimate(cJSON *json, size_t index, uint64_t now) {
+void add_estimate(JsonResponse &json, size_t index, uint64_t now) {
     auto &stats = store.analytics[index];
     stats.expire(now, store.analytics_gap_ms());
     const auto &cache = store.cache[index];
-    cJSON_AddStringToObject(json, "estimate_target", stats.direction() > 0 ? "full" : stats.direction() < 0 ? "empty" : "none");
+    json.string("estimate_target", stats.direction() > 0 ? "full" : stats.direction() < 0 ? "empty" : "none");
     const double hours = cache.valid ? stats.estimate_hours(cache.sample, store.nominal_ah[index]) : -1;
     if (hours >= 0 && std::isfinite(hours) && !*cache.error && now - cache.sampled_ms <= store.stale_ms())
-        cJSON_AddNumberToObject(json, "estimate_hours", hours);
-    else cJSON_AddNullToObject(json, "estimate_hours");
+        json.number("estimate_hours", hours);
+    else json.null("estimate_hours");
 }
-void add_analytics(cJSON *json, size_t index, uint64_t now) {
+void add_analytics(JsonResponse &json, size_t index, uint64_t now) {
     auto &stats = store.analytics[index];
     stats.expire(now, store.analytics_gap_ms());
-    auto *value = cJSON_AddObjectToObject(json, "analytics");
+    json.object("analytics");
     if (stats.minimum != analytics::kMissing) {
-        cJSON_AddNumberToObject(value, "minimum_soc_pct", stats.minimum);
-        cJSON_AddNumberToObject(value, "minimum_age_ms", now - stats.minimum_ms);
+        json.number("minimum_soc_pct", stats.minimum);
+        json.number("minimum_age_ms", now - stats.minimum_ms);
         const int64_t epoch = network_services::unix_ms_at(stats.minimum_ms);
-        if (epoch > 0) cJSON_AddNumberToObject(value, "minimum_unix_ms", double(epoch));
-        else cJSON_AddNullToObject(value, "minimum_unix_ms");
+        if (epoch > 0) json.number("minimum_unix_ms", double(epoch));
+        else json.null("minimum_unix_ms");
     } else {
-        cJSON_AddNullToObject(value, "minimum_soc_pct"); cJSON_AddNullToObject(value, "minimum_age_ms");
-        cJSON_AddNullToObject(value, "minimum_unix_ms");
+        json.null("minimum_soc_pct");
+        json.null("minimum_age_ms");
+        json.null("minimum_unix_ms");
     }
-    cJSON_AddBoolToObject(value, "discharge_session", stats.session);
-    cJSON_AddNumberToObject(value, "discharge_hours", stats.duration_ms(now) / 3600000.0);
-    cJSON_AddBoolToObject(value, "discharge_paused", stats.paused());
-    cJSON_AddBoolToObject(value, "discharge_interrupted", stats.interrupted);
-    cJSON_AddNumberToObject(value, "missed_checks", stats.failures);
+    json.boolean("discharge_session", stats.session);
+    json.number("discharge_hours", stats.duration_ms(now) / 3600000.0);
+    json.boolean("discharge_paused", stats.paused());
+    json.boolean("discharge_interrupted", stats.interrupted);
+    json.number("missed_checks", stats.failures);
     if (store.nominal_ah[index] == kUnavailableAh) {
-        cJSON_AddNullToObject(value, "nominal_capacity_ah");
-        cJSON_AddStringToObject(value, "capacity_source", "unavailable");
+        json.null("nominal_capacity_ah");
+        json.string("capacity_source", "unavailable");
     } else {
-        cJSON_AddNumberToObject(value, "nominal_capacity_ah", store.nominal_ah[index]);
-        cJSON_AddStringToObject(value, "capacity_source", "nominal_unverified_bms");
+        json.number("nominal_capacity_ah", store.nominal_ah[index]);
+        json.string("capacity_source", "nominal_unverified_bms");
     }
-    cJSON_AddNumberToObject(value, "estimate_observations", stats.observations());
-    add_estimate(value, index, now);
-    auto *history = cJSON_AddObjectToObject(value, "history");
-    cJSON_AddNumberToObject(history, "slot_ms", analytics::kSlotMs);
-    cJSON_AddNumberToObject(history, "end_age_ms", now % analytics::kSlotMs);
+    json.number("estimate_observations", stats.observations());
+    add_estimate(json, index, now);
+    json.object("history");
+    json.number("slot_ms", analytics::kSlotMs);
+    json.number("end_age_ms", now % analytics::kSlotMs);
     // Two hex characters per slot, ff=missing: bounded response without 144 cJSON nodes.
     char hex[analytics::kSlots * 2 + 1]; constexpr char digits[] = "0123456789abcdef";
     for (size_t i = 0; i < analytics::kSlots; ++i) {
         const auto soc = stats.history(now, i); hex[i * 2] = digits[soc >> 4]; hex[i * 2 + 1] = digits[soc & 15];
     }
-    hex[sizeof(hex) - 1] = 0; cJSON_AddStringToObject(history, "soc_hex", hex);
+    hex[sizeof(hex) - 1] = 0;
+    json.string("soc_hex", hex);
+    json.end_object();
+    json.end_object();
 }
-cJSON *battery_json(size_t index, bool details) {
-    auto *json = cJSON_CreateObject();
-    if (!json) return nullptr;
+enum class View { Card, Detail, Serial };
+void battery_json(JsonResponse &json, size_t index, View view) {
     const auto &entry = store.config.entries[index];
     const auto &cache = store.cache[index];
     const uint64_t now = now_ms();
-    add_identity(json, entry);
-    if (store.nominal_ah[index] == kUnavailableAh) cJSON_AddStringToObject(json, "capacity_error", kCapacityError);
-    if (details) add_analytics(json, index, now);
-    else add_estimate(json, index, now);
-    cJSON_AddBoolToObject(json, "has_sample", cache.valid);
-    cJSON_AddBoolToObject(json, "pending", store.pending(entry.address));
-    cJSON_AddBoolToObject(json, "stale", !cache.valid || *cache.error || now - cache.sampled_ms > store.stale_ms());
-    cJSON_AddStringToObject(json, "last_error", cache.error);
-    cJSON_AddStringToObject(json, "activity", cache.valid ? monitor::activity(cache.sample.current_a) : "Unknown");
-    if (cache.attempted_ms) cJSON_AddNumberToObject(json, "last_attempt_age_ms", now - cache.attempted_ms);
-    else cJSON_AddNullToObject(json, "last_attempt_age_ms");
-    cJSON_AddStringToObject(json, "last_check_result", !cache.attempted_ms ? "never" : *cache.error ? "error" : "ok");
+    if (view != View::Serial) add_identity(json, entry);
+    if (store.nominal_ah[index] == kUnavailableAh) json.string("capacity_error", kCapacityError);
+    if (view == View::Detail) add_analytics(json, index, now);
+    if (view == View::Card) add_estimate(json, index, now);
+    json.boolean("has_sample", cache.valid);
+    json.boolean("pending", store.pending(entry.address));
+    json.boolean("stale", !cache.valid || *cache.error || now - cache.sampled_ms > store.stale_ms());
+    json.string("last_error", cache.error);
+    if (view != View::Serial) json.string("activity", cache.valid ? monitor::activity(cache.sample.current_a) : "Unknown");
+    if (cache.attempted_ms) json.number("last_attempt_age_ms", now - cache.attempted_ms);
+    else json.null("last_attempt_age_ms");
+    json.string("last_check_result", !cache.attempted_ms ? "never" : *cache.error ? "error" : "ok");
     if (store.interval_minutes && !store.pending(entry.address)) {
         const auto due = store.next_check_ms(index);
-        cJSON_AddNumberToObject(json, "next_check_in_ms", due > now ? due - now : 0);
-    } else cJSON_AddNullToObject(json, "next_check_in_ms");
+        json.number("next_check_in_ms", due > now ? due - now : 0);
+    } else json.null("next_check_in_ms");
+    if (view == View::Serial) {
+        if (cache.valid) json.number("age_ms", now - cache.sampled_ms);
+        else json.null("age_ms");
+        json.number("index", index);
+        return;
+    }
     if (!cache.valid) {
-        cJSON_AddNullToObject(json, "age_ms"); cJSON_AddNullToObject(json, "soc_pct");
-        cJSON_AddNullToObject(json, "voltage_v"); cJSON_AddNullToObject(json, "current_a");
-        return json;
+        json.null("age_ms");
+        json.null("soc_pct");
+        json.null("voltage_v");
+        json.null("current_a");
+        return;
     }
     const auto &sample = cache.sample;
-    cJSON_AddNumberToObject(json, "age_ms", now - cache.sampled_ms);
-    cJSON_AddNumberToObject(json, "soc_pct", sample.soc_pct);
-    cJSON_AddNumberToObject(json, "voltage_v", sample.voltage_v);
-    cJSON_AddNumberToObject(json, "current_a", sample.current_a);
-    if (!details) return json;
-    cJSON_AddStringToObject(json, "current_sign_verification", "negative_discharge_confirmed_positive_charge_pending");
-    cJSON_AddStringToObject(json, "provisional_fields", "capacity, SOH, temperature-slot meaning, raw status flags; not calibrated measurements");
-    cJSON_AddNumberToObject(json, "soh_raw", sample.soh_raw);
-    cJSON_AddNumberToObject(json, "remaining_ah", sample.remaining_ah);
-    cJSON_AddNumberToObject(json, "reported_capacity_ah", sample.reported_capacity_ah);
-    cJSON_AddNumberToObject(json, "cycles", sample.cycles);
-    auto *cells = cJSON_AddArrayToObject(json, "cells_v");
-    for (double value : sample.cells_v) cJSON_AddItemToArray(cells, cJSON_CreateNumber(value));
-    auto *temps = cJSON_AddArrayToObject(json, "temperature_slots_raw_c");
-    for (int value : sample.temperatures_raw_c) cJSON_AddItemToArray(temps, cJSON_CreateNumber(value));
+    json.number("age_ms", now - cache.sampled_ms);
+    json.number("soc_pct", sample.soc_pct);
+    json.number("voltage_v", sample.voltage_v);
+    json.number("current_a", sample.current_a);
+    if (view != View::Detail) return;
+    json.string("current_sign_verification", "negative_discharge_confirmed_positive_charge_pending");
+    json.string("provisional_fields", "capacity, SOH, temperature-slot meaning, raw status flags; not calibrated measurements");
+    json.number("soh_raw", sample.soh_raw);
+    json.number("remaining_ah", sample.remaining_ah);
+    json.number("reported_capacity_ah", sample.reported_capacity_ah);
+    json.number("cycles", sample.cycles);
+    json.array("cells_v");
+    for (double value : sample.cells_v) json.number(nullptr, value);
+    json.end_array();
+    json.array("temperature_slots_raw_c");
+    for (int value : sample.temperatures_raw_c) json.number(nullptr, value);
+    json.end_array();
     char protection[19];
     std::snprintf(protection, sizeof(protection), "0x%016" PRIx64, sample.protection_raw);
-    cJSON_AddStringToObject(json, "protection_raw", protection);
-    cJSON_AddNumberToObject(json, "balancing_raw", sample.balancing_raw);
-    cJSON_AddNumberToObject(json, "heater_raw", sample.heater_raw);
-    return json;
+    json.string("protection_raw", protection);
+    json.number("balancing_raw", sample.balancing_raw);
+    json.number("heater_raw", sample.heater_raw);
 }
 const char *text(const cJSON *body, const char *key) { return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(body, key)); }
 bool label(const cJSON *body, const char *key, char *out, size_t size, bool optional = false) {
@@ -281,73 +293,91 @@ void poll() {
     } else ESP_LOGI(kTag, "Operation %" PRIu32 " started: %s %s attempt=%u", operation.id,
                     monitor::kind_name(operation.kind), operation.entry.alias, operation.attempts);
 }
-cJSON *snapshot() {
-    if (!mutex) return nullptr;
+void snapshot(JsonResponse &json, bool serial) {
+    if (!mutex) return;
     Lock lock;
-    auto *json = cJSON_CreateObject();
-    if (!json) return nullptr;
-    cJSON_AddStringToObject(json, "firmware", esp_app_get_description()->version);
-    cJSON_AddNumberToObject(json, "uptime_ms", now_ms());
-    cJSON_AddNumberToObject(json, "heap_free", esp_get_free_heap_size());
-    cJSON_AddBoolToObject(json, "available", !storage_error);
-    cJSON_AddStringToObject(json, "error", storage_error ? storage_error : "");
-    cJSON_AddBoolToObject(json, "ble_busy", battery_ble::is_busy());
-    cJSON_AddBoolToObject(json, "ble_faulted", battery_ble::is_faulted());
-    cJSON_AddNumberToObject(json, "capacity", monitor::kMaxBatteries);
-    cJSON_AddNumberToObject(json, "freshness_ms", store.freshness_ms());
-    cJSON_AddNumberToObject(json, "stale_after_ms", store.stale_ms());
-    auto *monitoring = cJSON_AddObjectToObject(json, "monitoring");
-    cJSON_AddNumberToObject(monitoring, "interval_minutes", store.interval_minutes);
-    cJSON_AddBoolToObject(monitoring, "enabled", store.interval_minutes != 0);
-    if (interval_error) cJSON_AddStringToObject(monitoring, "interval_error", "invalid_saved_monitor_settings_not_erased");
-    auto *batteries = cJSON_AddArrayToObject(json, "batteries");
-    for (size_t i = 0; i < store.config.count; ++i) cJSON_AddItemToArray(batteries, battery_json(i, false));
-    auto *jobs = cJSON_AddArrayToObject(json, "operations");
+    json.object();
+    json.string("firmware", esp_app_get_description()->version);
+    json.number("uptime_ms", now_ms());
+    json.number("heap_free", esp_get_free_heap_size());
+    json.boolean("available", !storage_error);
+    json.string("error", storage_error ? storage_error : "");
+    json.boolean("ble_busy", battery_ble::is_busy());
+    json.boolean("ble_faulted", battery_ble::is_faulted());
+    json.number("capacity", monitor::kMaxBatteries);
+    json.number("freshness_ms", store.freshness_ms());
+    json.number("stale_after_ms", store.stale_ms());
+    json.object("monitoring");
+    json.number("interval_minutes", store.interval_minutes);
+    json.boolean("enabled", store.interval_minutes != 0);
+    if (interval_error) json.string("interval_error", "invalid_saved_monitor_settings_not_erased");
+    json.end_object();
+    json.array("batteries");
+    for (size_t i = 0; i < store.config.count; ++i) {
+        json.object();
+        battery_json(json, i, serial ? View::Serial : View::Card);
+        json.end_object();
+    }
+    json.end_array();
+    json.number("scan_generation", store.scan_generation);
+    json.boolean("scan_pending", store.scan_pending());
+    if (serial) {
+        json.end_object();
+        return;
+    }
+    json.array("operations");
     for (const auto &job : store.jobs) {
         if (!job.id) continue;
-        auto *item = cJSON_CreateObject();
-        cJSON_AddNumberToObject(item, "id", job.id);
-        cJSON_AddStringToObject(item, "kind", monitor::kind_name(job.kind));
-        cJSON_AddStringToObject(item, "state", monitor::state_name(job.state));
-        cJSON_AddStringToObject(item, "name", job.entry.alias);
-        cJSON_AddStringToObject(item, "error", job.error);
-        cJSON_AddStringToObject(item, "retry_error", job.retry_error);
-        cJSON_AddNumberToObject(item, "attempts", job.attempts);
-        cJSON_AddNumberToObject(item, "duration_ms", job.duration_ms);
-        cJSON_AddBoolToObject(item, "scheduled", job.scheduled);
-        cJSON_AddItemToArray(jobs, item);
+        json.object();
+        json.number("id", job.id);
+        json.string("kind", monitor::kind_name(job.kind));
+        json.string("state", monitor::state_name(job.state));
+        json.string("name", job.entry.alias);
+        json.string("error", job.error);
+        json.string("retry_error", job.retry_error);
+        json.number("attempts", job.attempts);
+        json.number("duration_ms", job.duration_ms);
+        json.boolean("scheduled", job.scheduled);
+        json.end_object();
     }
-    cJSON_AddNumberToObject(json, "scan_generation", store.scan_generation);
-    cJSON_AddBoolToObject(json, "scan_pending", store.scan_pending());
-    auto *devices = cJSON_AddArrayToObject(json, "discovered");
+    json.end_array();
+    json.array("discovered");
     for (size_t i = 0; i < store.discovered_count; ++i) {
         const auto &device = store.discovered[i];
         if (!device.candidate) continue;
-        auto *item = cJSON_CreateObject();
+        json.object();
         char address[18]; monitor::address_text(device.address, address, sizeof(address));
-        cJSON_AddStringToObject(item, "address", address);
-        cJSON_AddNumberToObject(item, "address_type", device.address.type);
-        cJSON_AddStringToObject(item, "name", device.name);
-        cJSON_AddNumberToObject(item, "rssi", device.rssi);
-        cJSON_AddNumberToObject(item, "manufacturer_id", device.manufacturer);
-        cJSON_AddBoolToObject(item, "connectable", device.connectable);
-        cJSON_AddBoolToObject(item, "registered", store.find(device.address) >= 0);
-        cJSON_AddItemToArray(devices, item);
+        json.string("address", address);
+        json.number("address_type", device.address.type);
+        json.string("name", device.name);
+        json.number("rssi", device.rssi);
+        json.number("manufacturer_id", device.manufacturer);
+        json.boolean("connectable", device.connectable);
+        json.boolean("registered", store.find(device.address) >= 0);
+        json.end_object();
     }
-    return json;
+    json.end_array();
+    json.end_object();
 }
-cJSON *detail(const char *id) {
-    if (!mutex) return nullptr;
-    Lock lock; const int index = store.find_id(id);
-    return index < 0 ? nullptr : battery_json(index, true);
+bool detail(const char *id, JsonResponse &json) {
+    if (!mutex) return false;
+    Lock lock;
+    const int index = store.find_id(id);
+    if (index < 0) return false;
+    json.object();
+    battery_json(json, index, View::Detail);
+    json.end_object();
+    return true;
 }
-const char *action(const char *path, const cJSON *body, cJSON *&response) {
+const char *action(const char *path, const cJSON *body, JsonResponse &response) {
     if (!mutex || storage_error) return "registry_unavailable";
     Lock lock;
     uint32_t job_id = 0;
     const char *error = nullptr;
-    response = cJSON_CreateObject();
-    if (!response) return "out_of_memory";
+    // Acknowledgements fit in the first block. Reserve it before changing state.
+    response.object();
+    if (!response.first()) return "out_of_memory";
+    bool multiple = false;
     if (std::strcmp(path, "/api/settings") == 0) {
         const auto *interval = cJSON_GetObjectItemCaseSensitive(body, "interval_minutes");
         if (!cJSON_IsNumber(interval) || interval->valuedouble < 0 || interval->valuedouble > 60 || interval->valuedouble != interval->valueint)
@@ -367,11 +397,13 @@ const char *action(const char *path, const cJSON *body, cJSON *&response) {
         else error = store.add(static_cast<uint32_t>(generation->valuedouble), entry, job_id);
     } else if (std::strcmp(path, "/api/refresh") == 0) {
         const bool only_stale = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "only_stale"));
-        auto *ids = cJSON_AddArrayToObject(response, "operations");
+        multiple = true;
+        response.array("operations");
         for (size_t i = 0; i < store.config.count && !error; ++i) {
             uint32_t id = 0; error = store.refresh(i, now_ms(), only_stale, id);
-            if (id) cJSON_AddItemToArray(ids, cJSON_CreateNumber(id));
+            if (id) response.number(nullptr, id);
         }
+        response.end_array();
     } else if (std::strncmp(path, "/api/batteries/", 15) == 0) {
         const char *tail = path + 15;
         const char *slash = std::strchr(tail, '/');
@@ -388,29 +420,47 @@ const char *action(const char *path, const cJSON *body, cJSON *&response) {
             else error = store.rename(index, name, suffix);
         } else error = "not_found";
     } else error = "not_found";
-    if (!error && job_id) cJSON_AddNumberToObject(response, "operation", job_id);
-    if (!error && !job_id && !cJSON_HasObjectItem(response, "operations")) cJSON_AddBoolToObject(response, "saved", true);
+    if (!error && job_id) response.number("operation", job_id);
+    if (!error && !job_id && !multiple) response.boolean("saved", true);
+    response.end_object();
     return error;
+}
+static void print_response(const char *prefix, const JsonResponse &json, const char *failure) {
+    if (!json.first()) {
+        std::puts(failure);
+        return;
+    }
+    flockfile(stdout);
+    std::fputs(prefix, stdout);
+    for (auto *block = json.first(); block; block = block->next)
+        std::fwrite(block->data, 1, block->used, stdout);
+    std::putchar('\n');
+    funlockfile(stdout);
 }
 bool command(const char *line) {
     if (std::strcmp(line, "monitor capacities") == 0) {
         if (!mutex || storage_error) { std::puts("error monitor_unavailable"); std::fflush(stdout); return true; }
-        Lock lock;
-        auto *json = cJSON_CreateObject(); auto *items = cJSON_AddArrayToObject(json, "batteries");
-        for (size_t i = 0; i < store.config.count; ++i) {
-            auto *item = cJSON_CreateObject(); char id[18];
-            monitor::identity(store.config.entries[i].address, id, sizeof(id));
-            cJSON_AddStringToObject(item, "id", id); cJSON_AddStringToObject(item, "name", store.config.entries[i].alias);
-            if (store.nominal_ah[i] == kUnavailableAh) {
-                cJSON_AddNullToObject(item, "nominal_capacity_ah");
-                cJSON_AddStringToObject(item, "capacity_error", kCapacityError);
-            } else cJSON_AddNumberToObject(item, "nominal_capacity_ah", store.nominal_ah[i]);
-            cJSON_AddItemToArray(items, item);
+        JsonResponse json;
+        {
+            Lock lock;
+            json.object();
+            json.array("batteries");
+            for (size_t i = 0; i < store.config.count; ++i) {
+                char id[18];
+                monitor::identity(store.config.entries[i].address, id, sizeof(id));
+                json.object();
+                json.string("id", id);
+                json.string("name", store.config.entries[i].alias);
+                if (store.nominal_ah[i] == kUnavailableAh) {
+                    json.null("nominal_capacity_ah");
+                    json.string("capacity_error", kCapacityError);
+                } else json.number("nominal_capacity_ah", store.nominal_ah[i]);
+                json.end_object();
+            }
+            json.end_array();
+            json.end_object();
         }
-        char *text = json ? cJSON_PrintUnformatted(json) : nullptr;
-        if (text) { std::printf("monitor_capacities %s\n", text); cJSON_free(text); }
-        else std::puts("error out_of_memory");
-        cJSON_Delete(json);
+        print_response("monitor_capacities ", json, "error out_of_memory");
     } else if (std::strncmp(line, "monitor capacity ", 17) == 0) {
         char id[18]{}; const char *space = std::strchr(line + 17, ' ');
         if (!space || space - (line + 17) >= int(sizeof(id)) || !mutex || storage_error) std::puts("error invalid_capacity");
@@ -422,22 +472,9 @@ bool command(const char *line) {
             if (error) std::printf("error %s\n", error); else std::puts("monitor_capacity saved");
         }
     } else if (std::strcmp(line, "monitor status") == 0) {
-        auto *json = snapshot();
-        if (json) {
-            cJSON_DeleteItemFromObjectCaseSensitive(json, "operations");
-            cJSON_DeleteItemFromObjectCaseSensitive(json, "discovered");
-            auto *batteries = cJSON_GetObjectItemCaseSensitive(json, "batteries");
-            for (int i = 0; i < cJSON_GetArraySize(batteries); ++i) {
-                auto *item = cJSON_GetArrayItem(batteries, i);
-                for (const char *key : {"id", "address", "address_type", "name", "advertised_name", "app_suffix", "activity", "soc_pct", "voltage_v", "current_a", "estimate_target", "estimate_hours"})
-                    cJSON_DeleteItemFromObjectCaseSensitive(item, key);
-                cJSON_AddNumberToObject(item, "index", i);
-            }
-        }
-        char *text = json ? cJSON_PrintUnformatted(json) : nullptr;
-        if (text) { std::printf("monitor_state %s\n", text); cJSON_free(text); }
-        else std::printf("error monitor_unavailable\n");
-        cJSON_Delete(json);
+        JsonResponse json;
+        snapshot(json, true);
+        print_response("monitor_state ", json, "error monitor_unavailable");
     } else if (std::strncmp(line, "monitor interval ", 17) == 0) {
         char *end = nullptr; const auto minutes = std::strtoul(line + 17, &end, 10);
         if (end == line + 17 || *end || minutes > 60 || !mutex || storage_error) std::printf("error invalid_interval\n");

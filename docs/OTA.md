@@ -29,6 +29,8 @@ Keep the generated `.tools/ota/device.json`. It holds the public certificate pin
 
 The default image is `build/ttgo-t8/batdog.bin`. To select another application build, pass `--image <application.bin>`. Use USB for bootloader or partition changes. A merged flash image cannot be used for OTA.
 
+From 0.6.4, `status` and `serial-status` also report stack headroom and the cost of building dashboard responses. See [resource and stability checks](DEVELOPMENT.md#resource-and-stability-checks) for field meanings and read-only monitoring.
+
 **Wait for “New firmware boot confirmed.”** At 100% the transfer is complete. The device still has to validate the image and restart. The helper waits up to 60 seconds for the other application slot to report the expected firmware version, digest and confirmed boot. Progress goes to stderr. The JSON report and final PASS message go to stdout.
 
 ## Troubleshooting

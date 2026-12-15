@@ -1,11 +1,11 @@
 #pragma once
-#include "cJSON.h"
+#include "json_response.hpp"
 namespace monitor_service {
 bool initialize();
 void poll();
 bool command(const char *line);
-// JSON snapshots are owned by the caller. No BLE I/O occurs in these handlers.
-cJSON *snapshot();
-cJSON *detail(const char *id);
-const char *action(const char *path, const cJSON *body, cJSON *&response);
+// Build cached responses under the lock. The caller sends them after release.
+void snapshot(JsonResponse &json, bool serial = false);
+bool detail(const char *id, JsonResponse &json);
+const char *action(const char *path, const cJSON *body, JsonResponse &response);
 }  // namespace monitor_service

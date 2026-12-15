@@ -318,6 +318,49 @@ try {
 
   const mobile = await cdp('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(output, 'mobile-10.png'), Buffer.from(mobile.data, 'base64'));
+
+  // Keep details open across state polls. The same battery retries, fails and recovers.
+  const loadPack = fixture.batteries[1], loadCard = "document.querySelectorAll('#batteries .card')[1]";
+  await evaluate(`${loadCard}.querySelector('.name').click()`);
+  await waitFor("document.querySelector('.detail-power')?.textContent === '-31.4 W'");
+  job('refresh', loadPack.name);
+  const retry = fixture.operations.at(-1);
+  fixture.uptime_ms += 299000;
+  Object.assign(retry, {state: 'queued', retry_error: 'connect_failed', scheduled: true});
+  Object.assign(loadPack, {pending: true, next_check_in_ms: null, age_ms: 301000, last_attempt_age_ms: 301000});
+  await evaluate('load()');
+  await waitFor("document.getElementById('detail-status').textContent.includes('Refresh queued')");
+  assert(await evaluate("document.getElementById('detail-status').textContent.includes('· OK')"));
+  assert(await evaluate("document.getElementById('detail-refresh').disabled"));
+  assert.equal(await evaluate(`${loadCard}.querySelector('.stats').textContent`), '-2.400 A · 12.3 h to empty');
+  assert(await evaluate(`!${loadCard}.querySelector('.error')`));
+
+  Object.assign(retry, {state: 'error', attempts: 2, error: 'connect_failed'});
+  fixture.uptime_ms += 9000;
+  Object.assign(loadPack, {pending: false, stale: true, last_error: retry.error, last_check_result: 'error',
+    age_ms: 310000, last_attempt_age_ms: 2000, next_check_in_ms: 298000});
+  await evaluate('load()');
+  await waitFor("document.getElementById('detail-status').textContent.includes('Last read failed: connect failed')");
+  assert.match(await evaluate("document.getElementById('detail-status').textContent"), /Last good reading 5m ago · Last check \d+s ago · Failed/);
+  assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '-31.4 W');
+  assert.equal(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent"), '—');
+  assert(await evaluate("!document.getElementById('detail-refresh').disabled"));
+  assert.equal(await evaluate(`${loadCard}.querySelector('.soc').textContent`), '79%');
+  assert.equal(await evaluate(`${loadCard}.querySelector('.stats').textContent`), '-2.400 A');
+  assert.match(await evaluate(`${loadCard}.querySelector('.error').textContent`), /connect failed.*last good reading/);
+  assert.equal(await evaluate("document.querySelector('#batteries .stats').textContent"), '1.500 A · 12.3 h to full');
+
+  job('refresh', loadPack.name);
+  fixture.uptime_ms += 300000;
+  Object.assign(loadPack, battery(1), {current_a: -3, soc_pct: 78});
+  await evaluate('load()');
+  await waitFor("document.querySelector('.detail-power')?.textContent === '-39.3 W'");
+  assert(await evaluate("!document.getElementById('detail-status').textContent.includes('failed')"));
+  assert(await evaluate("document.getElementById('analytics-values').textContent.includes('Time to empty12.3 h')"));
+  assert(await evaluate(`!${loadCard}.matches('.stale') && !${loadCard}.querySelector('.error')`));
+  assert.equal(await evaluate(`${loadCard}.querySelector('.soc').textContent`), '78%');
+  assert.equal(await evaluate(`${loadCard}.querySelector('.stats').textContent`), '-3.000 A · 12.3 h to empty');
+
   setFleet(5); await reload(5);
   await evaluate("document.querySelectorAll('#batteries .name')[2].click()");
   await waitFor("document.querySelector('.detail-power')?.textContent === '0.0 W'");
@@ -349,7 +392,8 @@ try {
   assert(await evaluate("getComputedStyle(document.querySelector('.detail-current')).color === getComputedStyle(document.getElementById('attributes')).color"), 'Offline current is neutral');
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
-    checks: ['cached/unknown/stale/error/activity display', 'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
+    checks: ['cached/unknown/stale/error/activity display', 'retry, retained sample on failure and recovery across card and open details',
+      'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
       'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'current/ETA cards without detail requests or voltage, circle-only offline state, focusable session help', 'signed power/zero/unknown and charging/discharging current colors in light/dark, neutral idle/stale/offline', 'mobile overflow', 'four batteries fit on phone and laptop'],
     requests: requests.map(request => request.path),
     screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'analytics-detail-1280.png', 'analytics-detail-390.png', 'analytics-detail-320.png', 'desktop-10.png', 'mobile-10.png']};

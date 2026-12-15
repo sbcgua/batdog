@@ -1,0 +1,273 @@
+// Real monitor, HTTP handlers and pinned cJSON. Only SDK, I/O and time are simulated.
+#include "monitor_fixture.hpp"
+#include "http_fixture.hpp"
+#include "resource_metrics.hpp"
+#include <chrono>
+#include <cstdlib>
+
+namespace {
+struct Costs {
+    size_t calls = 0, live = 0, peak = 0, largest = 0, fail_at = 0;
+} costs;
+struct alignas(std::max_align_t) Header { size_t size; };
+void *allocate(size_t size) {
+    if (++costs.calls == costs.fail_at) return nullptr;
+    auto *p = static_cast<Header *>(std::malloc(sizeof(Header) + size));
+    assert(p);
+    p->size = size;
+    costs.live += size;
+    costs.peak = std::max(costs.peak, costs.live);
+    costs.largest = std::max(costs.largest, size);
+    return p + 1;
+}
+void release(void *data) {
+    if (!data) return;
+    auto *p = static_cast<Header *>(data) - 1;
+    assert(p->size <= costs.live);
+    costs.live -= p->size;
+    std::free(p);
+}
+Request request_api(const char *path, httpd_method_t method, size_t fail_at, int fail_chunk = 0) {
+    Request request;
+    request.before_send = [](const Request &r) {
+        assert(!locked);
+        if (r.status == "503 Service Unavailable") assert(costs.live == 0);
+    };
+    request.fail_chunk = fail_chunk;
+    httpd_req_t raw{path, 0, &request};
+    costs = {};
+    costs.fail_at = fail_at;
+    cJSON_Hooks hooks{allocate, release};
+    cJSON_InitHooks(&hooks);
+    assert(get_handler(method)(&raw) == (fail_chunk ? ESP_FAIL : ESP_OK));
+    cJSON_InitHooks(nullptr);
+    assert(costs.live == 0);
+    return request;
+}
+Request get(const char *path, size_t fail_at = 0, int fail_chunk = 0) {
+    return request_api(path, HTTP_GET, fail_at, fail_chunk);
+}
+void measure(const char *path) {
+    auto response = get(path);
+    assert(response.status == "200 OK");
+    assert(!response.chunks || response.finished);
+    assert(costs.peak <= 24 * 1024 && costs.largest <= 1024);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) {
+        Request normal;
+        httpd_req_t raw{path, 0, &normal};
+        assert(get_handler(HTTP_GET)(&raw) == ESP_OK);
+        assert(normal.response == response.response);
+    }
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    std::printf("HTTP host %s bytes=%zu calls=%zu peak=%zu largest=%zu mean_us=%.1f\n",
+                path, response.response.size(), costs.calls, costs.peak, costs.largest, us / 100.0);
+}
+
+battery::Result good() {
+    battery::Result read;
+    read.has_sample = true;
+    read.sample.soc_pct = 73;
+    read.sample.remaining_ah = 73.123;
+    read.sample.current_a = -4.56;
+    read.sample.voltage_v = 13.26;
+    read.duration_ms = 2500;
+    return read;
+}
+void fill() {
+    auto &store = monitor_service::store;
+    monitor::Config config;
+    config.count = config.entries.size();
+    for (size_t i = 0; i < config.count; ++i) {
+        auto &entry = config.entries[i];
+        entry.address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
+        std::memset(entry.alias, '"', sizeof(entry.alias) - 1);
+        std::memset(entry.app_suffix, '\\', sizeof(entry.app_suffix) - 1);
+        std::memset(entry.advertised_name, '"', sizeof(entry.advertised_name) - 1);
+    }
+    assert(monitor::valid_config(config));
+    assert(nvs_set_blob(1, "config", &config, sizeof(config)) == ESP_OK);
+    assert(monitor_service::initialize());
+    uint32_t id;
+    assert(!store.scan(id));
+    battery::Result scan;
+    scan.scan = true;
+    scan.device_count = scan.devices.size();
+    for (size_t i = 0; i < scan.device_count; ++i) {
+        auto &device = scan.devices[i];
+        device.address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
+        device.candidate = device.connectable = true;
+        device.rssi = -101;
+        device.manufacturer = 65535;
+        std::memset(device.name, '\\', sizeof(device.name) - 1);
+    }
+    run_next(scan);
+    now = 259200000;
+    for (int i = 0; i < 10; ++i) run_next(good());
+    battery::Result failure;
+    failure.duration_ms = 10000;
+    for (int i = 0; i < 24; ++i) {
+        assert(!store.refresh(i % 10, now, false, id));
+        failure.error = "connect_failed";
+        run_next(failure);
+        now += 1000;
+        failure.error = "response_timeout_or_disconnect";
+        run_next(failure);
+    }
+}
+
+void check_failures(const char *path) {
+    auto response = get(path);
+    const size_t calls = costs.calls;
+    assert(calls > 1 && response.finished);
+    for (size_t i = 1; i <= calls; ++i) {
+        const auto failed = get(path, i);
+        assert(failed.status == "503 Service Unavailable");
+        assert(failed.chunks == 0 && failed.response == R"({"error":"out_of_memory"})");
+    }
+    for (int i = 1; i <= response.chunks; ++i) {
+        const auto failed = get(path, 0, i);
+        assert(failed.chunks == i && !failed.finished);
+    }
+    assert(get(path).response == response.response);
+}
+
+const cJSON *field(const cJSON *parent, const char *name) {
+    const auto *value = cJSON_GetObjectItemCaseSensitive(parent, name);
+    assert(value);
+    return value;
+}
+void check_full() {
+    auto response = get("/api/state");
+    auto *root = cJSON_ParseWithOpts(response.response.c_str(), nullptr, true);
+    const auto *packs = field(root, "batteries");
+    const auto *jobs = field(root, "operations");
+    const auto *devices = field(root, "discovered");
+    assert(cJSON_GetArraySize(packs) == 10 && cJSON_GetArraySize(jobs) == 24 && cJSON_GetArraySize(devices) == 32);
+    for (int i = 0; i < 10; ++i) {
+        const auto *pack = cJSON_GetArrayItem(packs, i);
+        assert(field(pack, "name")->valuestring == std::string(48, '"'));
+        assert(field(pack, "app_suffix")->valuestring == std::string(16, '\\'));
+        assert(cJSON_IsTrue(field(pack, "has_sample")) && cJSON_IsTrue(field(pack, "stale")));
+        assert(field(pack, "soc_pct")->valueint == 73 && cJSON_IsNull(field(pack, "estimate_hours")));
+        assert(!std::strcmp(field(pack, "last_error")->valuestring, "response_timeout_or_disconnect"));
+    }
+    for (int i = 0; i < 24; ++i) {
+        const auto *job = cJSON_GetArrayItem(jobs, i);
+        assert(field(job, "attempts")->valueint == 2);
+        assert(!std::strcmp(field(job, "retry_error")->valuestring, "connect_failed"));
+        assert(!std::strcmp(field(job, "state")->valuestring, "error"));
+    }
+    for (int i = 0; i < 32; ++i) {
+        const auto *device = cJSON_GetArrayItem(devices, i);
+        assert(field(device, "name")->valuestring == std::string(39, '\\'));
+        assert(bool(cJSON_IsTrue(field(device, "registered"))) == (i < 10));
+    }
+    cJSON_Delete(root);
+    JsonResponse serial;
+    monitor_service::snapshot(serial, true);
+    std::string text;
+    for (auto *p = serial.first(); p; p = p->next) text.append(p->data, p->used);
+    root = cJSON_ParseWithOpts(text.c_str(), nullptr, true);
+    assert(!cJSON_HasObjectItem(root, "operations") && !cJSON_HasObjectItem(root, "discovered"));
+    const auto *last = cJSON_GetArrayItem(field(root, "batteries"), 9);
+    assert(field(last, "index")->valueint == 9);
+    assert(!cJSON_HasObjectItem(last, "name") && !cJSON_HasObjectItem(last, "id"));
+    cJSON_Delete(root);
+}
+
+void check_refresh() {
+    // An empty POST allocates its body first, then reserves the acknowledgement.
+    const auto failed = request_api("/api/refresh", HTTP_POST, 2);
+    assert(failed.status == "503 Service Unavailable");
+    auto &store = monitor_service::store;
+    for (const auto &entry : store.config.entries) assert(!store.pending(entry.address));
+    const auto accepted = request_api("/api/refresh", HTTP_POST, 0);
+    assert(accepted.status == "202 Accepted");
+    auto *root = cJSON_ParseWithOpts(accepted.response.c_str(), nullptr, true);
+    assert(cJSON_GetArraySize(field(root, "operations")) == 10);
+    cJSON_Delete(root);
+    for (const auto &entry : store.config.entries) assert(store.pending(entry.address));
+}
+
+void mixed_checks() {
+    // Advance a virtual clock in one-second steps. Run real scheduling, retries,
+    // callbacks and HTTP polling with three unavailable packs, then recover.
+    auto &store = monitor_service::store;
+    const auto start = now;
+    const auto last_good = store.cache;
+    const unsigned saved_writes = writes;
+    unsigned attempts = 0, failures = 0, polls = 0;
+    constexpr int hour = 3600;
+    for (int second = 0; second < 72 * hour; ++second) {
+        now = start + second * 1000;
+        monitor_service::poll();
+        if (second % 60 == 0) {
+            ++polls;
+            const auto state_response = get("/api/state");
+            assert(state_response.status == "200 OK" && costs.peak <= 24 * 1024);
+            auto *root = cJSON_ParseWithOpts(state_response.response.c_str(), nullptr, true);
+            assert(bool(cJSON_IsTrue(field(root, "ble_busy"))) == busy);
+            assert(cJSON_GetArraySize(field(root, "operations")) == 24);
+            const auto *packs = field(root, "batteries");
+            assert(cJSON_GetArraySize(packs) == 10);
+            for (int i = 0; i < 10; ++i) {
+                const auto *pack = cJSON_GetArrayItem(packs, i);
+                assert(cJSON_IsTrue(field(pack, "has_sample")));
+                if (second < 600) continue;
+                const bool outage = i < 3 && second < 71 * hour;
+                if (outage) {
+                    assert(!std::strcmp(field(pack, "last_error")->valuestring, "connect_failed"));
+                    assert(cJSON_IsTrue(field(pack, "stale")) && cJSON_IsNull(field(pack, "estimate_hours")));
+                    assert(field(pack, "soc_pct")->valueint == 73);
+                    assert(field(pack, "age_ms")->valuedouble == now - last_good[i].sampled_ms);
+                } else if (second >= 71 * hour + 600 || i >= 3) {
+                    assert(!std::strcmp(field(pack, "last_check_result")->valuestring, "ok"));
+                    assert(field(pack, "soc_pct")->valueint == 65);
+                    assert(cJSON_IsNumber(field(pack, "estimate_hours")));
+                }
+            }
+            cJSON_Delete(root);
+        }
+        if (!busy) continue;
+        ++attempts;
+        const auto running = std::find_if(store.jobs.begin(), store.jobs.end(),
+            [](const auto &job) { return job.state == monitor::State::Running; });
+        assert(running != store.jobs.end());
+        const int index = store.find(running->entry.address);
+        assert(index >= 0);
+        auto result = good();
+        result.sample.soc_pct = 65;
+        if (index < 3 && second < 71 * hour) {
+            result.has_sample = false;
+            result.error = "connect_failed";
+            if (running->attempts == 2) ++failures;
+        }
+        busy = false;
+        callback(result, callback_context);
+    }
+    assert(writes == saved_writes && failures > 2400);
+    for (const auto &sample : store.cache) assert(sample.valid && !*sample.error);
+    std::printf("HTTP virtual 72h polls=%u attempts=%u terminal_failures=%u\n", polls, attempts, failures);
+}
+}
+int main() {
+    assert(web_server::initialize());
+    assert(monitor_service::initialize());
+    measure("/api/state");
+    assert(resource_metrics::state_build_us.value == 0);
+    fill();
+    check_full();
+    measure("/api/state");
+    const auto state_blocks = costs.calls;
+    check_failures("/api/state");
+    assert(resource_metrics::state_failures == state_blocks);
+    measure("/api/batteries/020000000001-0");
+    check_failures("/api/batteries/020000000001-0");
+    assert(resource_metrics::state_failures == state_blocks);
+    assert(get("/api/batteries/missing").status == "404 Not Found");
+    check_refresh();
+    mixed_checks();
+    std::puts("PASS HTTP resources: 10 batteries, 24 operations, 32 candidates, OOM and send recovery");
+}

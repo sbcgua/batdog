@@ -169,18 +169,38 @@ try {
   assert(value.batteries.filter(b => b.last_check_result === 'ok').length === 3);
   assert.deepEqual(await request('/api/refresh', {only_stale: true}, 202), {operations: []});
   checks.push('periodic scheduling without page polling, interval/Off validation, shared manual reads, cancelled queued work, no catch-up, failed-read retention');
-  await close(); await start({failRefresh: true});
+  await close();
+  clockMs = 0;
+  await start({clock: () => clockMs, failRefresh: true});
+  await request('/api/settings', {interval_minutes: 0}, 202);
   value = (await complete((await request('/api/scan', {}, 202)).operation)).value;
   const load = value.discovered.find(device => device.name === 'Demo Load');
   await complete((await request('/api/register', registration(load, value.scan_generation), 202)).operation);
-  const pack = (await state()).batteries[0], previousAge = pack.age_ms;
-  const failed = await complete((await request(`/api/batteries/${pack.id}/refresh`, {}, 202)).operation);
-  assert.equal(failed.job.state, 'error');
-  assert.equal(failed.value.batteries[0].soc_pct, 80);
-  assert(failed.value.batteries[0].stale && failed.value.batteries[0].last_error);
-  assert.equal(failed.value.batteries[0].estimate_hours, null);
-  assert(failed.value.batteries[0].age_ms >= previousAge + 30);
-  checks.push('opt-in failed refresh retains last good sample and exposes error/stale');
+  const packPath = '/api/batteries/' + (await state()).batteries[0].id;
+  const initial = await request(packPath);
+  // Advance the simulated clock past chart expiry without issuing catch-up reads.
+  for (const [index, minute] of [1, 2, 3, 72 * 60].entries()) {
+    clockMs = minute * 60000;
+    const failed = await complete((await request(packPath + '/refresh', {}, 202)).operation);
+    assert.equal(failed.job.state, 'error');
+    assert.equal(failed.job.error, 'response_timeout_or_disconnect');
+    const detail = await request(packPath);
+    for (const reading of [failed.value.batteries[0], detail]) {
+      assert(reading.has_sample && reading.stale && !reading.pending);
+      assert.equal(reading.last_check_result, 'error');
+      assert.equal(reading.last_error, failed.job.error);
+      assert.equal(reading.last_attempt_age_ms, 0);
+      assert.equal(reading.age_ms, clockMs);
+      for (const key of ['soc_pct', 'voltage_v', 'current_a']) assert.equal(reading[key], initial[key]);
+    }
+    assert.equal(failed.value.batteries[0].estimate_hours, null);
+    assert.deepEqual(detail.cells_v, initial.cells_v);
+    assert.equal(detail.analytics.estimate_hours, null);
+    assert.equal(detail.analytics.missed_checks, Math.min(index + 1, 3));
+    assert.equal(detail.analytics.discharge_paused, index + 1 >= 3);
+    assert.equal(detail.analytics.history.soc_hex, minute < 10 ? initial.analytics.history.soc_hex : 'ff'.repeat(144));
+  }
+  checks.push('repeated failures retain last good state and details through simulated chart expiry, pause discharge and hide estimates');
   await close();
   clockMs = 0;
   let telemetry = {current_a: -10, remaining_ah: 60, soc_pct: 60};

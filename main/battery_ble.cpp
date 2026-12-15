@@ -1,3 +1,4 @@
+#include "resource_metrics.hpp"
 #include "battery_ble.hpp"
 #include "redodo_protocol.hpp"
 
@@ -652,6 +653,7 @@ void worker(void *) {
         }
         busy = false;
         if (operation.callback) operation.callback(completion, operation.context);
+        resource_metrics::ble.sample();
     }
 }
 

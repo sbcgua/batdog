@@ -97,6 +97,24 @@ esp_err_t httpd_ssl_stop(httpd_handle_t) { return ESP_OK; }
 esp_err_t httpd_register_uri_handler(httpd_handle_t,const httpd_uri_t *) { return ESP_OK; }
 
 int main() {
+    char json[ota_service::kDiagnosticSize];
+    resource_metrics::http.value = 1024;
+    resource_metrics::https.value = 2345;
+    resource_metrics::main_task.value = 3210;
+    ota_service::diagnostic(json, sizeof(json));
+    assert(std::strstr(json, R"("http_stack_min":1024,"https_stack_min":2345,"ble_stack_min":null,"main_stack_min":3210,)"));
+    assert(std::strstr(json, R"("state_heap_min":null,"state_block_min":null,"state_build_max_us":null,"state_failures":0})"));
+    resource_metrics::state_built(false, 200);
+    resource_metrics::state_built(true, 150);
+    resource_metrics::state_built(true, 140);
+    resource_metrics::state_heap.minimum(14000);
+    resource_metrics::state_heap.minimum(23000);
+    resource_metrics::state_block.minimum(8192);
+    resource_metrics::ble.value = 0;
+    ota_service::diagnostic(json, sizeof(json));
+    assert(std::strstr(json, R"("ble_stack_min":0,)"));
+    assert(std::strstr(json, R"("state_heap_min":14000,"state_block_min":8192,"state_build_max_us":150,"state_failures":1})"));
+
     for(size_t chunk: {size_t(1),size_t(137),size_t(288),size_t(1024)}) {
         reset(); auto r=valid(); r.chunk=chunk; run(r);
         assert(r.status=="202 Accepted" && written==r.body && selected && reserved && !aborted);

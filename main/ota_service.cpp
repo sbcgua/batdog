@@ -1,3 +1,4 @@
+#include "resource_metrics.hpp"
 #include "ota_service.hpp"
 #include "ota_policy.hpp"
 #include "battery_ble.hpp"
@@ -115,6 +116,7 @@ bool authorized(httpd_req_t *r) {
     }
     failures = 0; auth_after = 0; return true;
 }
+constexpr size_t kDiagnosticSize = 768;
 void diagnostic(char *out, size_t size) {
     const auto *p = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
@@ -122,20 +124,28 @@ void diagnostic(char *out, size_t size) {
     uint8_t digest[32]{}; char hash[65];
     esp_partition_get_sha256(p, digest); hex(digest, 32, hash);
     const auto *app = esp_app_get_description();
+    char http[12], https[12], ble[12], main_task[12], heap[12], block[12], build[12];
     std::snprintf(out, size,
         "{\"firmware\":\"%s\",\"board\":\"ttgo-t8\",\"image_digest\":\"%s\",\"partition\":\"%s\","
         "\"boot_confirmed\":%s,\"configured\":%s,\"https_ready\":%s,\"restart_required\":%s,"
         "\"updating\":%s,\"reboot_pending\":%s,\"uptime_ms\":%" PRId64 ",\"heap_free\":%" PRIu32 ","
-        "\"heap_min\":%" PRIu32 ",\"largest_free_block\":%u,\"reset_reason\":%d}",
+        "\"heap_min\":%" PRIu32 ",\"largest_free_block\":%u,\"reset_reason\":%d,"
+        "\"http_stack_min\":%s,\"https_stack_min\":%s,\"ble_stack_min\":%s,\"main_stack_min\":%s,"
+        "\"state_heap_min\":%s,\"state_block_min\":%s,\"state_build_max_us\":%s,\"state_failures\":%u}",
         app->version, hash, p->label, state == ESP_OTA_IMG_VALID ? "true" : "false",
         configured ? "true" : "false", server ? "true" : "false", restart_required ? "true" : "false",
         updating ? "true" : "false", reboot_at ? "true" : "false", esp_timer_get_time() / 1000,
         esp_get_free_heap_size(), esp_get_minimum_free_heap_size(),
-        unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)), int(esp_reset_reason()));
+        unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)), int(esp_reset_reason()),
+        resource_metrics::http.format(http), resource_metrics::https.format(https),
+        resource_metrics::ble.format(ble), resource_metrics::main_task.format(main_task),
+        resource_metrics::state_heap.format(heap), resource_metrics::state_block.format(block),
+        resource_metrics::state_build_us.format(build), resource_metrics::state_failures.load());
 }
 esp_err_t status_handler(httpd_req_t *r) {
     if (!authorized(r)) return ESP_FAIL;
-    char json[640]; diagnostic(json, sizeof(json));
+    resource_metrics::https.sample();
+    char json[kDiagnosticSize]; diagnostic(json, sizeof(json));
     return respond(r, "200 OK", json);
 }
 esp_err_t upload(httpd_req_t *r) {
@@ -279,7 +289,7 @@ void poll(bool services_initialized) {
 bool command(const char *line) {
     if (std::strncmp(line, "ota ", 4)) return false;
     if (std::strcmp(line, "ota status") == 0) {
-        char json[640]; diagnostic(json, sizeof(json)); std::printf("ota_status %s\n", json);
+        char json[kDiagnosticSize]; diagnostic(json, sizeof(json)); std::printf("ota_status %s\n", json);
     } else if (std::strcmp(line, "ota trust") == 0) {
         Identity saved{};
         if (storage(saved, false) == ESP_OK && ota_policy::identity(saved.data(), saved.size())) {

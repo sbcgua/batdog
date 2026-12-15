@@ -1,3 +1,4 @@
+#include "resource_metrics.hpp"
 #include "web_server.hpp"
 #include "monitor_service.hpp"
 #include <cstdio>
@@ -20,19 +21,28 @@ void headers(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(request, "Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
 }
-esp_err_t send_json(httpd_req_t *request, cJSON *json, const char *status = "200 OK") {
+esp_err_t send_json(httpd_req_t *request, const JsonResponse &json, const char *status = "200 OK") {
+    resource_metrics::http.sample();
     headers(request);
-    httpd_resp_set_status(request, status);
     httpd_resp_set_type(request, "application/json");
-    char *text = json ? cJSON_PrintUnformatted(json) : nullptr;
-    cJSON_Delete(json);
-    esp_err_t result;
-    if (text) { result = httpd_resp_send(request, text, HTTPD_RESP_USE_STRLEN); cJSON_free(text); }
-    else { httpd_resp_set_status(request, "503 Service Unavailable"); result = httpd_resp_sendstr(request, "{\"error\":\"out_of_memory\"}"); }
-    return result;
+    const auto *block = json.first();
+    if (!block) {
+        httpd_resp_set_status(request, "503 Service Unavailable");
+        return httpd_resp_sendstr(request, "{\"error\":\"out_of_memory\"}");
+    }
+    httpd_resp_set_status(request, status);
+    if (!block->next) return httpd_resp_send(request, block->data, block->used);
+    for (; block; block = block->next) {
+        const auto result = httpd_resp_send_chunk(request, block->data, block->used);
+        if (result != ESP_OK) return result;
+    }
+    return httpd_resp_send_chunk(request, nullptr, 0);
 }
 esp_err_t error(httpd_req_t *request, const char *message, const char *status, bool close = false) {
-    auto *json = cJSON_CreateObject(); cJSON_AddStringToObject(json, "error", message);
+    JsonResponse json;
+    json.object();
+    json.string("error", message);
+    json.end_object();
     if (close) httpd_resp_set_hdr(request, "Connection", "close");
     const esp_err_t sent = send_json(request, json, status);
     // A successfully delivered HTTP 4xx is not a failed handler. ESP_FAIL skips
@@ -83,11 +93,15 @@ esp_err_t asset(httpd_req_t *request) {
     return httpd_resp_sendstr(request, reinterpret_cast<const char *>(style_start));
 }
 esp_err_t api_get(httpd_req_t *request) {
-    if (std::strcmp(request->uri, "/api/state") == 0) return send_json(request, monitor_service::snapshot());
-    if (std::strncmp(request->uri, "/api/batteries/", 15) == 0) {
-        auto *json = monitor_service::detail(request->uri + 15);
-        return json ? send_json(request, json) : reject(request, "not_found", "404 Not Found");
+    JsonResponse json;
+    if (std::strcmp(request->uri, "/api/state") == 0) {
+        const int64_t start = esp_timer_get_time();
+        monitor_service::snapshot(json);
+        resource_metrics::state_built(json.first() != nullptr, esp_timer_get_time() - start);
+        return send_json(request, json);
     }
+    if (std::strncmp(request->uri, "/api/batteries/", 15) == 0 &&
+        monitor_service::detail(request->uri + 15, json)) return send_json(request, json);
     return reject(request, "not_found", "404 Not Found");
 }
 esp_err_t api_post(httpd_req_t *request) {
@@ -109,15 +123,15 @@ esp_err_t api_post(httpd_req_t *request) {
         return error(request, "invalid_json_string", "400 Bad Request");
     cJSON *body = received ? cJSON_ParseWithLengthOpts(buffer, received + 1, nullptr, true) : cJSON_CreateObject();
     if (!cJSON_IsObject(body)) { cJSON_Delete(body); return error(request, "invalid_json", "400 Bad Request"); }
-    cJSON *response = nullptr;
+    JsonResponse response;
     const char *failure = monitor_service::action(request->uri, body, response);
     cJSON_Delete(body);
     if (failure) {
-        cJSON_Delete(response);
+        if (!std::strcmp(failure, "out_of_memory")) return send_json(request, response);
+        response.clear();
         const char *status = std::strcmp(failure, "not_found") == 0 ? "404 Not Found" :
             std::strncmp(failure, "invalid_", 8) == 0 ? "400 Bad Request" :
-            (std::strstr(failure, "storage") || std::strstr(failure, "unavailable") ||
-             std::strcmp(failure, "out_of_memory") == 0) ? "503 Service Unavailable" : "409 Conflict";
+            (std::strstr(failure, "storage") || std::strstr(failure, "unavailable")) ? "503 Service Unavailable" : "409 Conflict";
         return error(request, failure, status);
     }
     return send_json(request, response, "202 Accepted");
