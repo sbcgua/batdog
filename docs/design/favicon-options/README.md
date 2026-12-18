@@ -11,6 +11,6 @@ Regenerate the selected icon from the repository root on Windows:
 ./tools/package-favicon.ps1
 ```
 
-The script uses the existing Windows System.Drawing assembly and requires no new package. To package A2 later, pass `-Source design/favicon-options/a2-angled-battery.png`. Keep the unmodified originals for future choices.
+The script uses the existing Windows System.Drawing assembly and requires no new package. To package A2 later, pass `-Source docs/design/favicon-options/a2-angled-battery.png`. Keep the unmodified originals for future choices.
 
 Open `index.html` for the enlarged and actual 16/32px light/dark comparison. The exact original built-in imagegen prompts are in `PROMPTS.md`.

@@ -259,9 +259,9 @@ dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6
 dt { color: var(--muted); }
 dt, dd { overflow-wrap: anywhere; }
 dd { margin: 0; }
-.detail-current.charging { color: var(--charging-text); }
-.detail-current.discharging { color: var(--danger); }
-body.offline .detail-current { color: inherit; }
+#detail dd.charging { color: var(--charging-text); }
+#detail dd.discharging { color: var(--danger); }
+body.offline #detail dd { color: inherit; }
 
 @media (min-width: 700px) {
   header, main, footer { padding-inline: 18px; }

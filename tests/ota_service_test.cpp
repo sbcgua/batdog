@@ -9,7 +9,7 @@ namespace {
 struct Request { std::map<std::string,std::string> headers; std::vector<uint8_t> body; size_t offset=0, chunk=1024; int reads=0; std::string status; };
 int64_t clock_us=10000000;
 bool reserved=false, selected=false, aborted=false, confirmed=false, rolled_back=false;
-int begin_count=0, end_result=0, write_result=0;
+int begin_count=0, end_result=0, write_result=0, restarts=0;
 esp_ota_img_states_t boot_state=ESP_OTA_IMG_VALID;
 bool state_missing=false;
 bool synced=true, faulted=false;
@@ -26,6 +26,7 @@ void reset() {
     boot_state=ESP_OTA_IMG_VALID; state_missing=false; written.clear();
     ota_service::failures=0; ota_service::auth_after=0; ota_service::reboot_at=0;
     ota_service::updating=false; ota_service::restart_required=false;
+    restarts=0;
 }
 Request valid() {
     Request r; r.body.resize(1500); r.body[0]=0xe9; r.body[1]=6; r.body[23]=1;
@@ -62,7 +63,7 @@ uint32_t esp_get_free_heap_size() { return 90000; }
 uint32_t esp_get_minimum_free_heap_size() { return 80000; }
 size_t heap_caps_get_largest_free_block(int) { return 60000; }
 int esp_reset_reason() { return 1; }
-void esp_restart() {}
+void esp_restart() { ++restarts; }
 const esp_app_desc_t *esp_app_get_description() { static esp_app_desc_t d{"0.4.0"}; return &d; }
 const esp_partition_t *esp_ota_get_running_partition() { return &current; }
 const esp_partition_t *esp_ota_get_next_update_partition(const void *) { return &next; }
@@ -96,7 +97,42 @@ esp_err_t httpd_ssl_start(httpd_handle_t *p,httpd_ssl_config_t *) { *p=reinterpr
 esp_err_t httpd_ssl_stop(httpd_handle_t) { return ESP_OK; }
 esp_err_t httpd_register_uri_handler(httpd_handle_t,const httpd_uri_t *) { return ESP_OK; }
 
+void test_dashboard_restart() {
+    reset();
+    boot_state=ESP_OTA_IMG_PENDING_VERIFY;
+    assert(!std::strcmp(ota_service::request_restart(), "boot_unconfirmed"));
+    assert(!reserved && !ota_service::maintenance());
+    reset();
+    state_read_failed=true;
+    assert(!std::strcmp(ota_service::request_restart(), "boot_unconfirmed"));
+    assert(!reserved && !ota_service::maintenance());
+    reset();
+    reserved=true;
+    assert(!std::strcmp(ota_service::request_restart(), "ble_busy"));
+    assert(reserved && !ota_service::maintenance());
+    ota_service::updating=true;
+    assert(!std::strcmp(ota_service::request_restart(), "restart_pending"));
+    assert(!ota_service::reboot_at && reserved);
+
+    reset();
+    faulted=true; // Idle but cleanup could not be confirmed.
+    assert(!ota_service::request_restart());
+    assert(reserved && ota_service::maintenance() && !ota_service::updating);
+    clock_us+=999999;
+    ota_service::poll(true);
+    assert(!restarts);
+    assert(!std::strcmp(ota_service::request_restart(), "restart_pending"));
+    auto r=valid();
+    run(r);
+    assert(r.status=="409 Conflict" && !r.reads && !begin_count && reserved);
+    ++clock_us;
+    ota_service::poll(true);
+    assert(restarts==1 && !selected && !rolled_back);
+    reset();
+}
+
 int main() {
+    test_dashboard_restart();
     char json[ota_service::kDiagnosticSize];
     resource_metrics::http.value = 1024;
     resource_metrics::https.value = 2345;
@@ -118,6 +154,7 @@ int main() {
     for(size_t chunk: {size_t(1),size_t(137),size_t(288),size_t(1024)}) {
         reset(); auto r=valid(); r.chunk=chunk; run(r);
         assert(r.status=="202 Accepted" && written==r.body && selected && reserved && !aborted);
+        assert(!std::strcmp(ota_service::request_restart(), "restart_pending"));
     }
     reset(); auto r=valid(); r.headers.erase("Authorization"); run(r);
     assert(r.status=="401 Unauthorized" && !r.reads && !begin_count);

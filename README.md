@@ -1,6 +1,6 @@
 # Batdog
 
-<img align="right" src="design/favicon-options/b1-winged-puppy.png" width="104" alt="">
+<img align="right" src="docs/design/favicon-options/b1-winged-puppy.png" width="104" alt="">
 
 Check your Redodo batteries from a phone or laptop. Batdog reads each pack over Bluetooth and serves a dashboard on your home Wi-Fi. It runs on a TTGO T8 (ESP32) and keeps checking your batteries even when the browser is closed.
 
@@ -24,7 +24,7 @@ Batdog was developed for Redodo 12.8 V RG24 Bluetooth packs. It remembers up to 
 2. Open [batdog.local](http://batdog.local/) or the board’s IP address on the same network. The dashboard has no login, so use a trusted LAN.
 3. Disconnect the Redodo app from the pack, choose **+ Add**, and give the battery a name. Batdog checks the reading before saving it.
 
-Checks run every five minutes by default. Choose **Automatic checks** to change the interval or turn it off. **Refresh** requests a reading right away. If a check fails, the card keeps the last good reading and shows its age and the error.
+Checks run every five minutes by default. Open **Settings** to change the interval or turn automatic checks off. **Refresh** requests a reading right away. If a check fails, the card keeps the last good reading and shows its age and the error.
 
 ## Guides
 

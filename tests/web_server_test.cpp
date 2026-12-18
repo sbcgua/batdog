@@ -1,6 +1,7 @@
 // Exercise the actual firmware handlers with SDK I/O seams and real cJSON.
 // These assertions verify request consumption/lifecycle, not physical TCP timing.
 #include "http_fixture.hpp"
+#include <cstdlib>
 int actions = 0;
 int64_t esp_timer_get_time() { return clock_us; }
 namespace monitor_service {
@@ -22,8 +23,49 @@ void assert_status(const Request &value, const char *expected) {
     assert(value.status.substr(0, 3) == expected);
     auto *parsed = cJSON_Parse(value.response.c_str()); assert(parsed); cJSON_Delete(parsed);
 }
+void test_restart() {
+    auto restart = [](Request &r, const char *status, httpd_method_t method = HTTP_POST) {
+        httpd_req_t request{"/api/restart", r.body.size(), &r};
+        assert(get_handler(method)(&request) == ESP_OK);
+        assert_status(r, status);
+    };
+    Request valid;
+    valid.body = R"({"confirm":true})";
+    Request missing = valid;
+    missing.headers.erase("X-Batdog-Request");
+    restart(missing, "403");
+    Request wrong = valid;
+    wrong.headers["Content-Type"] = "text/plain";
+    restart(wrong, "415");
+    Request get;
+    restart(get, "404", HTTP_GET);
+    for (const auto *body : {"", "{}", R"({"confirm":false})", R"({"confirm":"true"})",
+                             R"({"confirm":1})", R"({"confirm":true,"confirm":false})"}) {
+        Request invalid;
+        invalid.body = body;
+        restart(invalid, "400");
+        assert(invalid.response == R"({"error":"invalid_confirmation"})");
+    }
+    Request no_memory = valid;
+    cJSON_Hooks hooks{[](size_t size) -> void * {
+        return size == sizeof(JsonResponse::Block) ? nullptr : std::malloc(size);
+    }, std::free};
+    cJSON_InitHooks(&hooks);
+    restart(no_memory, "503");
+    cJSON_InitHooks(nullptr);
+    assert(ota_service::restart_requests == 0);
+    ota_service::restart_error = "ble_busy";
+    Request busy = valid;
+    restart(busy, "409");
+    assert(busy.response == R"({"error":"ble_busy"})");
+    ota_service::restart_error = nullptr;
+    restart(valid, "202");
+    assert(valid.response == R"({"rebooting":true})");
+    assert(ota_service::restart_requests == 2 && actions == 0);
+}
 int main() {
     assert(web_server::initialize()); assert(get_handler(HTTP_POST));
+    test_restart();
     Request favicon;
     httpd_req_t icon_request{"/favicon.ico", 0, &favicon};
     Handler icon_handler = nullptr;

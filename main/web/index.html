@@ -15,10 +15,11 @@
 <section id="batteries" class="grid" aria-label="Registered batteries"></section>
 <section id="discovery" hidden><div class="section-head"><h2>Nearby batteries</h2><button id="scan">Scan again</button><button id="hide-discovery" class="quiet">Close</button></div><p>Close Redodo and disconnect its Bluetooth connection before reading a battery. Registration checks telemetry before saving.</p><div id="scan-status" role="status"></div><div id="candidates" class="grid"></div></section>
 <p id="message" class="error" role="status"></p>
-<details id="monitoring"><summary>Automatic checks <span id="monitoring-summary"></span></summary>
-  <form id="monitoring-form"><label for="interval">Check batteries</label><select id="interval" disabled></select><button id="save-interval" type="submit" disabled>Save</button></form>
+<details id="monitoring"><summary>Settings <span id="monitoring-summary"></span></summary>
+  <form id="monitoring-form"><label for="interval">Automatic checks</label><select id="interval" disabled></select><button id="save-interval" type="submit" disabled>Save</button></form>
   <p class="muted">Checks run on the monitor even with this page closed. Off stops scheduled checks; an active read finishes. Refresh is always available.</p>
   <p id="monitoring-message" role="status"></p>
+  <div class="actions"><button id="restart" type="button" class="quiet danger" disabled>Restart device</button><span id="restart-message" class="muted" role="status"></span></div>
 </details>
 <details id="activity"><summary>Recent activity <span id="activity-status" role="status"></span></summary><ol id="jobs"></ol></details>
 </main>

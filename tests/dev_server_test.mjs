@@ -98,6 +98,7 @@ try {
   assert.equal(refresh.operations.length, 4);
   assert.deepEqual(await request('/api/refresh', {}, 202), refresh);
   assert.equal((await state()).operations.filter(job => job.state === 'running').length, 1);
+  assert.equal((await request('/api/restart', {confirm: true}, 409)).error, 'ble_busy');
   await request(`/api/batteries/${id}/remove`, {}, 409);
   await complete(refresh.operations.at(-1));
   await request(`/api/batteries/${id}/rename`, {name: 'Renamed', app_suffix: '123'}, 202);
@@ -169,6 +170,34 @@ try {
   assert(value.batteries.filter(b => b.last_check_result === 'ok').length === 3);
   assert.deepEqual(await request('/api/refresh', {only_stale: true}, 202), {operations: []});
   checks.push('periodic scheduling without page polling, interval/Off validation, shared manual reads, cancelled queued work, no catch-up, failed-read retention');
+  for (const body of [{}, {confirm: false}, {confirm: 1}, {confirm: 'true'}, {confirm: true, extra: 1}]) {
+    assert.equal((await request('/api/restart', body, 400)).error, 'invalid_confirmation');
+  }
+  await request('/api/restart', {confirm: true}, 403, {headers: {'Content-Type': 'application/json'}});
+  assert((await state()).batteries.every(b => b.has_sample), 'Rejected restart leaves history intact');
+  assert.deepEqual(await request('/api/restart', {confirm: true}, 202), {rebooting: true});
+  const rebooted = await state();
+  assert.equal(rebooted.uptime_ms, 0);
+  assert.deepEqual(rebooted.monitoring, value.monitoring);
+  assert.equal(rebooted.scan_generation, 0);
+  assert.deepEqual(rebooted.discovered, []);
+  assert.deepEqual(rebooted.operations, []);
+  const identities = fleet => fleet.batteries.map(b => [b.id, b.name, b.app_suffix]);
+  assert.deepEqual(identities(rebooted), identities(value));
+  assert(rebooted.batteries.every(b => !b.has_sample && b.last_check_result === 'never' && !b.last_error &&
+    b.soc_pct === null && b.age_ms === null && b.last_attempt_age_ms === null && b.next_check_in_ms === 5000));
+  const emptyPack = await request('/api/batteries/' + failure.id);
+  assert.equal(emptyPack.analytics.minimum_soc_pct, null);
+  assert.equal(emptyPack.analytics.history.soc_hex, 'ff'.repeat(144));
+  assert(!Object.hasOwn(emptyPack, 'cells_v'));
+  clockMs += 5000;
+  await delay(150);
+  const resumedJobs = (await state()).operations;
+  assert.equal(resumedJobs.length, 4);
+  const resumedFleet = (await complete(resumedJobs.at(-1).id)).value;
+  assert.equal(resumedFleet.batteries.filter(b => b.has_sample).length, 3);
+  assert.equal(resumedFleet.batteries.find(b => b.id === failure.id).last_check_result, 'error');
+  checks.push('confirmed restart clears readings and history, preserves saved settings and batteries, and resumes scheduling');
   await close();
   clockMs = 0;
   await start({clock: () => clockMs, failRefresh: true});
@@ -231,6 +260,11 @@ try {
   assert.equal(expired.estimate_hours, null); assert.equal(expired.minimum_soc_pct, 60);
   assert.equal(expired.history.soc_hex, 'ff'.repeat(144));
   checks.push('analytics API: immediate estimates, three-read smoothing, idle-included duration, direction reset, stale/history expiry and lifetime minimum');
+  await request('/api/restart', {confirm: true}, 202);
+  assert.equal((await state()).batteries[0].next_check_in_ms, null);
+  const afterOffRestart = await request('/api/refresh', {only_stale: true}, 202);
+  assert.equal(afterOffRestart.operations.length, 1);
+  assert((await complete(afterOffRestart.operations[0])).value.batteries[0].has_sample);
   const port = server.address().port;
   await close();
   const startChild = async () => {

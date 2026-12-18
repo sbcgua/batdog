@@ -2,6 +2,7 @@
 #include "esp_http_server.h"
 #include "web_server.hpp"
 #include "monitor_service.hpp"
+#include "ota_service.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -31,6 +32,11 @@ struct Request {
 };
 std::vector<httpd_uri_t> routes;
 int64_t clock_us = 0;
+namespace ota_service {
+int restart_requests = 0;
+const char *restart_error = nullptr;
+const char *request_restart() { ++restart_requests; return restart_error; }
+}
 Request &state(httpd_req_t *request) { return *static_cast<Request *>(request->test_context); }
 esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *key, const char *value) { state(r).response_headers[key] = value; return ESP_OK; }
 esp_err_t httpd_resp_set_status(httpd_req_t *r, const char *status) { state(r).status = status; return ESP_OK; }

@@ -148,10 +148,14 @@ esp_err_t status_handler(httpd_req_t *r) {
     char json[kDiagnosticSize]; diagnostic(json, sizeof(json));
     return respond(r, "200 OK", json);
 }
+bool boot_confirmed() {
+    esp_ota_img_states_t current_state = ESP_OTA_IMG_UNDEFINED;
+    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &current_state) == ESP_OK &&
+           current_state == ESP_OTA_IMG_VALID;
+}
 esp_err_t upload(httpd_req_t *r) {
     if (!authorized(r)) return ESP_FAIL;
-    esp_ota_img_states_t current_state = ESP_OTA_IMG_UNDEFINED;
-    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &current_state) != ESP_OK || current_state != ESP_OTA_IMG_VALID)
+    if (!boot_confirmed())
         return respond(r, "409 Conflict", "{\"error\":\"boot_unconfirmed\"}", true);
     if (updating || reboot_at || restart_required) return respond(r, "409 Conflict", "{\"error\":\"restart_pending\"}", true);
     if (r->content_len < ota_policy::kPrefixSize + 32 || r->content_len > ota_policy::kSlotSize)
@@ -237,6 +241,16 @@ bool initialize() {
     configured = true; available = start_server(); return available;
 }
 bool maintenance() { return updating || reboot_at; }
+const char *request_restart() {
+    if (maintenance()) return "restart_pending";
+    if (!boot_confirmed()) return "boot_unconfirmed";
+    // This atomic reservation excludes both active BLE work and an upload
+    // racing the checks above. Keep it until reboot, even if the client leaves.
+    if (!battery_ble::reserve_maintenance()) return "ble_busy";
+    reboot_at = esp_timer_get_time() + 1'000'000;
+    ESP_LOGI(kTag, "Software restart requested through dashboard");
+    return nullptr;
+}
 void poll(bool services_initialized) {
     const int64_t now = esp_timer_get_time();
     if (setup_deadline && now >= setup_deadline) clear_setup();

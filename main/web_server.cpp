@@ -1,6 +1,7 @@
 #include "resource_metrics.hpp"
 #include "web_server.hpp"
 #include "monitor_service.hpp"
+#include "ota_service.hpp"
 #include <cstdio>
 #include <cstring>
 #include "esp_http_server.h"
@@ -104,6 +105,15 @@ esp_err_t api_get(httpd_req_t *request) {
         monitor_service::detail(request->uri + 15, json)) return send_json(request, json);
     return reject(request, "not_found", "404 Not Found");
 }
+const char *restart(const cJSON *body, JsonResponse &response) {
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "confirm")) || body->child->next)
+        return "invalid_confirmation";
+    response.object();
+    response.boolean("rebooting", true);
+    response.end_object();
+    if (!response.first()) return "out_of_memory";
+    return ota_service::request_restart();
+}
 esp_err_t api_post(httpd_req_t *request) {
     // No CORS support. This custom header prevents cross-origin form submissions
     // from mutating a trusted-LAN monitor; it is not an authentication password.
@@ -124,7 +134,8 @@ esp_err_t api_post(httpd_req_t *request) {
     cJSON *body = received ? cJSON_ParseWithLengthOpts(buffer, received + 1, nullptr, true) : cJSON_CreateObject();
     if (!cJSON_IsObject(body)) { cJSON_Delete(body); return error(request, "invalid_json", "400 Bad Request"); }
     JsonResponse response;
-    const char *failure = monitor_service::action(request->uri, body, response);
+    const char *failure = std::strcmp(request->uri, "/api/restart") == 0
+        ? restart(body, response) : monitor_service::action(request->uri, body, response);
     cJSON_Delete(body);
     if (failure) {
         if (!std::strcmp(failure, "out_of_memory")) return send_json(request, response);

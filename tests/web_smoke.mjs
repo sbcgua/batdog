@@ -77,6 +77,13 @@ const server = http.createServer(async (req, res) => {
     if (req.headers['x-batdog-request'] !== '1') return send({error: 'missing_header'}, 403);
     let raw = ''; for await (const part of req) raw += part;
     const body = JSON.parse(raw || '{}'); requests.push({path: url.pathname, body});
+    if (url.pathname === '/api/restart') {
+      assert.deepEqual(body, {confirm: true});
+      if (fixture.ble_busy) return send({error: 'ble_busy'}, 409);
+      fixture.ble_faulted = false;
+      fixture.uptime_ms = 0;
+      return send({rebooting: true}, 202);
+    }
     if (url.pathname === '/api/settings') {
       assert(Number.isInteger(body.interval_minutes) && body.interval_minutes >= 0 && body.interval_minutes <= 60);
       fixture.monitoring = {enabled: body.interval_minutes > 0, interval_minutes: body.interval_minutes};
@@ -174,6 +181,7 @@ try {
     for (const scheme of ['light', 'dark']) {
       await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
       const rgb = await evaluate("getComputedStyle(document.querySelector('.detail-current')).color.match(/\\d+/g).map(Number)");
+      assert(await evaluate("getComputedStyle(document.querySelector('#analytics-values .detail-power')).color === getComputedStyle(document.querySelector('.detail-current')).color"), `${direction} power color in ${scheme} mode`);
       assert(direction === 'charging' ? rgb[1] > rgb[0] && rgb[1] > rgb[2] : rgb[0] > rgb[1] && rgb[0] > rgb[2], `${direction} current color in ${scheme} mode`);
     }
     await cdp('Emulation.setEmulatedMedia', {features: []});
@@ -186,6 +194,21 @@ try {
   assert(await evaluate("document.querySelector('link[rel=icon]').getAttribute('href') === '/favicon.ico'"));
   assert(await evaluate("(async () => { const icon = new Image(); icon.src = '/favicon.ico'; await icon.decode(); return [16, 32, 48].includes(icon.naturalWidth) && icon.naturalWidth === icon.naturalHeight; })()"), 'Browser decodes the packaged B1 favicon');
   assert(await evaluate("document.getElementById('batteries').textContent.includes('No batteries saved')"));
+  assert(await evaluate("document.querySelector('#monitoring summary').textContent.startsWith('Settings')"));
+  await evaluate("document.getElementById('monitoring').open = true; globalThis.confirm = text => { globalThis.promptText = text; return false; }; document.getElementById('restart').click()");
+  assert.match(await evaluate('globalThis.promptText'), /clears readings and history.*Saved batteries and settings are kept/);
+  assert.equal(requests.length, 0, 'Cancelling a restart has no side effects');
+  fixture.ble_busy = true;
+  await evaluate("globalThis.confirm = () => true; document.getElementById('restart').click()");
+  await waitFor("document.getElementById('restart-message').textContent.includes('Bluetooth is busy') && !document.getElementById('restart').disabled");
+  fixture.ble_busy = false;
+  fixture.ble_faulted = true;
+  await evaluate('load()');
+  assert(await evaluate("!document.getElementById('restart').disabled && document.getElementById('message').textContent.includes('cleanup')"));
+  await evaluate("document.getElementById('restart').click(); document.getElementById('restart').click()");
+  await waitFor("document.getElementById('restart-message').textContent.includes('Restart accepted') && document.getElementById('restart').disabled");
+  await waitFor("document.getElementById('restart-message').textContent.includes('Monitor online') && !document.getElementById('restart').disabled");
+  assert.equal(requests.filter(request => request.path === '/api/restart').length, 2, 'Only the busy attempt and confirmed restart sent requests');
 
   setFleet(5); await reload(5);
   assert.equal(await evaluate("document.querySelectorAll('#batteries img').length"), 0, 'Remote names must be text, never HTML');
@@ -240,7 +263,8 @@ try {
   assert(hitCard, 'Tapping the SOC opens details through the card button');
   await waitFor("document.getElementById('attributes').textContent.includes('Cell voltages')");
   assert(await evaluate("document.getElementById('attributes').textContent.includes('Health (raw)')"));
-  assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '+19.7 W');
+  assert.equal(await evaluate("document.querySelector('#analytics-values .detail-power').textContent"), '+19.7 W');
+  assert(await evaluate("!document.getElementById('attributes').textContent.includes('Power')"));
   assert(await evaluate("document.querySelector('.detail-current').classList.contains('charging')"));
   await checkCurrentColor('charging');
   await evaluate("document.getElementById('discharge-session-info').focus()");
@@ -379,32 +403,37 @@ try {
   fixture.batteries[2].current_a = -0.001;
   await evaluate('loadDetail(detailId)');
   assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '0.0 W', 'Power does not display negative zero');
+  assert(await evaluate("document.querySelector('.detail-power').className === 'detail-power'"), 'Rounded zero power is neutral');
   await evaluate("document.getElementById('detail-close').click()");
   await evaluate("document.querySelectorAll('#batteries .name')[3].click()");
   await waitFor("document.getElementById('analytics-values').textContent.includes('Lowest SOC')");
-  assert(await evaluate("document.getElementById('analytics-values').querySelector('dd').textContent === '—'"));
+  assert(await evaluate("document.getElementById('analytics-values').textContent.includes('Lowest SOC since restart—')"));
   assert(await evaluate("document.getElementById('soc-chart').getAttribute('aria-label').includes('0 ten-minute slots')"));
   assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), 'Unknown');
+  assert(await evaluate("document.querySelector('.detail-power').className === 'detail-power'"), 'Unknown power is neutral');
   fixture.batteries[4].current_a = 2; fixture.batteries[4].activity = 'Charging';
   await evaluate("document.getElementById('detail-close').click(); document.querySelectorAll('#batteries .name')[4].click()");
   await waitFor("document.getElementById('detail-status').textContent.includes('Last read failed')");
   assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Failed sample has no ETA');
   assert(await evaluate("document.querySelector('.detail-current').className === 'detail-current'"), 'Stale current is neutral');
+  assert(await evaluate("document.querySelector('.detail-power').className === 'detail-power'"), 'Stale power is neutral');
   await evaluate("document.getElementById('detail-close').click(); document.querySelectorAll('#batteries .name')[1].click()");
   await waitFor("document.getElementById('analytics-values').textContent.includes('Time to empty12.3 h')");
   assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '-31.4 W');
   assert(await evaluate("document.querySelector('.detail-current').classList.contains('discharging')"));
   await checkCurrentColor('discharging');
-  await evaluate("setConnection(false, 'Fixture offline')");
+  await evaluate("setConnection(false, 'Fixture offline'); renderMonitoring()");
+  assert(await evaluate("document.getElementById('restart').disabled"), 'Restart disabled while offline');
   assert(await evaluate("document.getElementById('analytics-values').lastElementChild.textContent === '—'"), 'Offline details hide old ETA');
   assert(await evaluate("document.querySelector('#monitor-status summary').textContent.trim() === ''"), 'Offline header has only the circle');
   assert(await evaluate("document.querySelector('#monitor-status summary').title === 'Fixture offline'"), 'Offline tooltip is preserved');
   assert(await evaluate("[...document.querySelectorAll('.card-estimate')].every(e => getComputedStyle(e).display === 'none')"), 'Offline cards hide cached ETAs');
   assert(await evaluate("getComputedStyle(document.querySelector('.detail-current')).color === getComputedStyle(document.getElementById('attributes')).color"), 'Offline current is neutral');
+  assert(await evaluate("getComputedStyle(document.querySelector('.detail-power')).color === getComputedStyle(document.getElementById('attributes')).color"), 'Offline power is neutral');
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {passed: true, browser: 'Microsoft Edge headless', fixture_fleets: [0, 4, 5, 10],
     checks: ['cached/unknown/stale/error/activity display', 'retry, retained sample on failure and recovery across card and open details',
-      'distinct activity colors', 'untrusted names escaped', 'card tap and detail close',
+      'distinct activity colors', 'untrusted names escaped', 'card tap and detail close', 'restart confirmation, cancellation, BLE busy, duplicate suppression and recovery',
       'scan/add without layout shift', 'per-battery refresh/rename/remove', 'saved interval/Off controls, cached scheduled load and Off freshness request', 'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates', 'current/ETA cards without detail requests or voltage, circle-only offline state, focusable session help', 'signed power/zero/unknown and charging/discharging current colors in light/dark, neutral idle/stale/offline', 'mobile overflow', 'four batteries fit on phone and laptop'],
     requests: requests.map(request => request.path),
     screenshots: ['compact-4-1280.png', 'compact-4-390.png', 'compact-4-320.png', 'analytics-detail-1280.png', 'analytics-detail-390.png', 'analytics-detail-320.png', 'desktop-10.png', 'mobile-10.png']};

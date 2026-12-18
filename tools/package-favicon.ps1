@@ -1,5 +1,5 @@
 param(
-    [string]$Source = 'design/favicon-options/b1-winged-puppy.png',
+    [string]$Source = 'docs/design/favicon-options/b1-winged-puppy.png',
     [string]$Output = 'main/web/favicon.ico'
 )
 $ErrorActionPreference = 'Stop'

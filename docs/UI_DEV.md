@@ -12,9 +12,9 @@ node tools/dev_server.mjs
 
 1. Open [the local preview](http://127.0.0.1:8080/). The saved list starts empty.
 2. Choose **+ Add** to scan, then **Add** beside a battery. Choose a name and save. The card appears after a simulated read.
-3. Open a card to check the details, refresh, rename or remove it. Try **Automatic checks** to change the default five-minute interval or turn scheduling off.
+3. Open a card to check power and other details, refresh, rename or remove it. Under **Settings**, change the five-minute interval or turn automatic checks off.
 4. Edit files in `main/web/` and reload the browser to see changes. All tabs share one simulated device.
-5. Stop the server with **Ctrl+C**. Restarting clears registrations, names, settings, samples, history and jobs.
+5. Try **Settings → Restart device**. Confirming clears readings, history, jobs and scan results while keeping registrations and settings. Stopping Node with **Ctrl+C** clears everything.
 
 | Battery | Charge | Current | Activity |
 | --- | ---: | ---: | --- |
@@ -53,6 +53,7 @@ The server runs one job at a time, shares duplicate requests, and retains up to 
 | `POST /api/batteries/<id>/rename` | Update the name and optional suffix |
 | `POST /api/batteries/<id>/remove` | Remove a battery if it has no pending job |
 | `POST /api/settings` | Set `interval_minutes` to 1–60, or 0 for Off |
+| `POST /api/restart` | Send `{"confirm":true}` to simulate a restart. An active read or scan returns HTTP 409. |
 
 POST requests use `Content-Type: application/json` and `X-Batdog-Request: 1` with a maximum body of 512 bytes. Keep the simulator aligned with the [HTTP handlers](../main/web_server.cpp), [monitor service](../main/monitor_service.cpp) and [scheduling policy](../main/monitor_core.cpp). Treat battery names as text and preserve the distinction between zero and missing readings.
 
@@ -66,4 +67,4 @@ node tests/web_smoke.mjs
 - The [server tests](../tests/dev_server_test.mjs) exercise the simulator, API, CLI, scheduling and failure handling. Results go to `build/dev-server/result.json`.
 - The [browser tests](../tests/web_smoke.mjs) use a separate fixture server and headless Microsoft Edge on Windows. Set `BATDOG_EDGE_PATH` if Edge is installed elsewhere. Screenshots and results go to `build/web-tests/`.
 
-Check the narrow and desktop layouts, light and dark themes, touch controls, keyboard focus, stale readings and offline behavior. For favicon changes, see the [retained designs and packaging steps](../design/favicon-options/README.md). To ship a change, [build the firmware](DEVELOPMENT.md) and follow the [update guide](OTA.md).
+Check the narrow and desktop layouts, light and dark themes, touch controls, keyboard focus, stale readings and offline behavior. For favicon changes, see the [retained designs and packaging steps](design/favicon-options/README.md). To ship a change, [build the firmware](DEVELOPMENT.md) and follow the [update guide](OTA.md).

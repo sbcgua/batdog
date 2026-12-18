@@ -29,27 +29,32 @@ function label(value, limit, optional = false) {
 }
 
 export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRefresh = false, clock = () => performance.now(), readSample = sample => sample} = {}) {
-  const started = clock(), registry = new Map(), jobs = [];
+  const registry = new Map(), jobs = [];
+  let started = clock();
   let sequence = 0, scanGeneration = 0, discovered = false, workerTimer, closed = false;
   let intervalMinutes = 5, periodicJobs = [];
   const now = () => Math.floor(clock() - started);
   const freshness = () => intervalMinutes ? intervalMinutes * 60000 : 30000;
+  const nextCheck = entry => entry.attempted === null ? 5000 : entry.attempted + freshness();
   const staleAfter = () => intervalMinutes ? freshness() + 60000 : 60000;
   const analyticsGap = () => (intervalMinutes ? freshness() : 60000) * 3 + 60000;
   const pending = id => jobs.some(job => active(job) && job.entry?.id === id);
   const scanPending = () => jobs.some(job => active(job) && job.kind === 'scan');
   const snapshotBattery = (entry, details = false) => {
-    const sample = entry.sample || entry.fixture, age = now() - entry.sampled;
-    const result = {id: entry.id, address: sample.address, address_type: sample.address_type,
-      name: entry.name, advertised_name: sample.name, app_suffix: entry.app_suffix,
-      has_sample: true, pending: pending(entry.id), stale: Boolean(entry.last_error) || age > staleAfter(),
-      last_error: entry.last_error, activity: sample.current_a > 0.05 ? 'Charging' : sample.current_a < -0.05 ? 'Discharging' : 'Idle',
-      last_attempt_age_ms: now() - entry.attempted, last_check_result: entry.last_error ? 'error' : 'ok', age_ms: age,
-      next_check_in_ms: intervalMinutes && !pending(entry.id) ? Math.max(0, entry.attempted + freshness() - now()) : null,
-      soc_pct: sample.soc_pct, voltage_v: sample.voltage_v, current_a: sample.current_a};
+    const {sample, fixture} = entry;
+    const age = sample ? now() - entry.sampled : null;
+    const result = {id: entry.id, address: fixture.address, address_type: fixture.address_type,
+      name: entry.name, advertised_name: fixture.name, app_suffix: entry.app_suffix,
+      has_sample: Boolean(sample), pending: pending(entry.id), stale: !sample || Boolean(entry.last_error) || age > staleAfter(),
+      last_error: entry.last_error, activity: !sample ? 'Unknown' : sample.current_a > 0.05 ? 'Charging' : sample.current_a < -0.05 ? 'Discharging' : 'Idle',
+      last_attempt_age_ms: entry.attempted === null ? null : now() - entry.attempted,
+      last_check_result: entry.attempted === null ? 'never' : entry.last_error ? 'error' : 'ok', age_ms: age,
+      next_check_in_ms: intervalMinutes && !pending(entry.id) ? Math.max(0, nextCheck(entry) - now()) : null,
+      soc_pct: sample?.soc_pct ?? null, voltage_v: sample?.voltage_v ?? null, current_a: sample?.current_a ?? null};
     const analytics = entry.analytics.snapshot(sample, now(), result.stale, analyticsGap());
     if (details) {
       result.analytics = analytics;
+      if (!sample) return result;
       for (const key of ['cells_v', 'temperature_slots_raw_c', 'remaining_ah', 'reported_capacity_ah', 'cycles', 'soh_raw', 'protection_raw', 'balancing_raw', 'heater_raw']) result[key] = sample[key];
       result.current_sign_verification = 'negative_discharge_confirmed_positive_charge_pending';
       result.provisional_fields = 'capacity, SOH, temperature-slot meaning, raw status flags; not calibrated measurements';
@@ -109,7 +114,7 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
       if (!onlyStale) job.scheduled = false;
       return job.id;
     }
-    if (onlyStale && (intervalMinutes ? now() - entry.attempted < freshness() : !entry.last_error && now() - entry.sampled < 30000)) return 0;
+    if (onlyStale && entry.attempted !== null && (intervalMinutes ? now() - entry.attempted < freshness() : !entry.last_error && now() - entry.sampled < 30000)) return 0;
     return queue('refresh', entry);
   }
   function schedule() {
@@ -117,12 +122,24 @@ export function createDeviceServer({scanDelayMs = 500, readDelayMs = 700, failRe
     if (closed || !intervalMinutes || periodicJobs.some(id => jobs.some(job => job.id === id && active(job)))) return;
     periodicJobs = [];
     for (const entry of registry.values()) {
-      if (pending(entry.id) || now() < entry.attempted + freshness()) continue;
+      if (pending(entry.id) || now() < nextCheck(entry)) continue;
       try { periodicJobs.push(queue('refresh', entry, true)); }
       catch (error) { if (error.message === 'queue_full') break; throw error; }
     }
   }
   function action(url, body) {
+    if (url === '/api/restart') {
+      if (body.confirm !== true || Object.keys(body).length !== 1) fail('invalid_confirmation', 400);
+      if (jobs.some(job => job.state === 'running')) fail('ble_busy');
+      started = clock();
+      sequence = scanGeneration = 0;
+      discovered = false;
+      jobs.length = periodicJobs.length = 0;
+      for (const entry of registry.values()) {
+        Object.assign(entry, {attempted: null, sampled: null, sample: null, last_error: '', analytics: new BatteryAnalytics()});
+      }
+      return {rebooting: true};
+    }
     if (url === '/api/settings') {
       if (!Number.isInteger(body.interval_minutes) || body.interval_minutes < 0 || body.interval_minutes > 60) fail('invalid_interval', 400);
       intervalMinutes = body.interval_minutes;
@@ -225,13 +242,13 @@ function parseOptions(args) {
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
     const options = parseOptions(process.argv.slice(2));
-    if (options.help) console.log('Usage: node tools/dev_server.mjs [--host 127.0.0.1] [--port 8080] [--fail-refresh]\nNo dependencies. Ctrl+C stops; restarting clears all saved batteries.\n--fail-refresh: Demo Load refresh fails; its initial registration still succeeds.');
+    if (options.help) console.log('Usage: node tools/dev_server.mjs [--host 127.0.0.1] [--port 8080] [--fail-refresh]\nNo dependencies. Ctrl+C stops Node and clears all saved batteries.\n--fail-refresh: Demo Load refresh fails and retains any previous sample.');
     else {
       const server = createDeviceServer(options);
       server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `Port ${options.port} is already in use. Choose --port <number>.` : `Cannot start simulator: ${error.message}`); process.exitCode = 1; });
       server.listen(options.port, options.host, () => {
         const address = server.address(), host = address.address.includes(':') ? `[${address.address}]` : address.address;
-        console.log(`Batdog simulated device: http://${host}:${address.port}\nServing main/web directly. Empty registry; scan/add four demo batteries.\nCtrl+C stops. Restarting clears all simulator state.`);
+        console.log(`Batdog simulated device: http://${host}:${address.port}\nServing main/web directly. Empty registry; scan/add four demo batteries.\nCtrl+C stops Node and clears all simulator state.`);
         if (options.host === '0.0.0.0' || options.host === '::') console.log(`For iPhone preview, use this PC's LAN IP and port ${address.port}.`);
         if (options.failRefresh) console.log('Failure scenario enabled: Demo Load refresh retains its last sample with an error.');
       });

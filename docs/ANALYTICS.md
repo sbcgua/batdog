@@ -11,7 +11,7 @@ Tap a battery card to see its state of charge (SOC), recent history, discharge s
 | Discharge session | Elapsed time from the first observed discharge, including idle periods. Observed charging resets it. Tap the question mark for a reminder. |
 | Time to empty or full | Estimated hours to 0% or 100% at the recent current. The estimate disappears for idle, stale, failed or offline readings. |
 | Signed current | The interface treats values above +0.05 A as charging and below −0.05 A as discharging. Values in between are idle. |
-| Power | From 0.6.2, the browser multiplies voltage by signed current from the same sample and rounds to one decimal watt. Missing inputs give **Unknown**. |
+| Power | Just below the chart, the browser shows pack voltage multiplied by signed current from the same sample, rounded to one decimal watt. Fresh positive readings appear green and negative readings red. Zero and stale values stay neutral. Missing inputs give **Unknown**. |
 
 Dates use the browser's language and time zone. Until the monitor synchronizes its clock, the minimum shows a relative age. Earlier observations can acquire approximate dates after synchronization without another battery read.
 

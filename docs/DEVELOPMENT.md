@@ -63,11 +63,13 @@ From 0.6.3, the USB commands above opt into detailed output for that operation. 
 
 If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Wait for `synced=1` before retrying. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
 
-If `faulted=1`, save `monitor status` before restarting. On 0.6.4 and earlier, restart the ESP32 to resume monitoring. From 0.6.5, let the next automatic check run or select **Refresh all**. Batdog checks that the host is ready and the previous scan, connection attempt and link have ended before accepting more work. If the warning persists, restart the ESP32. The older operation error codes ending in `reboot_required` remain for compatibility.
+If `faulted=1`, save `monitor status` before restarting. On 0.6.4 and earlier, restart the ESP32 to resume monitoring. From 0.6.5, let the next automatic check run or select **Refresh all**. Batdog checks that the host is ready and the previous scan, connection attempt and link have ended before accepting more work. If the warning persists, [restart the monitor](SETUP.md#restart-the-monitor). The older operation error codes ending in `reboot_required` remain for compatibility.
 
 For comparison, reconnect the app after the ESP32 read and check the same battery. Negative current was verified in a known-discharge test. Positive charging, current magnitude, capacity/health values, temperature slots, and status flags still need protocol validation. Keep pack identities in the ignored `.local/batteries.local.txt` inventory and keep raw captures out of Git.
 
 ## HTTP diagnostics
+
+From 0.6.5 the dashboard can send `POST /api/restart` with `{"confirm":true}`, `Content-Type: application/json` and `X-Batdog-Request: 1`. HTTP 202 means the restart is scheduled. HTTP 409 indicates an unconfirmed boot, active BLE work, an update or a pending restart. An idle BLE cleanup fault still permits a restart. During a stability run, save evidence before restarting and start a fresh recording afterward.
 
 From a terminal with access to the device’s LAN, substitute its IP address.
 
