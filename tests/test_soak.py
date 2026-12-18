@@ -16,7 +16,7 @@ def status(uptime, **extra):
                 reset_reason=3, boot_confirmed=True, firmware='0.6.4', image_digest='a' * 64, **extra)
 
 
-def response(uptime, failed=False, cached=True, **extra):
+def response(uptime, failed=False, cached=True, operations=None, cleanup=None, **extra):
     battery = {'id': 'private-id', 'name': 'private-name', 'last_check_result': 'error' if failed else 'ok',
                'last_error': 'private-error' if failed else '', 'stale': failed, 'estimate_hours': None,
                'has_sample': cached, 'soc_pct': 70, 'current_a': -4.6, 'voltage_v': 12.8,
@@ -24,13 +24,16 @@ def response(uptime, failed=False, cached=True, **extra):
     battery.update(extra)
     if not cached:
         battery.update(soc_pct=None, current_a=None, voltage_v=None, age_ms=None)
-    raw = json.dumps(dict(uptime_ms=uptime, heap_free=50000, available=True, ble_busy=True, ble_faulted=False,
-                          batteries=[battery], operations=[{}] * 24, discovered=[{}] * 32)).encode()
+    state = dict(uptime_ms=uptime, heap_free=50000, available=True, ble_busy=True, ble_faulted=False,
+                 batteries=[battery], operations=[{}] * 24 if operations is None else operations, discovered=[{}] * 32)
+    if cleanup is not None:
+        state['ble_cleanup_error'] = cleanup
+    raw = json.dumps(state).encode()
     return Mock(status=200, read=Mock(return_value=raw))
 
 
 class SoakTests(unittest.TestCase):
-    def run_samples(self, states, statuses, duration=6):
+    def run_samples(self, states, statuses, duration=6, *, https_only=False):
         clock = [0.0]
         def advance(seconds):
             clock[0] += seconds
@@ -38,18 +41,34 @@ class SoakTests(unittest.TestCase):
         client = Mock(host='device', status=Mock(side_effect=statuses))
         connection = Mock(getresponse=Mock(side_effect=states))
         logs, artifact = io.StringIO(), io.StringIO()
-        with patch.object(soak.http.client, 'HTTPConnection', return_value=connection), \
+        with patch.object(soak.http.client, 'HTTPConnection', return_value=connection) as connect, \
              patch.object(soak.time, 'monotonic', side_effect=lambda: clock[0]), \
              patch.object(soak.time, 'sleep', side_effect=advance), \
              contextlib.redirect_stdout(logs), contextlib.redirect_stderr(logs):
-            code = soak.record(client, artifact, duration, 2)
+            code = soak.record(client, artifact, duration, 2, https_only=https_only)
         rows = [json.loads(line) for line in artifact.getvalue().splitlines()]
         self.assertNotIn('private-', artifact.getvalue() + logs.getvalue())
-        self.assertEqual(connection.close.call_count, len(rows))
+        self.assertEqual(connection.close.call_count, 0 if https_only else len(rows))
+        if https_only:
+            connect.assert_not_called()
         for call in connection.request.call_args_list:
             self.assertEqual(call.args, ('GET', '/api/state'))
         self.assertEqual(client.status.call_count, len(rows))
         return code, rows
+
+    def test_https_only_skips_state_and_still_checks_status(self):
+        code, rows = self.run_samples([], [status(100), status(2100), status(4100)], https_only=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(all(row['http'] is None for row in rows))
+        self.assertEqual(rows[-1]['totals']['samples'], 3)
+        code, rows = self.run_samples([], [status(9000), TimeoutError(), status(100)], https_only=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[-1]['totals']['failed_polls'], 1)
+        self.assertEqual(rows[-1]['totals']['observed_resets'], 1)
+        code, rows = self.run_samples([], [soak.ota.OtaError('private-rejection')], https_only=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['https']['error'], 'ota_rejected')
 
     def test_retained_sample_and_optional_stacks(self):
         code, rows = self.run_samples(
@@ -82,6 +101,48 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(rows[2]['http']['changed_samples'], 0)
         self.assertEqual(rows[2]['totals']['changed_samples'], 1)
         self.assertEqual(rows[2]['totals']['verified_retained'], 0)
+
+    def test_new_operation_errors_include_retry_outcome_and_reset(self):
+        failed = dict(id=1, kind='refresh', state='error', error='disconnect_cleanup_failed_reboot_required',
+                      retry_error='connect_failed', attempts=2, duration_ms=11800, scheduled=True)
+        retry = dict(id=2, kind='register', state='queued', error='', retry_error='connect_failed',
+                     name='private-name', attempts=1, scheduled=False)
+        recovered = dict(retry, state='done', attempts=2, duration_ms=2500)
+        history = [dict(failed, name='private-name', address='private-address'), recovered]
+        code, rows = self.run_samples(
+            [response(9000, operations=[failed, retry], cleanup=''),
+             response(11000, operations=history, cleanup='disconnect_timeout'),
+             response(13000, operations=history), response(100, operations=[failed])],
+            [status(9000), status(11000), status(13000), status(100)], duration=8)
+        self.assertEqual(code, 1)
+        self.assertEqual(rows[-1]['totals']['observed_resets'], 1)
+        self.assertEqual(rows[-1]['totals']['failed_polls'], 0)
+        self.assertEqual(rows[0]['http']['operation_errors'], [failed])
+        self.assertNotIn('ble_cleanup_error', rows[0]['http'])
+        self.assertEqual(rows[1]['http']['ble_cleanup_error'], 'disconnect_timeout')
+        self.assertEqual(rows[1]['http']['operation_errors'], [
+            dict(id=2, kind='register', state='done', attempts=2, duration_ms=2500,
+                 scheduled=False, retry_error='connect_failed')])
+        self.assertNotIn('operation_errors', rows[2]['http'])
+        self.assertEqual(rows[3]['http']['operation_errors'], [failed])
+
+    def test_operation_evidence_is_bounded_and_anonymous(self):
+        job = dict(id=3, kind='scan', state='error', name='private-name', error='private-error',
+                   retry_error=['private-error'], scheduled='private-flag', attempts=True, duration_ms=2**32)
+        malformed = [None, {}, dict(job, id='private-id'), dict(job, id=True),
+                     dict(job, id=2**32), dict(job, kind='private-kind'), dict(job, state='private-state')]
+        full = [dict(job, id=i, error='scan_timeout_or_reset', retry_error='') for i in range(1, 27)]
+        code, rows = self.run_samples(
+            [response(100, operations=malformed + [job], cleanup='private-cleanup'),
+             response(2100, operations=[]), response(4100, operations=full)],
+            [status(100), status(2100), status(4100)])
+        self.assertEqual(code, 0)
+        self.assertEqual(rows[0]['http']['operation_errors'], [
+            dict(id=3, kind='scan', state='error', error='other_error', retry_error='other_error')])
+        self.assertEqual(rows[0]['http']['ble_cleanup_error'], 'other_error')
+        self.assertNotIn('operation_errors', rows[1]['http'])
+        self.assertEqual(len(rows[2]['http']['operation_errors']), 24)
+        self.assertEqual(rows[2]['http']['operation_errors'][0]['error'], 'scan_timeout_or_reset')
 
     def test_dropped_sample_and_uptime_drop(self):
         code, rows = self.run_samples(

@@ -61,7 +61,9 @@ Any new scan, including one from the dashboard, invalidates the previous serial 
 
 From 0.6.3, the USB commands above opt into detailed output for that operation. Dashboard and scheduled reads skip raw serial captures. The worker buffers up to 32 notifications or 518 bytes, whichever fills first. A truncated capture or missing diagnostic JSON can accompany a successful read. Check the capture contents before using it for protocol comparisons.
 
-If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Retry once `synced=1` and `faulted=0`. If cleanup could not be confirmed (`faulted=1`), capture the status and reboot before further BLE work. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
+If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Wait for `synced=1` before retrying. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
+
+If `faulted=1`, save `monitor status` before restarting. On 0.6.4 and earlier, restart the ESP32 to resume monitoring. From 0.6.5, let the next automatic check run or select **Refresh all**. Batdog checks that the host is ready and the previous scan, connection attempt and link have ended before accepting more work. If the warning persists, restart the ESP32. The older operation error codes ending in `reboot_required` remain for compatibility.
 
 For comparison, reconnect the app after the ESP32 read and check the same battery. Negative current was verified in a known-discharge test. Positive charging, current magnitude, capacity/health values, temperature slots, and status flags still need protocol validation. Keep pack identities in the ignored `.local/batteries.local.txt` inventory and keep raw captures out of Git.
 
@@ -85,6 +87,22 @@ The build runs the [HTTP resource test](../tests/http_resources_test.cpp) agains
 
 From 0.6.4, large JSON responses use HTTP chunked transfer. Read the whole response, including the terminating chunk. The monitor assembles the response under its lock and releases the lock before sending. If it cannot finish building the JSON, it frees the partial buffers and returns HTTP 503 with `{"error":"out_of_memory"}`. A connection lost mid-transfer still requires a fresh request.
 
+### USB heap measurements
+
+Use the [USB recorder](../tools/heap_watch.py) to see how much free memory changes during normal use. Close other serial clients and substitute the board's port. Opening the port can briefly reset some boards. This tool opens it once, synchronizes with a ping and issues only `status` after that. It sends no reboot command and makes no network requests.
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/heap_watch.py --port COM4 --duration 900
+```
+
+Start with the dashboard and any network recorders closed. Let an automatic check finish, then open one dashboard, view details, refresh all batteries and scan. Note the times of those actions. Let the board settle between steps. For a separate HTTPS comparison, close the dashboard and use the `--https-only` example below in another terminal. Finish with paired polling if needed. Keep the USB session running across the comparisons.
+
+The recorder requests a sample every half second, skipping missed intervals. It saves completed samples to `build/ttgo-t8/heap-*.jsonl`. Each line includes the UTC request time, USB latency, uptime, current free heap, minimum since boot and monitor events received since the previous reply. Events contain operation numbers, attempt or result information and firmware log timestamps. Battery names and raw lines are discarded. A failed attempt can be followed by a retry with the same operation number. A recording can start or end midway through an operation.
+
+Use the sequence of samples to place events in time. The RTOS clock used for `log_ms` and the timer used for `uptime_ms` have different starting points.
+
+Compare current free heap before, during and after each activity. The summary's `sampled_low` can miss brief dips. `heap_min` includes earlier activity and sums [ESP-IDF region minima](https://github.com/espressif/esp-idf/blob/v5.5.6/components/heap/include/esp_heap_caps.h#L206-L215) that may have occurred at different times. A new minimum identifies a time window, not its cause. A decrease in uptime flags an observed restart. Exit code 1 indicates an observed restart or a recorder failure. A timeout stops recording to prevent a late reply from being counted as a fresh sample. **Ctrl+C** preserves completed lines.
+
 ### Read-only hardware run
 
 Use a trusted LAN, a computer that will stay awake, and the [enrolled OTA trust file](OTA.md#set-up-ota-once). Replace the IP address and enter the administrator password at the hidden prompt. The [recorder](../tools/soak.py) sends concurrent GETs to HTTP `/api/state` and pinned HTTPS `/ota/status`. It leaves registration, scans, refreshes, settings and firmware alone. Stop the recorder before using another OTA client.
@@ -96,9 +114,17 @@ Start with five minutes at a two-second interval. Keep the dashboard open and ch
 ./.tools/venv/Scripts/python.exe tools/soak.py --url "https://<device-ip>" --duration 259200 --interval 30
 ```
 
+To measure the load from authenticated status alone, leave the dashboard closed and run the following command. Each poll establishes a new TLS connection. The firmware also checks the running image digest before reporting status. In this mode the JSONL `http` field is null and the battery and BLE counters have no observations.
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/soak.py --url "https://<device-ip>" --duration 120 --interval 2 --https-only
+```
+
 Keep automatic checks enabled. For mixed coverage, first obtain good readings, then let one pack go out of range while others remain reachable. Check that the dashboard keeps the old reading and its age, shows the final error and hides the estimate. Bring the pack back and verify recovery on its card and open details. Record actual battery, operation and candidate counts. A smaller fleet leaves full hardware capacity untested.
 
 Each poll appends to `build/ttgo-t8/soak-*.jsonl`. The file contains timings, counts, firmware identity and diagnostics. Battery identifiers and readings stay in memory. Compare early and late samples under similar load. HTTP and HTTPS sample heap at different points, with TLS active during HTTPS status.
+
+For a separate recording host, copy `tools/soak.py`, `tools/ota.py`, `tools/device.py`, `tools/wifi.py` and `.tools/ota/device.json`, preserving their relative paths. The recorder uses only the Python standard library with SSL support. Run `python3 tools/soak.py` with the same options. The enrolled file contains the public certificate and password derivation parameters. Enter the password at the prompt.
 
 | Field | Interpretation |
 | --- | --- |
@@ -108,6 +134,9 @@ Each poll appends to `build/ttgo-t8/soak-*.jsonl`. The file contains timings, co
 | `state_build_max_us`, `state_failures` | Longest successful state build in microseconds including lock wait, and failed builds since boot across all HTTP clients. |
 | `http_stack_min`, `https_stack_min`, `ble_stack_min`, `main_stack_min` | Minimum unused stack bytes reported by the HTTP, HTTPS, BLE worker and main tasks. Unsampled values are null in status and omitted from the recording. |
 | `ble_busy_polls`, `mixed_polls`, `verified_retained` | Polls during BLE work, polls with both good and failed checks, and failed pack observations matching the preceding sample time within 100 ms and all three summary readings. |
+| `http.ble_faulted` | Whether BLE work is blocked pending cleanup. A poll with this flag counts as a failed poll even if both requests succeeded. |
+| `http.ble_cleanup_error` | Last unresolved cleanup stage since boot, if any, from 0.6.5. Possible stages are `scan_cancel_failed`, `connect_cancel_timeout`, `disconnect_start_failed` and `disconnect_timeout`. The value survives recovery. |
+| `http.operation_errors` | Newly observed completed failures and retried operations, including successful retries. The first poll can include older jobs. The device retains only 24 jobs, so polling can miss events. Unknown error text becomes `other_error`. |
 
 The stack and state metrics start with 0.6.4. On 0.6.3 the recorder still collects the earlier diagnostics. Inspect the coverage counts even if the command succeeds. Concurrent requests alone cannot establish exact overlap on the board. `observed_resets` counts decreases in HTTPS uptime and can miss a restart between samples. A later sample may reflect an intervening successful read.
 

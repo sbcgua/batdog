@@ -108,6 +108,16 @@ int main() {
     disk["config"]={bytes,bytes+sizeof(config)};
     const auto registry=disk["config"];
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes==5);
+    auto *initial = parsed_response();
+    assert(!cJSON_HasObjectItem(initial, "ble_cleanup_error"));
+    cJSON_Delete(initial);
+    cleanup_error = "disconnect_timeout";
+    auto *recovered = parsed_response();
+    assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(recovered, "ble_faulted")));
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(recovered, "ble_cleanup_error")),
+                        "disconnect_timeout"));
+    cJSON_Delete(recovered);
+    cleanup_error = nullptr;
     for(const char *body: {"{}","{\"interval_minutes\":-1}","{\"interval_minutes\":61}","{\"interval_minutes\":1.5}","{\"interval_minutes\":true}","{\"interval_minutes\":\"5\"}"}) {
         assert(!std::strcmp(settings(body),"invalid_interval"));
     }

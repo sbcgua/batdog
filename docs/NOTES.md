@@ -551,3 +551,58 @@ The user reported recovery after an individual refresh in the second error windo
 The lowest free heap with a state response buffered was 19,612 bytes. The smallest observed largest free block at that point in response handling was 10,240 bytes. Minimum unused stack was 2,216 bytes for main, 4,540 for HTTP, 5,112 for HTTPS and 5,160 for the BLE worker. Median free heap during HTTPS status was 39,142 bytes in the first five minutes and 39,508 in the last four.
 
 The generated configuration sets `CONFIG_LWIP_MAX_SOCKETS=10`. Each [ESP-IDF 5.5.6 HTTP server](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_http_server/src/httpd_main.c#L454-L474) uses three sockets internally. The [HTTPS service starts a separate instance](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_https_server/src/https_server.c#L365-L405). This leaves at most four client sockets shared between services. Batdog allows [five HTTP clients](../main/web_server.cpp) and [one HTTPS client](../main/ota_service.cpp). Reloading the uncached dashboard while both recorder connections are open could exhaust the shared pool. Confirm with device logs before attributing the failures to socket exhaustion.
+
+## 2026-12-15 - USB heap comparison on 0.6.4
+
+The [USB recorder](DEVELOPMENT.md#usb-heap-measurements) sampled the T8 every 500 ms in one session. The local file is `build/ttgo-t8/heap-20261215T204119222217Z.jsonl`. The board had about 292 seconds of uptime, four registered batteries and a five-minute interval at the start. The user reported that one pack was distant. Three packs had samples and one had a failed check with no previous sample. The recording omits battery identities.
+
+| Workload, UTC start | USB samples | Lowest sampled free bytes | Median free bytes | Minimum since boot at end |
+| --- | ---: | ---: | ---: | ---: |
+| 20:41:19 Scheduled checks, dashboard closed | 154 | 64,336 | 65,832 | 39,512 |
+| 20:43:12 Dashboard and details | 149 | 62,828 | 65,840 | 39,512 |
+| 20:44:27 Two refreshes of all batteries and one scan | 196 | 60,196 | 65,564 | 39,512 |
+| 20:47:13 TLS connections alone | 58 | 35,948 | 39,612 | 32,908 |
+| 20:47:52 TLS connections paired with HTTP state | 58 | 22,696 | 39,622 | 17,552 |
+
+These are selected request windows, with gaps between tests. The scheduled cycle had three successful reads, one on retry, and one check that failed both connection attempts. Edge opened the deployed dashboard in a disposable profile. It observed 84 successful responses and no browser errors. The first manual refresh succeeded for three packs and the second for two. Discovery returned three candidates. All three previously sampled packs still had readings at browser close. The status minimum stayed at 39,512 bytes through the BLE work.
+
+Each TLS control opened 15 fresh connections at two-second intervals, verified the enrolled certificate and closed the socket 250 ms after the handshake. Neither control sent an HTTPS request or triggered the OTA image check. The second also requested HTTP `/api/state` concurrently. No monitor operations were logged during either control. Free heap returned to 66,172 bytes between tests. Overlapping network traffic alone can substantially lower the minimum. The controls do not identify the allocation behind the earlier 5,376-byte result.
+
+During the following automatic cycle, three refreshes succeeded on the first attempt and one failed both ten-second connection attempts. All USB samples during that cycle showed 66,172 free bytes. Sampling can miss short-lived allocations.
+
+The 13-minute run ended with 66,596 free bytes. Uptime increased across all 1,559 samples. Eight new minima were recorded, all in the TLS controls. Separate USB monitor checks at the beginning and end reported no BLE fault.
+
+## 2026-12-15 - Authenticated status and paired polling
+
+The user supplied two [recorder](DEVELOPMENT.md#read-only-hardware-run) files from the T8 at two-second intervals. All 104 authenticated responses confirmed the expected 0.6.4 image. Uptime was consistent with the earlier USB session. USB recording had ended before these tests.
+
+| Measurement | HTTPS only, 90 s | HTTP and HTTPS together, 120 s |
+| --- | ---: | ---: |
+| Successful HTTPS requests | 45/45 | 59/59 |
+| Successful HTTP requests | None sent | 59/59 |
+| Median HTTPS latency | 1,317 ms | 1,312 ms |
+| Median free heap during HTTPS status | 39,924 B | 39,920 B |
+| Smallest largest free block during HTTPS status | 34,816 B | 27,648 B |
+| Minimum heap since boot, first → last status | 17,552 → 17,552 B | 15,748 → 15,212 B |
+
+In `build/ttgo-t8/soak-20261215T210116790539Z.jsonl`, the minimum carried over from the USB controls. HTTPS status alone produced no new low. This leaves the minimum for that workload alone unknown.
+
+In `build/ttgo-t8/soak-20261215T210255401249Z.jsonl`, the first pair already showed a lower minimum. It fell again at poll 25, 50 seconds into the run, and held through the end. A 2,165 ms HTTPS request at poll 5 caused the recorder to skip one scheduled start. Median HTTP latency was 207 ms. The lowest reported free heap with a completed state response buffered was 29,740 bytes. There were no observed resets or state build failures.
+
+All 59 state samples showed four packs, 24 operations and three candidates. Three last checks were successful and one had failed without a cached reading. No sample showed BLE busy or faulted. HTTPS-only polling has no BLE observations. These recordings do not establish behavior during simultaneous BLE work, identify the failed pack or reproduce the earlier 5,376-byte minimum.
+
+## 2026-12-18 - Automatic monitoring on 0.6.4
+
+The user supplied `build/ttgo-t8/soak-20261216T222111451616Z.jsonl`. The planned 72-hour run stopped after 46 h 19 min and 5,556 paired polls at 30-second intervals. All 5,531 successful HTTPS responses confirmed the expected 0.6.4 image. Uptime never decreased in the observations. No state build failures were reported.
+
+Before the incident, 18 periods of single-pack read errors ended in recovery. At 18:40:51 UTC on December 18, all four last checks were successful. At 18:41:21 UTC (20:41:21 Kyiv time), uptime was 69 h 11 min, `ble_faulted` was true and all four checks had failed. All 231 successful HTTP polls from that point retained the four previous readings with the fault still present. Of the entire run, 36 pairs had a transport error on at least one endpoint, including connection resets on both endpoints for the last nine pairs.
+
+The user reported only automatic checks around the transition. That points to the read worker's connection cleanup path. The recorder at the time saved counts without operation errors or the failing cleanup stage, so the exact trigger is unknown. The lifetime heap minimum first reached 2,136 bytes at 08:46:22 UTC during BLE activity. Across the fault transition the minimum was unchanged, free heap in HTTPS status went from 39,408 to 39,404 bytes and the largest block stayed at 34,816 bytes. These samples cannot establish whether a transient allocation failed.
+
+## 2026-12-18 - BLE recovery tests on 0.6.5
+
+A simulated host removed its connection before delivering the disconnect callback. The 0.6.4 worker incorrectly latched a fault in this test. The new worker checks the host connection table, waits for in-progress termination and retries a rejected termination once. It tracks pending connection results across cancellation. A later request can clear a fault only after synchronization and confirmation that the old work has ended.
+
+Native tests covered delayed and missing callbacks, handle reuse, early peer disconnect, host reset, a successful connection racing cancellation, blocked requests and recovery. The dashboard fixture checked the warning and subsequent recovery. The recorder tests covered operation errors, successful retries, privacy and deduplication.
+
+Ten native suites, 82 Python tests, the Node simulator tests and the Edge smoke test passed. ESP-IDF v5.5.6 built a 1,314,176-byte application with 33% of the slot free. The image digest was `e7666b6638ad686bbded5843db046ac5646596ba6dd5db1339e7cbef3b64e331`. The 72-hour native exercise used simulated time. This build has no T8 deployment or hardware recovery result yet.

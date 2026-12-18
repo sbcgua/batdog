@@ -15,6 +15,30 @@ GapCallback scan_callback;
 struct QueueEmpty {};
 Operation queued{};
 bool queued_work = false;
+enum class Link { Normal, AlreadyGone, Terminating, Delayed, Reset, Retry, Stuck, Rejected,
+                  Cancel, CancelConnect, MissedConnect, StuckCancel, RemoteDrop, StartFailed, EarlyDrop,
+                  ResetBeforeStart, ResetWhileWaiting };
+Link link_case = Link::Normal;
+bool connecting = false, connected = false;
+int terminations = 0;
+void *link_cookie, *retired_cookie = nullptr;
+GapCallback link_callback;
+
+void connect_event(int status = 0) {
+    connecting = false;
+    connected = status == 0;
+    ble_gap_event e{};
+    e.type = BLE_GAP_EVENT_CONNECT;
+    e.connect = {status, 1};
+    link_callback(&e, link_cookie);
+}
+
+void disconnect_event(void *arg) {
+    ble_gap_event e{};
+    e.type = BLE_GAP_EVENT_DISCONNECT;
+    e.disconnect.conn.conn_handle = 1;
+    link_callback(&e, arg);
+}
 
 std::string execute(const char *accepted) {
     assert(!std::strcmp(accepted, "ble accepted"));
@@ -60,7 +84,7 @@ void scan_case(Scan mode, int expected_cancels, int expected_waits) {
     ble_gap_event late{};
     late.type = BLE_GAP_EVENT_DISC;
     scan_callback(&late, scan_cookie);
-    complete_scan();
+    if (mode != Scan::Failed) complete_scan();
     assert(!device_count && !(*events & kDone));
     if (mode == Scan::Reset) {
         assert(!is_synced());
@@ -118,6 +142,101 @@ void read_case(Reply mode, bool diagnostics, size_t failure, const char *expecte
     if (!diagnostics || expected) assert(!allocations);
     else assert(allocations >= failure);
 }
+
+void link_read(Link mode, const char *expected = nullptr) {
+    link_case = mode;
+    reply = Reply::Good;
+    battery::Result result;
+    bool received = false;
+    struct Context { battery::Result &result; bool &received; } context{result, received};
+    const auto complete = [](const battery::Result &value, void *opaque) {
+        auto &out = *static_cast<Context *>(opaque);
+        assert(!out.received);
+        out.result = value;
+        out.received = true;
+    };
+    assert(execute(read_address({}, complete, &context)).empty() && received);
+    if (expected && (!result.error || std::strcmp(result.error, expected)))
+        std::fprintf(stderr, "link case %d expected %s, got %s\n", int(mode), expected,
+                     result.error ? result.error : "success");
+    if (expected) assert(result.error && !std::strcmp(result.error, expected));
+    else assert(!result.error && result.has_sample && result.sample.soc_pct == 75);
+}
+
+void blocked(const char *reason) {
+    assert(is_faulted() && !std::strcmp(last_cleanup_failure(), reason));
+    assert(!std::strcmp(scan(), "error ble_cleanup_fault_reboot_required"));
+    assert(!std::strcmp(read_address({}, nullptr, nullptr), "error ble_cleanup_fault_reboot_required"));
+    assert(!is_busy() && !queued_work);
+}
+
+void cleanup_cases() {
+    constexpr auto failure = "disconnect_cleanup_failed_reboot_required";
+    // The previous handle can be reused before its delayed callback arrives.
+    retired_cookie = link_cookie;
+    link_read(Link::Normal);
+    assert(!retired_cookie);
+    link_read(Link::RemoteDrop, "response_timeout_or_disconnect");
+    assert(!terminations);
+    link_read(Link::Terminating);
+    link_read(Link::Delayed);
+    link_read(Link::Retry);
+    assert(terminations == 2);
+    link_read(Link::Reset);
+    assert(!is_faulted() && !is_synced());
+    ble_hs_cfg.sync_cb();
+    link_read(Link::StartFailed, "connect_failed");
+    link_read(Link::EarlyDrop, "connect_failed");
+    link_read(Link::ResetBeforeStart, "connect_failed");
+    assert(!connecting && !connected && !is_faulted());
+    link_read(Link::ResetWhileWaiting, "connect_failed");
+    assert(!connecting && !connected && !is_faulted() && !is_synced());
+    ble_hs_cfg.sync_cb();
+    link_read(Link::Cancel, "connect_failed");
+    assert(!terminations);
+    link_read(Link::CancelConnect, "connect_failed");
+    assert(terminations == 1 && !connected);
+    link_read(Link::MissedConnect, "connect_failed");
+    assert(terminations == 1 && !connected);
+    assert(!is_faulted() && !last_cleanup_failure());
+
+    link_read(Link::Stuck, failure);
+    assert(terminations == 1);
+    blocked("disconnect_timeout");
+    connected = false;  // Even a missing callback can be reconciled on the next request.
+    link_read(Link::Normal);
+    assert(!is_faulted() && !std::strcmp(last_cleanup_failure(), "disconnect_timeout"));
+
+    link_read(Link::Rejected, failure);
+    assert(terminations == 2);
+    blocked("disconnect_start_failed");
+    connected = false;
+    disconnect_event(link_cookie);
+    link_read(Link::Normal);
+
+    link_read(Link::StuckCancel, failure);
+    blocked("connect_cancel_timeout");
+    connecting = false;  // Host has finished but has not dispatched the result yet.
+    blocked("connect_cancel_timeout");
+    connect_event();
+    assert(terminations == 1 && !connected);
+    link_read(Link::Normal);
+    assert(!is_faulted());
+
+    link_read(Link::StuckCancel, failure);
+    connecting = false;
+    disconnect_event(link_cookie);
+    link_read(Link::Normal);
+    assert(!is_faulted());
+
+    link_read(Link::StuckCancel, failure);
+    connecting = false;
+    ble_hs_cfg.reset_cb(1);
+    blocked("connect_cancel_timeout");
+    ble_hs_cfg.sync_cb();
+    link_read(Link::Normal);
+    assert(!is_faulted());
+}
 }  // namespace
 
 int xQueueSend(QueueHandle_t, void *item, int) {
@@ -153,10 +272,59 @@ int ble_gap_disc(uint8_t type, int, ble_gap_disc_params *, GapCallback cb, void 
     return 0;
 }
 int ble_gap_disc_active() { return active; }
-int ble_gap_terminate(uint16_t, int) {
-    ble_gap_event e{};
-    e.type = BLE_GAP_EVENT_DISCONNECT;
-    return gap_event(&e, cookie());
+int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback cb, void *arg) {
+    assert(!connected && !connecting);
+    link_cookie = arg;
+    link_callback = cb;
+    terminations = 0;
+    if (link_case == Link::StartFailed) return -1;
+    if (link_case == Link::ResetBeforeStart || link_case == Link::ResetWhileWaiting) {
+        if (link_case == Link::ResetBeforeStart) {
+            ble_hs_cfg.reset_cb(1);
+            ble_hs_cfg.sync_cb();
+        }
+        connecting = true;
+        return 0;
+    }
+    if (link_case == Link::EarlyDrop) {
+        disconnect_event(link_cookie);
+        return 0;
+    }
+    if (link_case == Link::Cancel || link_case == Link::CancelConnect || link_case == Link::StuckCancel)
+        connecting = true;
+    else if (link_case != Link::MissedConnect) connect_event();
+    if (retired_cookie) {
+        disconnect_event(retired_cookie);
+        assert(connection == 1 && !(*events & kDisconnected));
+        retired_cookie = nullptr;
+    }
+    return 0;
+}
+int ble_gap_conn_active() { return connecting; }
+int ble_gap_conn_cancel() {
+    if (!connecting) return BLE_HS_EALREADY;
+    if (link_case == Link::StuckCancel) return -1;
+    connect_event(link_case == Link::CancelConnect ? 0 : -1);
+    return 0;
+}
+int ble_gap_conn_find(uint16_t handle, ble_gap_conn_desc *) {
+    assert(handle == 1);
+    return connected ? 0 : BLE_HS_ENOTCONN;
+}
+int ble_gap_terminate(uint16_t handle, int) {
+    assert(handle == 1 && !*rx_mutex);
+    ++terminations;
+    if (link_case == Link::AlreadyGone) {
+        // The host removes the connection before dispatching the GAP callback.
+        connected = false;
+        return BLE_HS_ENOTCONN;
+    }
+    if (link_case == Link::Terminating) return BLE_HS_EALREADY;
+    if (link_case == Link::Delayed || link_case == Link::Reset || link_case == Link::Stuck) return 0;
+    if (link_case == Link::Rejected || (link_case == Link::Retry && terminations == 1)) return -1;
+    connected = false;
+    disconnect_event(link_cookie);
+    return 0;
 }
 int ble_gap_disc_cancel() {
     ++cancels;
@@ -165,9 +333,28 @@ int ble_gap_disc_cancel() {
     return scenario == Scan::AlreadyStopped ? BLE_HS_EALREADY : 0;
 }
 EventBits_t xEventGroupWaitBits(EventGroupHandle_t e, unsigned mask, bool clear, bool, int timeout) {
+    assert(!*rx_mutex);
+    if (timeout == 12000 && link_case == Link::ResetWhileWaiting) {
+        connecting = false;
+        ble_hs_cfg.reset_cb(1);
+    }
+    if ((mask & kFrame) && link_case == Link::RemoteDrop) {
+        connected = false;
+        disconnect_event(link_cookie);
+    }
+    if (mask == kDisconnected && timeout == 3000) {
+        if (link_case == Link::Terminating || link_case == Link::Delayed) {
+            connected = false;
+            if (link_case == Link::Terminating) disconnect_event(link_cookie);
+        } else if (link_case == Link::Reset) {
+            connected = false;
+            ble_hs_cfg.reset_cb(1);
+        }
+    }
     if (timeout == 2000) {
         ++cleanup_waits;
         if (scenario == Scan::LateStop) complete_scan();
+        if (link_case == Link::MissedConnect) connect_event();
     }
     const auto bits = *e;
     if (clear) *e &= ~mask;
@@ -179,6 +366,7 @@ int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t 
     assert(!std::memcmp(data, redodo::kStatusRequest.data(), n));
     if (reply == Reply::WriteFailure) return -1;
     cb(h, &ok, nullptr, arg);
+    if (link_case == Link::RemoteDrop) return 0;
     if (reply == Reply::Timeout) return 0;
     // Synthetic 13.2 V frame, delivered in fragments after optional noise.
     uint8_t frame[104]{0, 0, 100, 1, 0x93, 0x55, 0xaa};
@@ -239,7 +427,17 @@ int main() {
     read_case(Reply::Timeout, true, 1, "response_timeout_or_disconnect");
     read_case(Reply::WriteFailure, true, 1, "status_write_failed");
     cJSON_InitHooks(nullptr);
+    link_case = Link::AlreadyGone;
+    reply = Reply::Good;
+    const auto output = execute(battery_ble::read(1));
+    assert(!is_faulted());
+    assert(output.find(R"("status":"ok")") != std::string::npos);
+    cleanup_cases();
     scan_case(Scan::Failed, 1, 1);
-    assert(!std::strcmp(scan(), "error ble_cleanup_fault_reboot_required"));
-    std::puts("PASS BLE host readiness, scan cleanup and late events, fragmented reads and diagnostic failures");
+    blocked("scan_cancel_failed");
+    complete_scan();
+    scenario = Scan::Normal;
+    execute(scan());
+    assert(!is_faulted());
+    std::puts("PASS BLE host readiness, scan and link cleanup, late events, recovery, fragmented reads and diagnostics");
 }

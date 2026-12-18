@@ -66,6 +66,10 @@ EventGroupHandle_t events = nullptr;
 SemaphoreHandle_t rx_mutex = nullptr;
 QueueHandle_t operations = nullptr;
 std::atomic<bool> initialized{false}, busy{false}, faulted{false};
+std::atomic<const char *> last_cleanup_error{nullptr};
+enum class ConnectState { Idle, Starting, Waiting };
+std::atomic<ConnectState> connect_state{ConnectState::Idle};
+bool connect_pending() { return connect_state.load() != ConnectState::Idle; }
 std::atomic<uintptr_t> generation{0};
 std::atomic<uint16_t> connection{BLE_HS_CONN_HANDLE_NONE};
 std::atomic<int> operation_status{0};
@@ -130,6 +134,18 @@ void hex_text(const uint8_t *bytes, size_t size, char *out) {
 
 void *cookie() { return reinterpret_cast<void *>(generation.load()); }
 bool current(void *arg) { return reinterpret_cast<uintptr_t>(arg) == generation.load(); }
+// Retire the previous operation under the same mutex as its callbacks.
+// Never call NimBLE or wait for events while holding this mutex.
+struct CallbackLock {
+    CallbackLock() { xSemaphoreTake(rx_mutex, portMAX_DELAY); }
+    ~CallbackLock() { xSemaphoreGive(rx_mutex); }
+};
+
+void cleanup_failed(const char *reason) {
+    last_cleanup_error = reason;
+    faulted = true;
+}
+
 void done(int status) {
     operation_status = status;
     xEventGroupSetBits(events, kDone);
@@ -241,23 +257,33 @@ int scan_event(ble_gap_event *event, void *arg) {
 }
 
 int gap_event(ble_gap_event *event, void *arg) {
-    if (!current(arg)) {
-        if (event->type == BLE_GAP_EVENT_CONNECT && event->connect.status == 0)
-            ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-        return 0;
-    }
+    bool terminate_late = false;
     switch (event->type) {
-        case BLE_GAP_EVENT_CONNECT:
-            if (event->connect.status == 0) connection = event->connect.conn_handle;
+        case BLE_GAP_EVENT_CONNECT: {
+            CallbackLock lock;
+            if (!current(arg)) break;
+            if (event->connect.status == 0) {
+                connection = event->connect.conn_handle;
+                // A successful connection can beat cancellation, even after
+                // the worker timed out. Keep its handle until it is gone.
+                terminate_late = faulted.load();
+            }
+            connect_state = ConnectState::Idle;
             done(event->connect.status);
             break;
-        case BLE_GAP_EVENT_DISCONNECT:
+        }
+        case BLE_GAP_EVENT_DISCONNECT: {
+            CallbackLock lock;
+            if (!current(arg)) break;
+            // A peer can drop during setup, before CONNECT reports a handle.
+            if (!connect_pending() && event->disconnect.conn.conn_handle != connection.load()) break;
             connection = BLE_HS_CONN_HANDLE_NONE;
+            connect_state = ConnectState::Idle;
             xEventGroupSetBits(events, kDisconnected);
             break;
+        }
         case BLE_GAP_EVENT_NOTIFY_RX: {
-            if (!awaiting_frame.load() || event->notify_rx.attr_handle != rx_handle ||
-                event->notify_rx.conn_handle != connection.load()) break;
+            if (!current(arg) || !awaiting_frame.load()) break;
             const auto *buffer = event->notify_rx.om;
             if (!buffer) {
                 ESP_LOGW(kTag, "Ignoring notification without a receive buffer");
@@ -272,7 +298,8 @@ int gap_event(ble_gap_event *event, void *arg) {
                 break;
             }
             xSemaphoreTake(rx_mutex, portMAX_DELAY);
-            if (current(arg) && awaiting_frame.load()) {
+            if (current(arg) && awaiting_frame.load() && event->notify_rx.attr_handle == rx_handle &&
+                event->notify_rx.conn_handle == connection.load()) {
                 if (capture) capture->append(bytes.data(), length);
                 for (size_t i = 0; i < length; ++i) {
                     if (assembler.push(bytes[i], response)) {
@@ -287,10 +314,13 @@ int gap_event(ble_gap_event *event, void *arg) {
         }
         default: break;
     }
+    if (terminate_late)
+        ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     return 0;
 }
 
 int services_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_svc *service, void *arg) {
+    CallbackLock lock;
     if (!current(arg) || handle != connection.load()) return 0;
     if (error->status == 0 && service) {
         if (ble_uuid_cmp(&service->uuid.u, &kService.u) == 0) {
@@ -304,6 +334,7 @@ int services_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_svc
 }
 
 int characteristics_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_chr *chr, void *arg) {
+    CallbackLock lock;
     if (!current(arg) || handle != connection.load()) return 0;
     if (error->status == 0 && chr) {
         if (rx_handle && chr->def_handle > rx_handle && chr->def_handle <= rx_end)
@@ -325,6 +356,7 @@ int characteristics_cb(uint16_t handle, const ble_gatt_error *error, const ble_g
 
 int descriptors_cb(uint16_t handle, const ble_gatt_error *error, uint16_t,
                    const ble_gatt_dsc *descriptor, void *arg) {
+    CallbackLock lock;
     if (!current(arg) || handle != connection.load()) return 0;
     if (error->status == 0 && descriptor) {
         if (ble_uuid_cmp(&descriptor->uuid.u, &kCccd.u) == 0) cccd_handle = descriptor->handle;
@@ -335,6 +367,7 @@ int descriptors_cb(uint16_t handle, const ble_gatt_error *error, uint16_t,
 }
 
 int write_cb(uint16_t handle, const ble_gatt_error *error, ble_gatt_attr *, void *arg) {
+    CallbackLock lock;
     if (current(arg) && handle == connection.load()) done(error->status);
     return 0;
 }
@@ -347,6 +380,10 @@ void host_task(void *) {
 void host_reset(int reason) {
     xEventGroupClearBits(events, kSynced);
     connection = BLE_HS_CONN_HANDLE_NONE;
+    // A reset can precede acceptance while ble_gap_connect is still starting.
+    // Only an already accepted procedure is known to have been cancelled.
+    auto waiting = ConnectState::Waiting;
+    connect_state.compare_exchange_strong(waiting, ConnectState::Idle);
     xEventGroupSetBits(events, kDisconnected);
     ESP_LOGE(kTag, "NimBLE reset: reason=%d", reason);
 }
@@ -420,8 +457,8 @@ const char *run_scan(bool diagnostics) {
     }
     const bool completed = wait_stage("scan", kScanMs + 2000);
     if (!completed && !stop_scan()) {
-        ESP_LOGE(kTag, "Cannot confirm discovery stopped; reboot required");
-        faulted = true;
+        ESP_LOGE(kTag, "Cannot confirm discovery stopped");
+        cleanup_failed("scan_cancel_failed");
     }
     xSemaphoreTake(rx_mutex, portMAX_DELAY);
     generation.fetch_add(1);
@@ -438,27 +475,47 @@ const char *run_scan(bool diagnostics) {
     return nullptr;
 }
 
+// Only the current owner of busy may reconcile our cached handle. NimBLE
+// removes the host entry before delivering the disconnect callback.
+bool link_gone() {
+    const auto handle = connection.load();
+    if (handle == BLE_HS_CONN_HANDLE_NONE) return true;
+    if (ble_gap_conn_find(handle, nullptr) != BLE_HS_ENOTCONN) return false;
+    connection = BLE_HS_CONN_HANDLE_NONE;
+    return true;
+}
+
 bool disconnect() {
     awaiting_frame = false;
-    const auto handle = connection.load();
-    if (handle == BLE_HS_CONN_HANDLE_NONE) {
-        // Also cancel a connection attempt which may still be waiting for advertising.
-        if (ble_gap_conn_active()) {
-            begin_stage();
-            ble_gap_conn_cancel();
-            if (!wait_stage("connect_cancel", 2000) && ble_gap_conn_active()) return false;
+    if (connect_pending()) {
+        // Inactive can also mean CONNECT is still being delivered. Wait for
+        // its result before deciding whether there is a link to terminate.
+        if (ble_gap_conn_active()) ble_gap_conn_cancel();
+        if (connect_pending())
+            xEventGroupWaitBits(events, kDone | kDisconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
+        CallbackLock lock;
+        if (connect_pending()) {
+            cleanup_failed("connect_cancel_timeout");
+            return false;
         }
-        return true;
     }
-    xEventGroupClearBits(events, kDisconnected);
-    const int rc = ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
-    if (rc != 0 && connection.load() != BLE_HS_CONN_HANDLE_NONE) {
-        ESP_LOGE(kTag, "Disconnect could not start: %d", rc);
-        return false;
+
+    const auto handle = connection.load();
+    if (handle == BLE_HS_CONN_HANDLE_NONE) return true;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const int rc = ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
+        if (link_gone()) return true;
+        const bool terminating = rc == 0 || rc == BLE_HS_EALREADY;
+        xEventGroupWaitBits(events, kDisconnected, pdTRUE, pdFALSE,
+                            pdMS_TO_TICKS(terminating ? 3000 : 200));
+        if (link_gone()) return true;
+        if (terminating || attempt == 1) {
+            ESP_LOGE(kTag, "Disconnect unresolved: status=%d", rc);
+            cleanup_failed(terminating ? "disconnect_timeout" : "disconnect_start_failed");
+            return false;
+        }
     }
-    if (connection.load() != BLE_HS_CONN_HANDLE_NONE)
-        xEventGroupWaitBits(events, kDisconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(3000));
-    return connection.load() == BLE_HS_CONN_HANDLE_NONE;
+    return false;
 }
 
 void print_trace(const NotificationTrace &trace, const char *address) {
@@ -537,7 +594,11 @@ const char *query(const Device &device, redodo::Sample &sample, bool diagnostics
     service_start = service_end = rx_handle = rx_end = tx_handle = cccd_handle = 0;
     rx_properties = tx_properties = 0;
     begin_stage();
+    connect_state = ConnectState::Starting;
     int rc = ble_gap_connect(own_address_type, &device.address, 10000, nullptr, gap_event, cookie());
+    // A synchronous callback may already have moved Starting to Idle.
+    auto starting = ConnectState::Starting;
+    connect_state.compare_exchange_strong(starting, rc == 0 ? ConnectState::Waiting : ConnectState::Idle);
     if (!stage_result(rc, "connect", 12000)) return "connect_failed";
     begin_stage();
     rc = ble_gattc_disc_all_svcs(connection.load(), services_cb, cookie());
@@ -598,8 +659,11 @@ void worker(void *) {
         completion.scan = operation.kind == Kind::Scan;
         // A web scan also reuses the device table, without printing indices.
         if (completion.scan) serial_scan_valid = false;
-        generation.fetch_add(1);
-        xEventGroupClearBits(events, kDone | kDisconnected | kFrame);
+        {
+            CallbackLock lock;
+            generation.fetch_add(1);
+            xEventGroupClearBits(events, kDone | kDisconnected | kFrame);
+        }
         const char *error = nullptr;
         if (!(xEventGroupWaitBits(events, kSynced, pdFALSE, pdTRUE, pdMS_TO_TICKS(5000)) & kSynced)) {
             error = "ble_not_synced";
@@ -636,7 +700,6 @@ void worker(void *) {
             completion.has_sample = !error;
         }
         if (!disconnect()) {
-            faulted = true;
             error = "disconnect_cleanup_failed_reboot_required";
         }
         completion.error = error;
@@ -660,9 +723,19 @@ void worker(void *) {
 const char *submit(Kind kind, unsigned index, battery::Completion callback = nullptr,
                    void *context = nullptr, const battery::Discovery *device = nullptr) {
     if (!initialized.load()) return "error ble_unavailable";
-    if (faulted.load()) return "error ble_cleanup_fault_reboot_required";
     bool expected = false;
     if (!busy.compare_exchange_strong(expected, true)) return "error ble_busy";
+    // No polling task or forced reset. A later request can resume only after
+    // the previous procedure and any link have verifiably ended.
+    if (faulted.load()) {
+        if (!is_synced() || connect_pending() || ble_gap_conn_active() ||
+            ble_gap_disc_active() || !link_gone()) {
+            busy = false;
+            return "error ble_cleanup_fault_reboot_required";
+        }
+        faulted = false;
+        ESP_LOGI(kTag, "BLE cleanup confirmed; monitoring can resume");
+    }
     Operation operation{kind, index};
     operation.callback = callback;
     operation.context = context;
@@ -718,6 +791,7 @@ bool reserve_maintenance() {
 }
 void release_maintenance() { busy = false; }
 bool is_faulted() { return faulted.load(); }
+const char *last_cleanup_failure() { return last_cleanup_error.load(); }
 bool is_synced() { return events && (xEventGroupGetBits(events) & kSynced); }
 void status() {
     std::printf("ble_status initialized=%d synced=%d busy=%d faulted=%d\n", initialized.load(),

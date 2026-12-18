@@ -13,6 +13,8 @@ bool is_busy();
 bool reserve_maintenance();
 void release_maintenance();
 bool is_faulted();
+// Last unresolved cleanup stage since boot, retained after recovery.
+const char *last_cleanup_failure();
 // Set only after the host has established its local identity. Cleared on reset.
 bool is_synced();
 void status();

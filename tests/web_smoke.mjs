@@ -350,10 +350,21 @@ try {
   assert.match(await evaluate(`${loadCard}.querySelector('.error').textContent`), /connect failed.*last good reading/);
   assert.equal(await evaluate("document.querySelector('#batteries .stats').textContent"), '1.500 A · 12.3 h to full');
 
+  fixture.ble_faulted = true;
+  fixture.ble_cleanup_error = 'disconnect_timeout';
+  loadPack.last_error = 'error ble_cleanup_fault_reboot_required';
+  retry.error = 'disconnect_cleanup_failed_reboot_required';
+  await evaluate('load()');
+  assert(await evaluate("document.getElementById('message').textContent.includes('Try Refresh all')"));
+  assert(await evaluate("!document.getElementById('refresh').disabled"));
+  assert(await evaluate("document.getElementById('detail-status').textContent.includes('Bluetooth cleanup still pending')"));
+  assert(await evaluate("document.getElementById('jobs').textContent.includes('Bluetooth disconnect could not be confirmed')"));
+  fixture.ble_faulted = false; // The historical cleanup reason survives recovery.
   job('refresh', loadPack.name);
   fixture.uptime_ms += 300000;
   Object.assign(loadPack, battery(1), {current_a: -3, soc_pct: 78});
   await evaluate('load()');
+  assert.equal(await evaluate("document.getElementById('message').textContent"), '');
   await waitFor("document.querySelector('.detail-power')?.textContent === '-39.3 W'");
   assert(await evaluate("!document.getElementById('detail-status').textContent.includes('failed')"));
   assert(await evaluate("document.getElementById('analytics-values').textContent.includes('Time to empty12.3 h')"));

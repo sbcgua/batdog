@@ -45,6 +45,7 @@ inline int ble_hs_util_ensure_addr(int) { return 0; }
 int ble_hs_id_infer_auto(int, uint8_t *);
 
 constexpr int BLE_HS_CONN_HANDLE_NONE = 0xffff, BLE_HS_EDONE = 1, BLE_HS_EALREADY = 2;
+constexpr int BLE_HS_ENOTCONN = 3;
 constexpr int BLE_ERR_REM_USER_CONN_TERM = 1;
 constexpr int BLE_UUID_TYPE_16 = 16, BLE_UUID_TYPE_32 = 32, BLE_UUID_STR_LEN = 37;
 struct ble_uuid_t { unsigned type, value; };
@@ -78,21 +79,19 @@ struct ble_gap_event {
     ble_gap_disc_desc disc;
     struct { int reason; } disc_complete;
     struct { int status; uint16_t conn_handle; } connect;
+    struct { struct { uint16_t conn_handle; } conn; } disconnect;
     struct { uint16_t attr_handle, conn_handle; os_mbuf *om; } notify_rx;
 };
 using GapCallback = int (*)(ble_gap_event *, void *);
 int ble_gap_disc(uint8_t, int, ble_gap_disc_params *, GapCallback, void *);
 int ble_gap_disc_active();
 int ble_gap_disc_cancel();
-inline int ble_gap_conn_active() { return 0; }
-inline int ble_gap_conn_cancel() { return 0; }
+int ble_gap_conn_active();
+int ble_gap_conn_cancel();
+struct ble_gap_conn_desc;
+int ble_gap_conn_find(uint16_t, ble_gap_conn_desc *);
 int ble_gap_terminate(uint16_t, int);
-inline int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback cb, void *arg) {
-    ble_gap_event e{};
-    e.type = BLE_GAP_EVENT_CONNECT;
-    e.connect.conn_handle = 1;
-    return cb(&e, arg);
-}
+int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback, void *);
 constexpr int BLE_GATT_CHR_PROP_NOTIFY = 1, BLE_GATT_CHR_PROP_WRITE = 2, BLE_GATT_CHR_PROP_WRITE_NO_RSP = 4;
 struct ble_gatt_error { int status; };
 struct ble_gatt_svc { ble_uuid_any_t uuid; uint16_t start_handle, end_handle; };

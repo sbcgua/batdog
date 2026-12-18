@@ -8,6 +8,7 @@
 namespace {
 std::map<std::string,std::vector<uint8_t>> disk;
 bool writable=true, busy=false, locked=false;
+const char *cleanup_error = nullptr;
 unsigned writes=0;
 int64_t now=1000;
 battery::Completion callback=nullptr;
@@ -38,6 +39,7 @@ void nvs_close(nvs_handle_t) {}
 namespace battery_ble {
 bool is_busy() { return busy; }
 bool is_faulted() { return false; }
+const char *last_cleanup_failure() { return cleanup_error; }
 const char *scan(battery::Completion cb,void *ctx) { callback=cb; callback_context=ctx; busy=true; return "ble accepted"; }
 const char *read_address(const battery::Discovery &,battery::Completion cb,void *ctx) { return scan(cb,ctx); }
 }

@@ -1,7 +1,11 @@
 Minor wishes:
-    - restart (rename auto updates to settings/configuration)
-    - Watts move up + color
+    - Move Power attrribute in battery section to upper section. The logic is that it a) frequently checked and b) computed (like other attrs in the top section). Also color it similarly to "Signed current" (red/green depending on the sign)
+    - Possibilty to restart the device (e.g. if BLE stucks). Suggestion is to rename "Automatic checks" section to "Settings" (or comparable) and be able to add other config params there (in the future) and, in particular, the Reset button. The button should confirm the action with the user just in case.
 
 Chore:
     - review docs again, cleanup history
-    - separate diag
+    - separate device diagnostic logic
+    - move design dir inside docs (and update all refs)
+
+Major:
+    - Move to C3 hardware?

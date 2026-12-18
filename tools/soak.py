@@ -16,6 +16,46 @@ except ImportError:
     import ota
 
 
+# Only firmware constants may leave memory. The same records include user aliases.
+OPERATION_ERRORS = (
+    'ble_not_synced', 'scan_start_failed', 'scan_timeout_or_reset', 'connect_failed',
+    'service_discovery_failed', 'ffe0_service_missing', 'characteristic_discovery_failed',
+    'required_characteristics_missing', 'descriptor_discovery_failed', 'rx_cccd_missing',
+    'notification_subscribe_failed', 'status_write_failed', 'response_timeout_or_disconnect',
+    'disconnect_cleanup_failed_reboot_required', 'error ble_cleanup_fault_reboot_required',
+    'error ble_unavailable', 'error ble_queue_full', 'invalid_frame', 'implausible_pack_values',
+    'implausible_cell_values', 'not_a_4s_profile', 'pack_cell_voltage_mismatch',
+    'no_valid_sample', 'registry_full', 'storage_failed',
+)
+CLEANUP_ERRORS = ('connect_cancel_timeout', 'disconnect_timeout', 'disconnect_start_failed', 'scan_cancel_failed')
+
+
+def operation_errors(operations):
+    # Wait for the final outcome, including successful retries. Firmware keeps 24 jobs.
+    events = {}
+    for job in operations[:24]:
+        if not isinstance(job, dict):
+            continue
+        job_id, kind, state = job.get('id'), job.get('kind'), job.get('state')
+        if type(job_id) is not int or not 1 <= job_id <= 0xffffffff or kind not in ('scan', 'register', 'refresh'):
+            continue
+        if state != 'error' and not (state in ('done', 'cancelled') and job.get('retry_error')):
+            continue
+        event = {'id': job_id, 'kind': kind, 'state': state}
+        for key in ('error', 'retry_error'):
+            value = job.get(key)
+            if value:
+                event[key] = value if value in OPERATION_ERRORS else 'other_error'
+        for key in ('attempts', 'duration_ms'):
+            value = job.get(key)
+            if type(value) is int and 0 <= value <= 0xffffffff:
+                event[key] = value
+        if type(job.get('scheduled')) is bool:
+            event['scheduled'] = job['scheduled']
+        events[job_id] = event
+    return events
+
+
 def number(value):
     if type(value) is not int or value < 0:
         raise ValueError
@@ -69,7 +109,8 @@ def state_metrics(host, previous):
         'verified_retained': 0, 'changed_samples': 0,
     }
     # Keep identifiers in memory only, for one successful snapshot across polls.
-    known = previous.get('samples', {}) if uptime >= previous.get('uptime', 0) else {}
+    same_boot = uptime >= previous.get('uptime', 0)
+    known = previous.get('samples', {}) if same_boot else {}
     samples = {}
     seen = set()
     for pack in state['batteries']:
@@ -107,7 +148,15 @@ def state_metrics(host, previous):
                             metrics['changed_samples'] += 1
         else:
             metrics[result] += 1
-    previous.update(uptime=uptime, samples=samples)
+    errors = operation_errors(state['operations'])
+    seen_errors = previous.get('error_ids', set()) if same_boot else set()
+    new_errors = [event for job_id, event in errors.items() if job_id not in seen_errors]
+    if new_errors:
+        metrics['operation_errors'] = new_errors
+    cleanup = state.get('ble_cleanup_error')
+    if cleanup:
+        metrics['ble_cleanup_error'] = cleanup if cleanup in CLEANUP_ERRORS else 'other_error'
+    previous.update(uptime=uptime, samples=samples, error_ids=set(errors))
     return metrics
 
 
@@ -124,7 +173,7 @@ def measure(function, *args):
     return metrics
 
 
-def record(client, output, duration, interval):
+def record(client, output, duration, interval, *, https_only=False):
     previous, last_uptime = {}, None
     last_failures = None
     summary = {'samples': 0, 'failed_polls': 0, 'observed_resets': 0, 'dropped_samples': 0,
@@ -136,7 +185,7 @@ def record(client, output, duration, interval):
             started = time.monotonic()
             utc = datetime.now(timezone.utc).isoformat()
             pending = workers.submit(measure, status_metrics, client)
-            state = workers.submit(measure, state_metrics, client.host, previous).result()
+            state = None if https_only else workers.submit(measure, state_metrics, client.host, previous).result()
             status = pending.result()
             if 'uptime_ms' in status:
                 uptime = status['uptime_ms']
@@ -150,12 +199,14 @@ def record(client, output, duration, interval):
                         summary['new_state_failures'] += max(0, count - last_failures)
                     last_failures = count
             summary['samples'] += 1
-            summary['failed_polls'] += ('error' in status or 'error' in state or not status['boot_confirmed']
-                                        or not state['available'] or state['ble_faulted'])
-            for key in ('dropped_samples', 'changed_samples', 'verified_retained'):
-                summary[key] += state.get(key, 0)
-            summary['ble_busy_polls'] += state.get('ble_busy', False)
-            summary['mixed_polls'] += bool(state.get('ok') and state.get('error_checks'))
+            failed = 'error' in status or not status['boot_confirmed']
+            if state is not None:
+                failed |= 'error' in state or not state['available'] or state['ble_faulted']
+                for key in ('dropped_samples', 'changed_samples', 'verified_retained'):
+                    summary[key] += state.get(key, 0)
+                summary['ble_busy_polls'] += state.get('ble_busy', False)
+                summary['mixed_polls'] += bool(state.get('ok') and state.get('error_checks'))
+            summary['failed_polls'] += failed
             row = {'utc': utc, 'http': state, 'https': status, 'totals': summary}
             print(json.dumps(row), file=output, flush=True)
             if status.get('error') == 'ota_rejected':
@@ -179,7 +230,8 @@ def main(argv=None):
     parser.add_argument('--url', required=True, help='HTTPS origin of the device, HTTP uses the same host on port 80')
     parser.add_argument('--trust', type=Path, default=ota.DEFAULT_TRUST, help='USB-enrolled public certificate and salt')
     parser.add_argument('--duration', type=int, default=300, help='Polling window in seconds, 1..604800 (default 300)')
-    parser.add_argument('--interval', type=int, default=30, help='Seconds between request pairs, 2..3600 (default 30)')
+    parser.add_argument('--interval', type=int, default=30, help='Seconds between polls, 2..3600 (default 30)')
+    parser.add_argument('--https-only', action='store_true', help='Skip HTTP state to isolate HTTPS status traffic')
     args = parser.parse_args(argv)
     if not 1 <= args.duration <= 604800 or not 2 <= args.interval <= 3600:
         parser.error('Use a duration of 1..604800 and an interval of 2..3600 seconds')
@@ -191,7 +243,7 @@ def main(argv=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('x', encoding='utf-8') as output:
             print('Evidence:', path, flush=True)
-            return record(client, output, args.duration, args.interval)
+            return record(client, output, args.duration, args.interval, https_only=args.https_only)
     except KeyboardInterrupt:
         print('Recorder stopped.', file=sys.stderr)
         return 130

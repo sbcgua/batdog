@@ -304,6 +304,8 @@ void snapshot(JsonResponse &json, bool serial) {
     json.string("error", storage_error ? storage_error : "");
     json.boolean("ble_busy", battery_ble::is_busy());
     json.boolean("ble_faulted", battery_ble::is_faulted());
+    if (const char *reason = battery_ble::last_cleanup_failure())
+        json.string("ble_cleanup_error", reason);
     json.number("capacity", monitor::kMaxBatteries);
     json.number("freshness_ms", store.freshness_ms());
     json.number("stale_after_ms", store.stale_ms());

@@ -59,6 +59,8 @@ Under **Automatic checks**, choose an interval from 1 to 60 minutes or **Off**, 
 
 Cards show the age of the last successful reading and, when available, the next check. Details show the latest completed check. During a connection retry, the check stays pending and the previous result remains visible. A failed check keeps the last good reading alongside the error. A reading also becomes stale when its age exceeds the interval plus one minute, or 60 seconds with automatic checks off. The registry and interval survive restarts. Readings and analytics start empty on each boot.
 
+If the dashboard says Bluetooth cleanup is pending, wait for the next automatic check or choose **Refresh all**. If the warning persists, [save the diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware) and restart the ESP32. Firmware 0.6.4 and earlier requires a restart after a cleanup fault.
+
 If the saved interval is unreadable, Batdog uses five minutes and shows a warning. Choose **Automatic checks**, select the desired interval or **Off**, and press **Save**. You can save five minutes directly. The warning clears after the setting is written successfully.
 
 For packs other than 100 Ah, [set the nominal capacity](ANALYTICS.md#usb-settings) for more useful charge estimates. For access problems or missing readings, see [serial and BLE diagnostics](DEVELOPMENT.md).

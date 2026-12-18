@@ -6,7 +6,11 @@ const node = (tag, text, className) => {
   if (className) element.className = className;
   return element;
 };
-const friendly = text => String(text || '').replaceAll('_', ' ');
+function friendly(text) {
+  if (text === 'disconnect_cleanup_failed_reboot_required') return 'Bluetooth disconnect could not be confirmed';
+  if (text === 'error ble_cleanup_fault_reboot_required') return 'Bluetooth cleanup still pending';
+  return String(text || '').replaceAll('_', ' ');
+}
 let state = null, loadedAt = 0, firstLoad = true, loadSequence = 0, appliedSequence = 0;
 let editorContext = null, detailId = null, lastOperations = [];
 let intervalDirty = false, savingInterval = false;
@@ -166,7 +170,7 @@ function render() {
   }
   setStatus('activity-status', active.length ? `${active.length} pending` : '');
   if (state.error) setStatus('message', friendly(state.error));
-  else if (state.ble_faulted) setStatus('message', 'Bluetooth cleanup failed. Restart the ESP32 to recover.');
+  else if (state.ble_faulted) setStatus('message', 'Bluetooth cleanup is pending. Try Refresh all. If this persists, restart the ESP32.');
   else {
     const failures = jobs.filter(job => lastOperations.includes(job.id) && job.state === 'error');
     setStatus('message', failures.map(job => `${job.name || 'Operation'}: ${friendly(job.error)}`).join('; '));
