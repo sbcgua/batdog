@@ -612,3 +612,29 @@ Ten native suites, 82 Python tests, the Node simulator tests and the Edge smoke 
 The second 0.6.5 build includes signed power below the chart and a confirmed restart under Settings. Its image digest is `7f75529736c17ecdf95f188a838a8262de3dcb5565cedff3c9e9872fbd3469a4`. The 1,316,112-byte application has 33% of the slot free. All four embedded dashboard assets matched the checkout. Regenerating the favicon from the relocated design source produced an identical icon.
 
 Ten native suites and 82 Python tests passed. Simulated HTTP and OTA tests covered confirmation, allocation failure, busy and faulted BLE states, unconfirmed boots, exclusion during uploads and delayed restart. The Node simulator retained registrations and settings across a dashboard restart and cleared readings and history. Edge checked cancellation, duplicate clicks, reconnection and power colors in both themes. No physical restart or T8 deployment was performed.
+
+## 2026-12-21 - Four-pack monitoring on 0.6.5
+
+The user supplied `build/ttgo-t8/soak-20261218T213043846960Z.jsonl` from the [read-only recorder](DEVELOPMENT.md#read-only-hardware-run). The 72-hour run covered 8,633 paired polls from December 18 at 21:30:43 to December 21 at 21:30:14 UTC. Starts were 30.01–30.04 seconds apart. All 8,632 successful authenticated responses showed a confirmed boot and the [second 0.6.5 image](#2026-12-18---dashboard-changes-before-deploying-065). Both uptime series increased throughout. Final uptime was 72 h 3 min.
+
+### BLE and retained readings
+
+All 8,630 HTTP snapshots showed four registered batteries. None reported a current BLE fault or a retained cleanup error. The run passed the 69 h 11 min uptime at which the [0.6.4 fault](#2026-12-18---automatic-monitoring-on-064) first appeared. This verifies continued operation in this run. Recovery from an actual cleanup fault remains tested only in simulation.
+
+The recorder captured 401 distinct refresh operations with a first-attempt `connect_failed`. Of these, 323 succeeded on retry (80.5%) and 78 failed twice. There were 72 separate periods with at least one failed last check. All ended with four successful last checks, within about ten minutes of the first observed error in each period. All 777 failed pack observations across 750 snapshots matched their previous sample timestamp and summary values. No cached samples disappeared or changed. The recording omits pack identities and successful first attempts.
+
+In the first 5,316 polls of each run, failed last checks accounted for 453 of 21,260 pack observations (2.13%) on 0.6.5 and 180 of 21,192 (0.85%) on 0.6.4. These are repeated observations of the latest results. They do not measure the failure probability of individual reads or establish a firmware effect.
+
+### Transport and resource measurements
+
+Both requests succeeded in 8,629 pairs (99.95%). Three HTTP requests and one HTTPS request reported `ConnectionResetError`, with the other endpoint responding each time. These account for all four failed polls. Successful requests had median and 95th percentile latencies of 203 and 284 ms for HTTP, and 1,276 and 1,402 ms for HTTPS. No state build failed. The longest reported state build took 42,098 µs.
+
+The lifetime heap minimum reached 8,956 bytes on December 19 at 18:17:44 UTC and held for the remaining 51 hours. HTTP reported BLE busy on that poll and the previous drop to 9,960 bytes. The corresponding HTTPS readings already showed about 39,500 bytes free. The samples cannot identify the allocation responsible. With a state response buffered, minimum free heap was 22,952 bytes and the minimum largest block was 12,288 bytes. Minimum unused stack was 2,040 bytes for main, 5,104 for BLE, 4,656 for HTTP and 4,876 for HTTPS.
+
+Daily medians in bytes for successful pairs with 24 operations and BLE idle at the HTTP snapshot showed no sustained decline.
+
+| Elapsed hours | Pairs | HTTP free heap | HTTPS free heap | HTTPS largest block |
+| --- | ---: | ---: | ---: | ---: |
+| 0–24 | 2,772 | 60,416 | 39,536 | 34,816 |
+| 24–48 | 2,814 | 60,536 | 39,908 | 34,816 |
+| 48–72 | 2,804 | 60,468 | 39,880 | 34,816 |

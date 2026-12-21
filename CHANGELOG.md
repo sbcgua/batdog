@@ -2,12 +2,12 @@
 
 Firmware milestones for the TTGO T8. Device checks and user reports are identified where recorded.
 
-## 0.6.5 · BLE cleanup recovery (local build)
+## 0.6.5 · BLE cleanup recovery
 
 - Battery details show signed power below the charge chart. **Settings** groups automatic checks and a [confirmed device restart](docs/SETUP.md#restart-the-monitor).
 - A delayed disconnect callback can no longer block monitoring permanently when NimBLE already confirms the link is gone. If cleanup remains uncertain, Batdog blocks new BLE work and rechecks on the next scheduled or manual request.
 - The dashboard explains how to retry. The [recorder](docs/DEVELOPMENT.md#read-only-hardware-run) captures failed operations, retries and the last cleanup stage without battery identifiers.
-- [Local tests and the T8 build](docs/NOTES.md#2026-12-18---ble-recovery-tests-on-065) passed. Hardware validation is pending.
+- [Local tests and the T8 build](docs/NOTES.md#2026-12-18---ble-recovery-tests-on-065) passed. The [72-hour T8 recording](docs/NOTES.md#2026-12-21---four-pack-monitoring-on-065) confirmed the dashboard build and showed no restart, BLE cleanup fault or failed state build. All four packs finished with successful checks.
 
 ## 0.6.4 · Resource validation
 
