@@ -1,0 +1,127 @@
+# Batdog maintainability plan
+
+Agreed on 2026-12-22 after reviewing 0.6.5 at `a5ad2e2`. This is the
+Phase 3 implementation plan. The [original audit](AUDIT.md) describes 0.6.2.
+Use the [roadmap](ROADMAP.md) for priorities and the [verification log](docs/NOTES.md)
+for dated evidence.
+
+**Checkpoint · 2026-12-22.** [3.1 passed locally](docs/NOTES.md#2026-12-22---phase-31-development-checks).
+The first hosted run is pending. Next is [3.2](#32-architecture-and-api-documentation).
+Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
+
+## Starting point
+
+Phases 0 and 1 are complete. Phase 2 met its main objectives. The
+[72-hour T8 test](docs/NOTES.md#2026-12-21---four-pack-monitoring-on-065)
+covered four packs and 8,633 paired polls. There were four transport failures,
+no observed restarts, cleanup faults, failed state builds or lost cached
+readings. Every observed period of failed checks ended in recovery. The
+minimum reported heap was 8,956 bytes. Actual cleanup fault recovery remains
+verified only in simulation. The remaining hardware checks stay on the roadmap.
+
+Preserve the SDK-independent core, single BLE worker, bounded storage, ten-pack
+limit, RAM analytics, NVS, HTTP polling, embedded dependency-free dashboard
+and separate authenticated OTA service. Leave TLS, sockets, task stacks,
+retry timings and partition layout alone unless new measurements warrant a change.
+MQTT and Home Assistant remain deferred.
+
+## Increments
+
+### 3.1 Engineering baseline and automation
+
+- Establish repeatable local Windows and SSH/`wslc` checks. Reuse the pinned
+  ESP-IDF image for GitHub Actions. Run the Python suite including Windows
+  wrappers, Node simulator, native suites and T8 build. Report image size.
+  Keep Edge smoke checks local initially. No deployment credentials or hardware.
+- Extract the ten native suites into one data-driven runner usable independently
+  in the SDK environment. Keep the current compiler flags, pinned cJSON,
+  real handler tests, simulated 72-hour exercise and failure propagation.
+- Pin development-only clang-format, Ruff, Prettier and ESLint. Start with
+  focused static checks, including clang-tidy on portable code. Separate
+  mechanical formatting from behavior changes. Prefer readable control flow,
+  meaningful statements on separate lines, explicit units and ownership comments.
+- Verify a clean local baseline before refactoring. Record hosted CI results
+  separately once the workflow has actually run.
+
+### 3.2 Architecture and API documentation
+
+- Write `docs/ARCHITECTURE.md` covering dependencies, task and callback
+  ownership, lock boundaries, job lifecycle, retries, startup, recovery,
+  persistence, resource limits and target assumptions.
+- Write `docs/API.md` from the actual dashboard handlers and tests. Include
+  request limits, acknowledgement versus completion, statuses, stable errors,
+  state and details, freshness, discovery generation, restart exclusion,
+  synthetic examples and simulator differences. Link to [OTA](docs/OTA.md).
+- Write `docs/PROTOCOL.md` from the Redodo decoder and recorded observations.
+  Distinguish confirmed from provisional interpretations. Verify examples and
+  links, then keep the guides current through each change.
+
+### 3.3 Typed internal results
+
+Replace comparisons of serial replies in BLE admission, the connection retry
+decision and HTTP error classification with small domain-specific result codes.
+Keep diagnostic text where it carries no policy. Test busy deferral, attempt
+counts, retry eligibility, terminal errors, public JSON and serial strings,
+HTTP statuses and allocation failures. Preserve every external contract.
+
+### 3.4 Monitor service
+
+1. Extract registry, interval and per-identity capacity storage. Add independent
+   synthetic byte fixtures and layout checks before moving code. Preserve NVS
+   namespaces, keys, version, validation, repair behavior and write frequency.
+2. Move route and cJSON interpretation into the HTTP adapter. Expose application
+   operations independent of HTTP. Preserve acknowledgement allocation before
+   mutation and atomic persistence.
+3. Extract serialization. Account for analytics expiration during reads. Keep
+   coherent snapshots, 1 KiB blocks, all-or-error construction and unlocked
+   transmission. Retain the 24 KiB tracked response budget in the full fixture.
+4. Group cache, analytics and nominal capacity per battery. Keep the persisted
+   registry separate. Test removal, shifting, re-registration and pending jobs.
+5. Move safe parsing and output out of the mutex. Measure contention before
+   changing consistency boundaries or allocating another snapshot.
+
+### 3.5 Browser consistency
+
+This increment can run independently. Add delayed and failed request fixtures
+first. A mock request review reproduced an older failed poll overriding a newer
+success and an accepted scan being reported as rejected after a failed reload.
+Separate acknowledgement from synchronization and ignore obsolete responses.
+Derive pending, failed, stale and offline presentation consistently for cards
+and details using their respective receipt times. Test recovery, colors,
+estimates, focus and restart behavior. Share selected API fixtures with the
+simulator without simulating radio timing or adding runtime dependencies.
+
+### 3.6 BLE and diagnostics
+
+Cover duplicate advertisements, scan responses, address type and byte order,
+candidate replacement at capacity, incomplete GATT profiles, write modes and
+late callbacks with reused handles. Then extract discovery and diagnostic
+formatting separately. Preserve the 0.6.5 lifecycle, worker-owned buffers,
+callback synchronization, generation retirement, cleanup and maintenance
+exclusion. Scheduled reads already skip raw captures. Improve USB matching of
+acceptance, operation, index and ping while allowing early completion. Consider
+request tokens only if ambiguity remains.
+
+### 3.7 Integration and future ports
+
+Run all regression suites, inspect application size and compare memory budgets.
+Document board assumptions in the console, build target, flash layout, USB
+helper and both OTA image validators. Consolidate duplicate board identity
+where useful. Preserve strict target checks. Actual M5Stamp C3 configuration,
+console choice, migration and rollback tests, builds and hardware acceptance
+belong to Phase 4. Plan a separately approved short T8 acceptance run and
+extended monitoring after firmware integration, particularly after BLE changes.
+
+## Resuming work
+
+Read [AGENTS.md](AGENTS.md), this plan, the roadmap and the latest relevant
+verification notes. Inspect the Git status and both diffs. Preserve existing
+work. Use small, independently tested increments and selective independent
+review for concurrency and storage changes. Keep build and simulated results
+separate from physical observations. Do not flash, upload, restart the device,
+stage or commit without explicit approval.
+
+At each checkpoint record what passed, what remains unverified and the next
+increment. The initial local baseline was ten native suites, 82 Python tests,
+the Node simulator, Edge smoke tests and a 1,316,112-byte T8 application.
+The deployed reference remains 0.6.5.

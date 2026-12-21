@@ -9,9 +9,12 @@ namespace {
 struct Costs {
     size_t calls = 0, live = 0, peak = 0, largest = 0, fail_at = 0;
 } costs;
-struct alignas(std::max_align_t) Header { size_t size; };
+struct alignas(std::max_align_t) Header {
+    size_t size;
+};
 void *allocate(size_t size) {
-    if (++costs.calls == costs.fail_at) return nullptr;
+    if (++costs.calls == costs.fail_at)
+        return nullptr;
     auto *p = static_cast<Header *>(std::malloc(sizeof(Header) + size));
     assert(p);
     p->size = size;
@@ -21,7 +24,8 @@ void *allocate(size_t size) {
     return p + 1;
 }
 void release(void *data) {
-    if (!data) return;
+    if (!data)
+        return;
     auto *p = static_cast<Header *>(data) - 1;
     assert(p->size <= costs.live);
     costs.live -= p->size;
@@ -31,7 +35,8 @@ Request request_api(const char *path, httpd_method_t method, size_t fail_at, int
     Request request;
     request.before_send = [](const Request &r) {
         assert(!locked);
-        if (r.status == "503 Service Unavailable") assert(costs.live == 0);
+        if (r.status == "503 Service Unavailable")
+            assert(costs.live == 0);
     };
     request.fail_chunk = fail_chunk;
     httpd_req_t raw{path, 0, &request};
@@ -59,10 +64,11 @@ void measure(const char *path) {
         assert(get_handler(HTTP_GET)(&raw) == ESP_OK);
         assert(normal.response == response.response);
     }
-    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::steady_clock::now() - start).count();
-    std::printf("HTTP host %s bytes=%zu calls=%zu peak=%zu largest=%zu mean_us=%.1f\n",
-                path, response.response.size(), costs.calls, costs.peak, costs.largest, us / 100.0);
+    const auto us =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start)
+            .count();
+    std::printf("HTTP host %s bytes=%zu calls=%zu peak=%zu largest=%zu mean_us=%.1f\n", path,
+                response.response.size(), costs.calls, costs.peak, costs.largest, us / 100.0);
 }
 
 battery::Result good() {
@@ -104,7 +110,8 @@ void fill() {
     }
     run_next(scan);
     now = 259200000;
-    for (int i = 0; i < 10; ++i) run_next(good());
+    for (int i = 0; i < 10; ++i)
+        run_next(good());
     battery::Result failure;
     failure.duration_ms = 10000;
     for (int i = 0; i < 24; ++i) {
@@ -144,7 +151,8 @@ void check_full() {
     const auto *packs = field(root, "batteries");
     const auto *jobs = field(root, "operations");
     const auto *devices = field(root, "discovered");
-    assert(cJSON_GetArraySize(packs) == 10 && cJSON_GetArraySize(jobs) == 24 && cJSON_GetArraySize(devices) == 32);
+    assert(cJSON_GetArraySize(packs) == 10 && cJSON_GetArraySize(jobs) == 24 &&
+           cJSON_GetArraySize(devices) == 32);
     for (int i = 0; i < 10; ++i) {
         const auto *pack = cJSON_GetArrayItem(packs, i);
         assert(field(pack, "name")->valuestring == std::string(48, '"'));
@@ -168,7 +176,8 @@ void check_full() {
     JsonResponse serial;
     monitor_service::snapshot(serial, true);
     std::string text;
-    for (auto *p = serial.first(); p; p = p->next) text.append(p->data, p->used);
+    for (auto *p = serial.first(); p; p = p->next)
+        text.append(p->data, p->used);
     root = cJSON_ParseWithOpts(text.c_str(), nullptr, true);
     assert(!cJSON_HasObjectItem(root, "operations") && !cJSON_HasObjectItem(root, "discovered"));
     const auto *last = cJSON_GetArrayItem(field(root, "batteries"), 9);
@@ -182,13 +191,15 @@ void check_refresh() {
     const auto failed = request_api("/api/refresh", HTTP_POST, 2);
     assert(failed.status == "503 Service Unavailable");
     auto &store = monitor_service::store;
-    for (const auto &entry : store.config.entries) assert(!store.pending(entry.address));
+    for (const auto &entry : store.config.entries)
+        assert(!store.pending(entry.address));
     const auto accepted = request_api("/api/refresh", HTTP_POST, 0);
     assert(accepted.status == "202 Accepted");
     auto *root = cJSON_ParseWithOpts(accepted.response.c_str(), nullptr, true);
     assert(cJSON_GetArraySize(field(root, "operations")) == 10);
     cJSON_Delete(root);
-    for (const auto &entry : store.config.entries) assert(store.pending(entry.address));
+    for (const auto &entry : store.config.entries)
+        assert(store.pending(entry.address));
 }
 
 void mixed_checks() {
@@ -215,7 +226,8 @@ void mixed_checks() {
             for (int i = 0; i < 10; ++i) {
                 const auto *pack = cJSON_GetArrayItem(packs, i);
                 assert(cJSON_IsTrue(field(pack, "has_sample")));
-                if (second < 600) continue;
+                if (second < 600)
+                    continue;
                 const bool outage = i < 3 && second < 71 * hour;
                 if (outage) {
                     assert(!std::strcmp(field(pack, "last_error")->valuestring, "connect_failed"));
@@ -230,10 +242,12 @@ void mixed_checks() {
             }
             cJSON_Delete(root);
         }
-        if (!busy) continue;
+        if (!busy)
+            continue;
         ++attempts;
-        const auto running = std::find_if(store.jobs.begin(), store.jobs.end(),
-            [](const auto &job) { return job.state == monitor::State::Running; });
+        const auto running = std::find_if(store.jobs.begin(), store.jobs.end(), [](const auto &job) {
+            return job.state == monitor::State::Running;
+        });
         assert(running != store.jobs.end());
         const int index = store.find(running->entry.address);
         assert(index >= 0);
@@ -242,16 +256,18 @@ void mixed_checks() {
         if (index < 3 && second < 71 * hour) {
             result.has_sample = false;
             result.error = "connect_failed";
-            if (running->attempts == 2) ++failures;
+            if (running->attempts == 2)
+                ++failures;
         }
         busy = false;
         callback(result, callback_context);
     }
     assert(writes == saved_writes && failures > 2400);
-    for (const auto &sample : store.cache) assert(sample.valid && !*sample.error);
+    for (const auto &sample : store.cache)
+        assert(sample.valid && !*sample.error);
     std::printf("HTTP virtual 72h polls=%u attempts=%u terminal_failures=%u\n", polls, attempts, failures);
 }
-}
+} // namespace
 int main() {
     assert(web_server::initialize());
     assert(monitor_service::initialize());

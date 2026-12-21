@@ -1,5 +1,7 @@
 /.tools/
 /.local/
+/node_modules/
+/.ruff_cache/
 /managed_components/
 /sdkconfig
 /sdkconfig.old

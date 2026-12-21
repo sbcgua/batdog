@@ -1,10 +1,16 @@
 """Run inside the pinned ESP-IDF image; no host SDK is needed."""
+
 import json
 import os
-from pathlib import Path
+import shutil
 import subprocess
 import sys
-import shutil
+from pathlib import Path
+
+if __package__:
+    from .native_tests import run_native_tests
+else:
+    from native_tests import run_native_tests
 
 
 def prepare_tools_cache():
@@ -48,13 +54,20 @@ def main():
     build = root / "build" / settings["board"]
     build.mkdir(parents=True, exist_ok=True)
     print(f"Build account: uid={os.geteuid()} gid={os.getegid()}", flush=True)
-    for path in (root, build.parent, build,
-                 build / "sdk-reference/components/esp_rom/include",
-                 build / "sdk-reference/components/esp_rom/include/esp_rom_uart.h"):
+    for path in (
+        root,
+        build.parent,
+        build,
+        build / "sdk-reference/components/esp_rom/include",
+        build / "sdk-reference/components/esp_rom/include/esp_rom_uart.h",
+    ):
         if path.exists():
             info = path.stat()
-            print(f"Build path: {path} uid={info.st_uid} gid={info.st_gid} "
-                  f"mode={info.st_mode & 0o777:o} writable={os.access(path, os.W_OK)}", flush=True)
+            print(
+                f"Build path: {path} uid={info.st_uid} gid={info.st_gid} "
+                f"mode={info.st_mode & 0o777:o} writable={os.access(path, os.W_OK)}",
+                flush=True,
+            )
     # Retain exact pinned SDK references for debugging from Windows without
     # requiring an interactive shell in the build container.
     reference = build / "sdk-reference"
@@ -71,78 +84,34 @@ def main():
             destination = reference / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
-    compiler = shutil.which("c++")
-    if not compiler:
-        raise RuntimeError("The pinned container must provide a host C++ compiler for protocol tests")
-    test_binary = build / "redodo_protocol_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    str(root / "main/redodo_protocol.cpp"), str(root / "tests/redodo_protocol_test.cpp"),
-                    "-o", str(test_binary)], check=True)
-    subprocess.run([str(test_binary)], check=True)
-    monitor_test = build / "monitor_core_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    str(root / "main/monitor_core.cpp"), str(root / "tests/monitor_core_test.cpp"),
-                    "-o", str(monitor_test)], check=True)
-    subprocess.run([str(monitor_test)], check=True)
-    analytics_test = build / "battery_analytics_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    str(root / "tests/battery_analytics_test.cpp"), "-o", str(analytics_test)], check=True)
-    subprocess.run([str(analytics_test)], check=True)
-    network_test = build / "network_services_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    "-I", str(root / "tests"), str(root / "tests/network_services_test.cpp"),
-                    "-o", str(network_test)], check=True)
-    subprocess.run([str(network_test)], check=True)
-    # Compile the actual HTTP handlers against host I/O seams and pinned cJSON.
-    cjson = sdk / "components/json/cJSON"
-    cjson_object = build / "http_test_cjson.o"
-    subprocess.run(["cc", "-I", str(cjson), "-c", str(cjson / "cJSON.c"), "-o", str(cjson_object)], check=True)
-    ble_test = build / "battery_ble_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    "-I", str(root / "tests"), "-I", str(cjson), str(root / "main/redodo_protocol.cpp"),
-                    str(root / "tests/battery_ble_test.cpp"), str(cjson_object), "-o", str(ble_test)], check=True)
-    subprocess.run([str(ble_test)], check=True)
-    http_test = build / "web_server_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                    "-I", str(root / "tests/http_stubs"), "-I", str(cjson), "-I", str(root / "main"),
-                    str(root / "main/web_server.cpp"), str(root / "tests/web_server_test.cpp"),
-                    str(cjson_object), "-o", str(http_test)], check=True)
-    subprocess.run([str(http_test)], check=True)
-    monitor_service_test = build / "monitor_service_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    "-I", str(root / "tests"), "-I", str(cjson), str(root / "main/monitor_core.cpp"),
-                    str(root / "tests/monitor_service_test.cpp"), str(cjson_object),
-                    "-o", str(monitor_service_test)], check=True)
-    subprocess.run([str(monitor_service_test)], check=True)
-    resources = build / "http_resources_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
-                    "-I", str(root / "tests/http_stubs"), "-I", str(cjson), "-I", str(root / "main"),
-                    "-I", str(root / "tests"), str(root / "main/monitor_core.cpp"),
-                    str(root / "main/web_server.cpp"), str(root / "tests/http_resources_test.cpp"),
-                    str(cjson_object), "-o", str(resources)], check=True)
-    subprocess.run([str(resources)], check=True)
-    ota_test = build / "ota_policy_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    str(root / "tests/ota_policy_test.cpp"), "-o", str(ota_test)], check=True)
-    subprocess.run([str(ota_test)], check=True)
-    ota_service_test = build / "ota_service_test"
-    subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(root / "main"),
-                    "-I", str(root / "tests"), str(root / "tests/ota_service_test.cpp"),
-                    "-o", str(ota_service_test)], check=True)
-    subprocess.run([str(ota_service_test)], check=True)
+    run_native_tests(root, sdk, build)
     # sdkconfig is generated, never hand-maintained. Otherwise its previous
     # CONFIG_BT_ENABLED=n would override the checked-in phase-2 defaults.
     (build / "sdkconfig").unlink(missing_ok=True)
     # Keep target-specific generated configuration out of the source root.
-    subprocess.run(idf + ["-B", str(build), "-D", f"SDKCONFIG={build / 'sdkconfig'}",
-                         "-D", f"SDKCONFIG_DEFAULTS={root / 'sdkconfig.defaults'}", "build"],
-                   cwd=root, check=True)
-    (build / "build-environment.json").write_text(json.dumps({
+    subprocess.run(
+        [
+            *idf,
+            "-B",
+            str(build),
+            "-D",
+            f"SDKCONFIG={build / 'sdkconfig'}",
+            "-D",
+            f"SDKCONFIG_DEFAULTS={root / 'sdkconfig.defaults'}",
+            "build",
+        ],
+        cwd=root,
+        check=True,
+    )
+    environment = {
         "idf_version": version,
         "target": settings["target"],
         "board": settings["board"],
         "image_lock": json.loads((root / "tools/idf-image.lock.json").read_text()),
-    }, indent=2) + "\n")
+    }
+    (build / "build-environment.json").write_text(json.dumps(environment, indent=2) + "\n")
+    image = build / "batdog.bin"
+    print(f"Application image: {image.name} ({image.stat().st_size:,} bytes)", flush=True)
     print(f"Artifacts ready: {build}", flush=True)
 
 

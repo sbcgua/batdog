@@ -9,4 +9,4 @@ bool station_started();
 bool command(const char *line);
 void poll_serial();
 void clear_buffer(void *buffer, unsigned size);
-}  // namespace wifi_network
+} // namespace wifi_network

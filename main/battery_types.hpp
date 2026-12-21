@@ -7,7 +7,7 @@
 namespace battery {
 constexpr size_t kMaxDiscovered = 32;
 struct Address {
-    std::array<uint8_t, 6> bytes{};  // Display order, not NimBLE's reversed order.
+    std::array<uint8_t, 6> bytes{}; // Display order, not NimBLE's reversed order.
     uint8_t type = 0;
     bool operator==(const Address &other) const { return type == other.type && bytes == other.bytes; }
 };
@@ -30,4 +30,4 @@ struct Result {
 };
 // Result references are valid only during the callback; consumers copy snapshots.
 using Completion = void (*)(const Result &, void *);
-}  // namespace battery
+} // namespace battery

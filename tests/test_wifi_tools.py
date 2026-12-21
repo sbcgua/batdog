@@ -1,4 +1,5 @@
 """Provisioning privacy, wire bounds, and correlated asynchronous responses."""
+
 import base64
 import contextlib
 import getpass
@@ -47,10 +48,14 @@ class WifiTests(unittest.TestCase):
 
     def test_maximum_credentials_fit_existing_uart_line_limit(self):
         password = "a" * 64  # Valid raw PSK, largest supported input.
-        session, port = self.session([
-            f"wifi_ssid_ready {self.token}", f"wifi_password_ready {self.token}",
-            f"wifi_result {self.token} saved", f"wifi accepted {self.token}",
-        ])
+        session, port = self.session(
+            [
+                f"wifi_ssid_ready {self.token}",
+                f"wifi_password_ready {self.token}",
+                f"wifi_result {self.token} saved",
+                f"wifi accepted {self.token}",
+            ]
+        )
         with patch.object(wifi.secrets, "token_hex", return_value=self.token):
             wifi.configure(session, "S" * 32, password)
         lines = port.written.decode().splitlines()
@@ -58,10 +63,13 @@ class WifiTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(lines[2].split()[-1]), password.encode())
 
     def test_utf8_ssid_and_password_round_trip(self):
-        session, port = self.session([
-            f"wifi_ssid_ready {self.token}", f"wifi_password_ready {self.token}",
-            f"wifi_result {self.token} saved",
-        ])
+        session, port = self.session(
+            [
+                f"wifi_ssid_ready {self.token}",
+                f"wifi_password_ready {self.token}",
+                f"wifi_result {self.token} saved",
+            ]
+        )
         with patch.object(wifi.secrets, "token_hex", return_value=self.token):
             wifi.configure(session, "Мережа", "пароль-вісім")
         lines = port.written.decode().splitlines()
@@ -69,10 +77,16 @@ class WifiTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(lines[2].split()[-1]).decode(), "пароль-вісім")
 
     def test_validation_counts_bytes_and_rejects_nul_and_invalid_psk(self):
-        for ssid, password in [("x" * 33, "valid-pass"), ("я" * 17, "valid-pass"),
-                               ("", "valid-pass"), ("x\0y", "valid-pass"),
-                               ("ok", "short"), ("ok", "g" * 64), ("ok", "p" * 65),
-                               ("ok", "pass\0word")]:
+        for ssid, password in [
+            ("x" * 33, "valid-pass"),
+            ("я" * 17, "valid-pass"),
+            ("", "valid-pass"),
+            ("x\0y", "valid-pass"),
+            ("ok", "short"),
+            ("ok", "g" * 64),
+            ("ok", "p" * 65),
+            ("ok", "pass\0word"),
+        ]:
             with self.subTest(ssid_length=len(ssid), password_length=len(password)):
                 with self.assertRaises(wifi.WifiError):
                     wifi.validate_credentials(ssid, password)
@@ -80,24 +94,34 @@ class WifiTests(unittest.TestCase):
     def test_raw_echoes_and_error_payload_never_enter_output(self):
         password = "DoNotPrintMe!"
         encoded = base64.b64encode(password.encode()).decode()
-        session, _ = self.session([
-            password, encoded, f"wifi_ssid_ready {self.token}",
-            f"wifi_password_ready {self.token}", f"error {password}",
-        ])
+        session, _ = self.session(
+            [
+                password,
+                encoded,
+                f"wifi_ssid_ready {self.token}",
+                f"wifi_password_ready {self.token}",
+                f"error {password}",
+            ]
+        )
         output = io.StringIO()
-        with patch.object(wifi.secrets, "token_hex", return_value=self.token), \
-             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        with patch.object(wifi.secrets, "token_hex", return_value=self.token), contextlib.redirect_stdout(
+            output
+        ), contextlib.redirect_stderr(output):
             with self.assertRaises(wifi.WifiError) as error:
                 wifi.configure(session, "network", password)
         self.assertNotIn(password, output.getvalue() + str(error.exception))
         self.assertNotIn(encoded, output.getvalue() + str(error.exception))
 
     def test_old_token_and_partial_token_cannot_confirm_setup(self):
-        session, _ = self.session([
-            f"wifi_ssid_ready {self.token}extra", "wifi_ssid_ready 000000000000",
-            f"wifi_ssid_ready {self.token}", f"wifi_password_ready {self.token}",
-            f"wifi_result {self.token} saved",
-        ])
+        session, _ = self.session(
+            [
+                f"wifi_ssid_ready {self.token}extra",
+                "wifi_ssid_ready 000000000000",
+                f"wifi_ssid_ready {self.token}",
+                f"wifi_password_ready {self.token}",
+                f"wifi_result {self.token} saved",
+            ]
+        )
         with patch.object(wifi.secrets, "token_hex", return_value=self.token):
             wifi.configure(session, "network", "password8")
         self.assertFalse(session.buffer)
@@ -114,14 +138,18 @@ class WifiTests(unittest.TestCase):
         def fallback(*args):
             warnings.warn("No hidden terminal", getpass.GetPassWarning)
             self.fail("Echoing fallback must not be reached")
+
         with patch.object(wifi.getpass, "getpass", side_effect=fallback):
             with self.assertRaisesRegex(wifi.WifiError, "Hidden input unavailable"):
                 wifi.hidden_password()
 
     def test_forget_uses_correlated_result(self):
-        session, port = self.session([
-            "wifi_result 000000000000 forgotten", f"wifi_result {self.token} forgotten",
-        ])
+        session, port = self.session(
+            [
+                "wifi_result 000000000000 forgotten",
+                f"wifi_result {self.token} forgotten",
+            ]
+        )
         with patch.object(wifi.secrets, "token_hex", return_value=self.token):
             wifi.forget(session)
         self.assertEqual(port.written, f"wifi forget {self.token}\n".encode())
@@ -133,8 +161,9 @@ class WifiTests(unittest.TestCase):
 
     def test_main_does_not_print_arbitrary_exception_with_secret(self):
         output = io.StringIO()
-        with patch.object(wifi, "open_serial", side_effect=ValueError("a-secret")), \
-             contextlib.redirect_stderr(output):
+        with patch.object(
+            wifi, "open_serial", side_effect=ValueError("a-secret")
+        ), contextlib.redirect_stderr(output):
             self.assertEqual(wifi.main(["status"]), 1)
         self.assertNotIn("a-secret", output.getvalue())
 
@@ -146,11 +175,11 @@ class RecoveryTests(unittest.TestCase):
     def run_check(self, *, statuses, waits=None, configure_effect=None, interrupted=None):
         output = io.StringIO()
         session = Mock()
-        with patch.object(wifi, "status", side_effect=statuses), \
-                patch.object(wifi, "configure", side_effect=configure_effect) as configure, \
-                patch.object(wifi, "wait_connected", side_effect=waits or [self.connected, self.connected]), \
-                patch.object(wifi.time, "monotonic", side_effect=[0, 31]), \
-                contextlib.redirect_stdout(output):
+        with patch.object(wifi, "status", side_effect=statuses), patch.object(
+            wifi, "configure", side_effect=configure_effect
+        ) as configure, patch.object(
+            wifi, "wait_connected", side_effect=waits or [self.connected, self.connected]
+        ), patch.object(wifi.time, "monotonic", side_effect=[0, 31]), contextlib.redirect_stdout(output):
             if interrupted:
                 with self.assertRaises(interrupted):
                     wifi.check_recovery(session, self.password, 30)
@@ -166,7 +195,8 @@ class RecoveryTests(unittest.TestCase):
 
     def test_authentication_failure_restores_verified_password_and_checks_serial(self):
         current, calls, session, output = self.run_check(
-            statuses=[self.connected, {"state": "retrying", "disconnect_reason": 202}])
+            statuses=[self.connected, {"state": "retrying", "disconnect_reason": 202}]
+        )
         self.assertEqual(current, self.connected)
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[0].args[2], self.password)
@@ -176,23 +206,29 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("PASS:", output)
 
     def test_partial_bad_configuration_failure_still_restores(self):
-        _, calls, _, output = self.run_check(statuses=[self.connected],
-            configure_effect=[None, wifi.WifiError("partial application"), None], interrupted=wifi.WifiError)
+        _, calls, _, output = self.run_check(
+            statuses=[self.connected],
+            configure_effect=[None, wifi.WifiError("partial application"), None],
+            interrupted=wifi.WifiError,
+        )
         self.assertEqual(len(calls), 3)
         self.assertEqual(calls[-1].args[2], self.password)
         self.assertIn("Working Wi-Fi connection restored", output)
         self.assertNotIn("PASS:", output)
 
     def test_no_access_point_is_not_reported_as_authentication_failure(self):
-        _, calls, _, output = self.run_check(statuses=[self.connected,
-            {"state": "retrying", "disconnect_reason": 201}], interrupted=wifi.WifiError)
+        _, calls, _, output = self.run_check(
+            statuses=[self.connected, {"state": "retrying", "disconnect_reason": 201}],
+            interrupted=wifi.WifiError,
+        )
         self.assertEqual(calls[-1].args[2], self.password)
         self.assertIn("Working Wi-Fi connection restored", output)
         self.assertNotIn("PASS:", output)
 
     def test_ctrl_c_during_wrong_password_check_restores_before_exit(self):
-        _, calls, _, output = self.run_check(statuses=[self.connected, KeyboardInterrupt()],
-                                             interrupted=KeyboardInterrupt)
+        _, calls, _, output = self.run_check(
+            statuses=[self.connected, KeyboardInterrupt()], interrupted=KeyboardInterrupt
+        )
         self.assertEqual(calls[-1].args[2], self.password)
         self.assertIn("Working Wi-Fi connection restored", output)
 
@@ -201,16 +237,19 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(calls)
 
     def test_unverified_working_password_prevents_deliberate_bad_password_test(self):
-        _, calls, _, output = self.run_check(statuses=[self.connected],
-            waits=[{"state": "retrying"}], interrupted=wifi.WifiError)
+        _, calls, _, output = self.run_check(
+            statuses=[self.connected], waits=[{"state": "retrying"}], interrupted=wifi.WifiError
+        )
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].args[2], self.password)
         self.assertNotIn("Testing a generated wrong password", output)
 
     def test_restore_timeout_cannot_report_pass(self):
-        _, calls, _, output = self.run_check(statuses=[self.connected,
-            {"state": "retrying", "disconnect_reason": 204}],
-            waits=[self.connected, {"state": "retrying"}], interrupted=wifi.WifiError)
+        _, calls, _, output = self.run_check(
+            statuses=[self.connected, {"state": "retrying", "disconnect_reason": 204}],
+            waits=[self.connected, {"state": "retrying"}],
+            interrupted=wifi.WifiError,
+        )
         self.assertEqual(calls[-1].args[2], self.password)
         self.assertNotIn("PASS:", output)
         self.assertNotIn("Working Wi-Fi connection restored", output)

@@ -8,7 +8,43 @@ Use the [setup guide](SETUP.md) for the initial build and USB flash. Run the com
 - Use the [UI development guide](UI_DEV.md) to preview and test the embedded assets in `main/web/` via the simulator.
 - Edit `sdkconfig.defaults` for SDK configuration changes. The build regenerates `build/ttgo-t8/sdkconfig` and also copies selected SDK headers and ATT sources to `build/ttgo-t8/sdk-reference/`.
 
-The build runs the native C++ suites before compiling firmware. The [BLE transport tests](../tests/battery_ble_test.cpp) exercise the firmware callbacks with simulated timing, resets and allocation failures. The [OTA tests](../tests/ota_service_test.cpp) simulate boot readiness and rollback decisions. With the host tools installed, run Python checks separately.
+### Local development checks
+
+For development, start with the [host environment](SETUP.md) and Node.js 24. Install the pinned checks once and repeat after lockfile changes. The demo, USB setup and OTA tools still work without these development packages.
+
+```powershell
+./.tools/venv/Scripts/python.exe -m pip install -r tools/dev-requirements.txt
+npm.cmd ci --ignore-scripts
+```
+
+With Edge installed and the [SSH builder](WSLC.md#start-and-build) running, use one command for the local checks.
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/check.py
+```
+
+This checks formatting and lint, runs the Python, simulator and Edge suites, then requests the usual SSH build with native tests. It stops on failure. A successful build replaces the local firmware artifacts and reports the application size. No board is required and nothing is flashed.
+
+- Add `--host-only` for formatting, lint, Python and simulator checks without Edge or SSH.
+- Use `--format` by itself to rewrite C++ sources and headers with clang-format, Python with Ruff and JavaScript with Prettier. Review the diff before running the checks again. Keep formatting separate from behavior changes.
+- Prefer one operation per line, named timing constants with units, and comments explaining buffer ownership or synchronization. Keep include order intact for the SDK test fixtures.
+
+### Continuous integration
+
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs on pushes, pull requests and manual dispatch. Windows runs `tools/check.py --host-only` with Python 3.14 and Node.js 24. Linux runs clang-tidy on the portable monitor core and protocol decoder, then runs the same native tests and firmware build as the SSH builder in the [locked image](../tools/idf-image.lock.json). The workflow needs no SSH credentials or device access. Edge remains a local check.
+
+To reproduce the analysis on Linux with a C++ standard library and a Python virtual environment active, run from the repository root.
+
+```sh
+python -m pip install -r tools/dev-requirements.txt
+clang-tidy main/monitor_core.cpp main/redodo_protocol.cpp -- -std=c++17 -Imain
+```
+
+### Individual suites
+
+The [native runner](../tools/native_tests.py) runs before firmware compilation. Inside an activated pinned ESP-IDF image, `python tools/native_tests.py` runs the suites alone under `build/native/`. The SSH service continues to accept only `probe` and `build`.
+
+The [BLE transport tests](../tests/battery_ble_test.cpp) exercise the firmware callbacks with simulated timing, resets and allocation failures. The [OTA tests](../tests/ota_service_test.cpp) simulate boot readiness and rollback decisions. With the host tools installed, run Python checks separately.
 
 ```powershell
 ./.tools/venv/Scripts/python.exe -m unittest discover -s tests -v

@@ -7,8 +7,8 @@
 // Independent of ESP-IDF: protocol tests run with the container's host C++ compiler.
 namespace redodo {
 constexpr std::array<uint8_t, 8> kStatusRequest{0, 0, 4, 1, 0x13, 0x55, 0xaa, 0x17};
-constexpr size_t kMaxFrame = 259;  // One-byte payload length plus 3 header bytes and checksum.
-constexpr size_t kMinStatusFrame = 101;  // Last known field ends at byte 99, before checksum.
+constexpr size_t kMaxFrame = 259;       // One-byte payload length plus 3 header bytes and checksum.
+constexpr size_t kMinStatusFrame = 101; // Last known field ends at byte 99, before checksum.
 
 struct Frame {
     std::array<uint8_t, kMaxFrame> bytes{};
@@ -16,13 +16,13 @@ struct Frame {
 };
 
 class Assembler {
-public:
+  public:
     bool push(uint8_t byte, Frame &out);
     void reset();
     size_t buffered() const { return size_; }
     size_t discarded() const { return discarded_; }
 
-private:
+  private:
     std::array<uint8_t, kMaxFrame> buffer_{};
     size_t size_ = 0;
     size_t discarded_ = 0;
@@ -47,4 +47,4 @@ bool valid_status_frame(const Frame &frame);
 // This initial profile is intentionally restricted to the user's 4S 12.8 V packs.
 // Field meanings/sign conventions remain provisional until compared with the app.
 bool decode_rg24(const Frame &frame, Sample &out, const char *&error);
-}  // namespace redodo
+} // namespace redodo

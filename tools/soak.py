@@ -1,4 +1,5 @@
 """Record concurrent read-only monitor HTTP and pinned OTA HTTPS samples."""
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -18,16 +19,38 @@ except ImportError:
 
 # Only firmware constants may leave memory. The same records include user aliases.
 OPERATION_ERRORS = (
-    'ble_not_synced', 'scan_start_failed', 'scan_timeout_or_reset', 'connect_failed',
-    'service_discovery_failed', 'ffe0_service_missing', 'characteristic_discovery_failed',
-    'required_characteristics_missing', 'descriptor_discovery_failed', 'rx_cccd_missing',
-    'notification_subscribe_failed', 'status_write_failed', 'response_timeout_or_disconnect',
-    'disconnect_cleanup_failed_reboot_required', 'error ble_cleanup_fault_reboot_required',
-    'error ble_unavailable', 'error ble_queue_full', 'invalid_frame', 'implausible_pack_values',
-    'implausible_cell_values', 'not_a_4s_profile', 'pack_cell_voltage_mismatch',
-    'no_valid_sample', 'registry_full', 'storage_failed',
+    'ble_not_synced',
+    'scan_start_failed',
+    'scan_timeout_or_reset',
+    'connect_failed',
+    'service_discovery_failed',
+    'ffe0_service_missing',
+    'characteristic_discovery_failed',
+    'required_characteristics_missing',
+    'descriptor_discovery_failed',
+    'rx_cccd_missing',
+    'notification_subscribe_failed',
+    'status_write_failed',
+    'response_timeout_or_disconnect',
+    'disconnect_cleanup_failed_reboot_required',
+    'error ble_cleanup_fault_reboot_required',
+    'error ble_unavailable',
+    'error ble_queue_full',
+    'invalid_frame',
+    'implausible_pack_values',
+    'implausible_cell_values',
+    'not_a_4s_profile',
+    'pack_cell_voltage_mismatch',
+    'no_valid_sample',
+    'registry_full',
+    'storage_failed',
 )
-CLEANUP_ERRORS = ('connect_cancel_timeout', 'disconnect_timeout', 'disconnect_start_failed', 'scan_cancel_failed')
+CLEANUP_ERRORS = (
+    'connect_cancel_timeout',
+    'disconnect_timeout',
+    'disconnect_start_failed',
+    'scan_cancel_failed',
+)
 
 
 def operation_errors(operations):
@@ -37,7 +60,11 @@ def operation_errors(operations):
         if not isinstance(job, dict):
             continue
         job_id, kind, state = job.get('id'), job.get('kind'), job.get('state')
-        if type(job_id) is not int or not 1 <= job_id <= 0xffffffff or kind not in ('scan', 'register', 'refresh'):
+        if (
+            type(job_id) is not int
+            or not 1 <= job_id <= 0xFFFFFFFF
+            or kind not in ('scan', 'register', 'refresh')
+        ):
             continue
         if state != 'error' and not (state in ('done', 'cancelled') and job.get('retry_error')):
             continue
@@ -48,7 +75,7 @@ def operation_errors(operations):
                 event[key] = value if value in OPERATION_ERRORS else 'other_error'
         for key in ('attempts', 'duration_ms'):
             value = job.get(key)
-            if type(value) is int and 0 <= value <= 0xffffffff:
+            if type(value) is int and 0 <= value <= 0xFFFFFFFF:
                 event[key] = value
         if type(job.get('scheduled')) is bool:
             event['scheduled'] = job['scheduled']
@@ -70,15 +97,26 @@ def flag(value):
 
 def status_metrics(client):
     status = client.status()
-    metrics = {key: number(status[key]) for key in (
-        'uptime_ms', 'heap_free', 'heap_min', 'largest_free_block', 'reset_reason')}
+    metrics = {
+        key: number(status[key])
+        for key in ('uptime_ms', 'heap_free', 'heap_min', 'largest_free_block', 'reset_reason')
+    }
     metrics['boot_confirmed'] = flag(status['boot_confirmed'])
     if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', status['firmware']) or not re.fullmatch(
-            r'[0-9a-f]{64}', status['image_digest']):
+        r'[0-9a-f]{64}', status['image_digest']
+    ):
         raise ValueError
     metrics.update(firmware=status['firmware'], image_digest=status['image_digest'])
-    for key in ('http_stack_min', 'ble_stack_min', 'https_stack_min', 'main_stack_min',
-                'state_heap_min', 'state_block_min', 'state_build_max_us', 'state_failures'):
+    for key in (
+        'http_stack_min',
+        'ble_stack_min',
+        'https_stack_min',
+        'main_stack_min',
+        'state_heap_min',
+        'state_block_min',
+        'state_build_max_us',
+        'state_failures',
+    ):
         if status.get(key) is not None:
             metrics[key] = number(status[key])
     return metrics
@@ -101,12 +139,22 @@ def state_metrics(host, previous):
             raise ValueError
     uptime = number(state['uptime_ms'])
     metrics = {
-        'bytes': len(raw), 'uptime_ms': uptime, 'heap_free': number(state['heap_free']),
-        'available': flag(state['available']), 'ble_busy': flag(state['ble_busy']),
-        'ble_faulted': flag(state['ble_faulted']), 'batteries': len(state['batteries']),
-        'operations': len(state['operations']), 'discovered': len(state['discovered']),
-        'ok': 0, 'error_checks': 0, 'never': 0, 'failed_with_sample': 0, 'dropped_samples': 0,
-        'verified_retained': 0, 'changed_samples': 0,
+        'bytes': len(raw),
+        'uptime_ms': uptime,
+        'heap_free': number(state['heap_free']),
+        'available': flag(state['available']),
+        'ble_busy': flag(state['ble_busy']),
+        'ble_faulted': flag(state['ble_faulted']),
+        'batteries': len(state['batteries']),
+        'operations': len(state['operations']),
+        'discovered': len(state['discovered']),
+        'ok': 0,
+        'error_checks': 0,
+        'never': 0,
+        'failed_with_sample': 0,
+        'dropped_samples': 0,
+        'verified_retained': 0,
+        'changed_samples': 0,
     }
     # Keep identifiers in memory only, for one successful snapshot across polls.
     same_boot = uptime >= previous.get('uptime', 0)
@@ -116,7 +164,12 @@ def state_metrics(host, previous):
     for pack in state['batteries']:
         identity = pack['id']
         result = pack['last_check_result']
-        if not isinstance(identity, str) or not identity or identity in seen or result not in ('ok', 'error', 'never'):
+        if (
+            not isinstance(identity, str)
+            or not identity
+            or identity in seen
+            or result not in ('ok', 'error', 'never')
+        ):
             raise ValueError
         seen.add(identity)
         if flag(pack['has_sample']):
@@ -167,7 +220,15 @@ def measure(function, *args):
     except ota.OtaError:
         # Stop on a pin mismatch or authentication rejection. Do not keep retrying credentials.
         metrics = {'error': 'ota_rejected'}
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError, OverflowError) as exc:
+    except (
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+        KeyError,
+        TypeError,
+        RecursionError,
+        OverflowError,
+    ) as exc:
         metrics = {'error': type(exc).__name__}
     metrics['latency_ms'] = round((time.monotonic() - start) * 1000, 2)
     return metrics
@@ -176,16 +237,26 @@ def measure(function, *args):
 def record(client, output, duration, interval, *, https_only=False):
     previous, last_uptime = {}, None
     last_failures = None
-    summary = {'samples': 0, 'failed_polls': 0, 'observed_resets': 0, 'dropped_samples': 0,
-               'changed_samples': 0, 'verified_retained': 0, 'ble_busy_polls': 0, 'mixed_polls': 0,
-               'new_state_failures': 0}
+    summary = {
+        'samples': 0,
+        'failed_polls': 0,
+        'observed_resets': 0,
+        'dropped_samples': 0,
+        'changed_samples': 0,
+        'verified_retained': 0,
+        'ble_busy_polls': 0,
+        'mixed_polls': 0,
+        'new_state_failures': 0,
+    }
     deadline = time.monotonic() + duration
     with ThreadPoolExecutor(max_workers=2) as workers:
         while True:
             started = time.monotonic()
             utc = datetime.now(timezone.utc).isoformat()
             pending = workers.submit(measure, status_metrics, client)
-            state = None if https_only else workers.submit(measure, state_metrics, client.host, previous).result()
+            state = (
+                None if https_only else workers.submit(measure, state_metrics, client.host, previous).result()
+            )
             status = pending.result()
             if 'uptime_ms' in status:
                 uptime = status['uptime_ms']
@@ -221,17 +292,37 @@ def record(client, output, duration, interval, *, https_only=False):
             if time.monotonic() >= deadline:
                 break
     print(json.dumps(summary))
-    return int(any(summary[key] for key in (
-        'failed_polls', 'observed_resets', 'dropped_samples', 'changed_samples', 'new_state_failures')))
+    return int(
+        any(
+            summary[key]
+            for key in (
+                'failed_polls',
+                'observed_resets',
+                'dropped_samples',
+                'changed_samples',
+                'new_state_failures',
+            )
+        )
+    )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--url', required=True, help='HTTPS origin of the device, HTTP uses the same host on port 80')
-    parser.add_argument('--trust', type=Path, default=ota.DEFAULT_TRUST, help='USB-enrolled public certificate and salt')
-    parser.add_argument('--duration', type=int, default=300, help='Polling window in seconds, 1..604800 (default 300)')
-    parser.add_argument('--interval', type=int, default=30, help='Seconds between polls, 2..3600 (default 30)')
-    parser.add_argument('--https-only', action='store_true', help='Skip HTTP state to isolate HTTPS status traffic')
+    parser.add_argument(
+        '--url', required=True, help='HTTPS origin of the device, HTTP uses the same host on port 80'
+    )
+    parser.add_argument(
+        '--trust', type=Path, default=ota.DEFAULT_TRUST, help='USB-enrolled public certificate and salt'
+    )
+    parser.add_argument(
+        '--duration', type=int, default=300, help='Polling window in seconds, 1..604800 (default 300)'
+    )
+    parser.add_argument(
+        '--interval', type=int, default=30, help='Seconds between polls, 2..3600 (default 30)'
+    )
+    parser.add_argument(
+        '--https-only', action='store_true', help='Skip HTTP state to isolate HTTPS status traffic'
+    )
     args = parser.parse_args(argv)
     if not 1 <= args.duration <= 604800 or not 2 <= args.interval <= 3600:
         parser.error('Use a duration of 1..604800 and an interval of 2..3600 seconds')
@@ -248,8 +339,10 @@ def main(argv=None):
         print('Recorder stopped.', file=sys.stderr)
         return 130
     except Exception as exc:
-        print(f'Recorder failed ({type(exc).__name__}). Check your trust file, device URL and output folder.',
-              file=sys.stderr)
+        print(
+            f'Recorder failed ({type(exc).__name__}). Check your trust file, device URL and output folder.',
+            file=sys.stderr,
+        )
         return 1
 
 

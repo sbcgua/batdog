@@ -1,0 +1,13 @@
+{
+  "name": "batdog-development",
+  "private": true,
+  "scripts": {
+    "lint": "eslint main/web/app.js tools/*.mjs tests/*.mjs eslint.config.mjs",
+    "format": "prettier --write main/web/app.js tools/*.mjs tests/*.mjs eslint.config.mjs",
+    "format:check": "prettier --check main/web/app.js tools/*.mjs tests/*.mjs eslint.config.mjs"
+  },
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "prettier": "3.10.3"
+  }
+}

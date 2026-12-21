@@ -51,7 +51,7 @@ const char *state_name(State state);
 const char *kind_name(Kind kind);
 
 class Store {
-public:
+  public:
     Config config;
     std::array<Cache, kMaxBatteries> cache{};
     std::array<analytics::Battery, kMaxBatteries> analytics{};
@@ -81,11 +81,12 @@ public:
     uint64_t next_check_ms(size_t index) const;
     uint64_t freshness_ms() const { return interval_minutes ? uint64_t(interval_minutes) * 60000 : kFreshMs; }
     uint64_t stale_ms() const { return interval_minutes ? freshness_ms() + 60000 : kStaleMs; }
-private:
+
+  private:
     Save save_ = nullptr;
     void *context_ = nullptr;
     uint32_t sequence_ = 0;
     std::array<uint32_t, kMaxBatteries> periodic_jobs_{};
     Job *allocate(Kind kind);
 };
-}  // namespace monitor
+} // namespace monitor

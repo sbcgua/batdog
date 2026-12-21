@@ -20,7 +20,9 @@ httpd_handle_t server = nullptr;
 void headers(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
-    httpd_resp_set_hdr(request, "Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    httpd_resp_set_hdr(
+        request, "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
 }
 esp_err_t send_json(httpd_req_t *request, const JsonResponse &json, const char *status = "200 OK") {
     resource_metrics::http.sample();
@@ -32,10 +34,12 @@ esp_err_t send_json(httpd_req_t *request, const JsonResponse &json, const char *
         return httpd_resp_sendstr(request, "{\"error\":\"out_of_memory\"}");
     }
     httpd_resp_set_status(request, status);
-    if (!block->next) return httpd_resp_send(request, block->data, block->used);
+    if (!block->next)
+        return httpd_resp_send(request, block->data, block->used);
     for (; block; block = block->next) {
         const auto result = httpd_resp_send_chunk(request, block->data, block->used);
-        if (result != ESP_OK) return result;
+        if (result != ESP_OK)
+            return result;
     }
     return httpd_resp_send_chunk(request, nullptr, 0);
 }
@@ -44,7 +48,8 @@ esp_err_t error(httpd_req_t *request, const char *message, const char *status, b
     json.object();
     json.string("error", message);
     json.end_object();
-    if (close) httpd_resp_set_hdr(request, "Connection", "close");
+    if (close)
+        httpd_resp_set_hdr(request, "Connection", "close");
     const esp_err_t sent = send_json(request, json, status);
     // A successfully delivered HTTP 4xx is not a failed handler. ESP_FAIL skips
     // the SDK's normal request cleanup and immediately tears down the socket.
@@ -53,9 +58,11 @@ esp_err_t error(httpd_req_t *request, const char *message, const char *status, b
 bool read_body(httpd_req_t *request, char *buffer, size_t size, int64_t deadline) {
     size_t received = 0;
     while (received < size) {
-        if (esp_timer_get_time() >= deadline) return false;
+        if (esp_timer_get_time() >= deadline)
+            return false;
         const int count = httpd_req_recv(request, buffer + received, size - received);
-        if (count <= 0) return false;
+        if (count <= 0)
+            return false;
         received += count;
     }
     return true;
@@ -64,13 +71,15 @@ esp_err_t reject(httpd_req_t *request, const char *message, const char *status) 
     // Consume small rejected bodies before replying. Closing with unread TCP
     // data can reset the peer and hide the error response, notably a 513-byte
     // request just above our 512-byte JSON limit. Never drain an unbounded body.
-    if (request->content_len > 4096) return error(request, message, status, true);
+    if (request->content_len > 4096)
+        return error(request, message, status, true);
     const int64_t deadline = esp_timer_get_time() + 2000000;
     size_t remaining = request->content_len;
     char discard[128];
     while (remaining) {
         const size_t chunk = remaining < sizeof(discard) ? remaining : sizeof(discard);
-        if (!read_body(request, discard, chunk, deadline)) return error(request, message, status, true);
+        if (!read_body(request, discard, chunk, deadline))
+            return error(request, message, status, true);
         remaining -= chunk;
     }
     return error(request, message, status);
@@ -80,7 +89,8 @@ esp_err_t asset(httpd_req_t *request) {
     const char *uri = request->uri;
     if (std::strcmp(uri, "/favicon.ico") == 0) {
         httpd_resp_set_type(request, "image/vnd.microsoft.icon");
-        return httpd_resp_send(request, reinterpret_cast<const char *>(favicon_start), favicon_end - favicon_start);
+        return httpd_resp_send(request, reinterpret_cast<const char *>(favicon_start),
+                               favicon_end - favicon_start);
     }
     if (std::strcmp(uri, "/") == 0) {
         httpd_resp_set_type(request, "text/html; charset=utf-8");
@@ -102,7 +112,8 @@ esp_err_t api_get(httpd_req_t *request) {
         return send_json(request, json);
     }
     if (std::strncmp(request->uri, "/api/batteries/", 15) == 0 &&
-        monitor_service::detail(request->uri + 15, json)) return send_json(request, json);
+        monitor_service::detail(request->uri + 15, json))
+        return send_json(request, json);
     return reject(request, "not_found", "404 Not Found");
 }
 const char *restart(const cJSON *body, JsonResponse &response) {
@@ -111,47 +122,62 @@ const char *restart(const cJSON *body, JsonResponse &response) {
     response.object();
     response.boolean("rebooting", true);
     response.end_object();
-    if (!response.first()) return "out_of_memory";
+    if (!response.first())
+        return "out_of_memory";
     return ota_service::request_restart();
 }
 esp_err_t api_post(httpd_req_t *request) {
     // No CORS support. This custom header prevents cross-origin form submissions
     // from mutating a trusted-LAN monitor; it is not an authentication password.
     char marker[8];
-    if (httpd_req_get_hdr_value_str(request, "X-Batdog-Request", marker, sizeof(marker)) != ESP_OK || std::strcmp(marker, "1"))
+    if (httpd_req_get_hdr_value_str(request, "X-Batdog-Request", marker, sizeof(marker)) != ESP_OK ||
+        std::strcmp(marker, "1"))
         return reject(request, "same_origin_request_required", "403 Forbidden");
     char content_type[64];
     if (httpd_req_get_hdr_value_str(request, "Content-Type", content_type, sizeof(content_type)) != ESP_OK ||
-        (std::strcmp(content_type, "application/json") && std::strncmp(content_type, "application/json;", 17)))
+        (std::strcmp(content_type, "application/json") &&
+         std::strncmp(content_type, "application/json;", 17)))
         return reject(request, "json_required", "415 Unsupported Media Type");
-    if (request->content_len > 512) return reject(request, "body_too_large", "413 Content Too Large");
+    if (request->content_len > 512)
+        return reject(request, "body_too_large", "413 Content Too Large");
     char buffer[513]{};
     const size_t received = request->content_len;
     if (!read_body(request, buffer, received, esp_timer_get_time() + 2000000))
         return error(request, "incomplete_body", "400 Bad Request", true);
     if (std::memchr(buffer, 0, received) || std::strstr(buffer, "\\u0000"))
         return error(request, "invalid_json_string", "400 Bad Request");
-    cJSON *body = received ? cJSON_ParseWithLengthOpts(buffer, received + 1, nullptr, true) : cJSON_CreateObject();
-    if (!cJSON_IsObject(body)) { cJSON_Delete(body); return error(request, "invalid_json", "400 Bad Request"); }
+    cJSON *body =
+        received ? cJSON_ParseWithLengthOpts(buffer, received + 1, nullptr, true) : cJSON_CreateObject();
+    if (!cJSON_IsObject(body)) {
+        cJSON_Delete(body);
+        return error(request, "invalid_json", "400 Bad Request");
+    }
     JsonResponse response;
     const char *failure = std::strcmp(request->uri, "/api/restart") == 0
-        ? restart(body, response) : monitor_service::action(request->uri, body, response);
+                              ? restart(body, response)
+                              : monitor_service::action(request->uri, body, response);
     cJSON_Delete(body);
     if (failure) {
-        if (!std::strcmp(failure, "out_of_memory")) return send_json(request, response);
+        if (!std::strcmp(failure, "out_of_memory"))
+            return send_json(request, response);
         response.clear();
-        const char *status = std::strcmp(failure, "not_found") == 0 ? "404 Not Found" :
-            std::strncmp(failure, "invalid_", 8) == 0 ? "400 Bad Request" :
-            (std::strstr(failure, "storage") || std::strstr(failure, "unavailable")) ? "503 Service Unavailable" : "409 Conflict";
+        const char *status = std::strcmp(failure, "not_found") == 0      ? "404 Not Found"
+                             : std::strncmp(failure, "invalid_", 8) == 0 ? "400 Bad Request"
+                             : (std::strstr(failure, "storage") || std::strstr(failure, "unavailable"))
+                                 ? "503 Service Unavailable"
+                                 : "409 Conflict";
         return error(request, failure, status);
     }
     return send_json(request, response, "202 Accepted");
 }
 bool route(const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *)) {
-    httpd_uri_t definition{}; definition.uri = uri; definition.method = method; definition.handler = handler;
+    httpd_uri_t definition{};
+    definition.uri = uri;
+    definition.method = method;
+    definition.handler = handler;
     return httpd_register_uri_handler(server, &definition) == ESP_OK;
 }
-}  // namespace
+} // namespace
 bool initialize() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 8192;
@@ -160,13 +186,19 @@ bool initialize() {
     config.lru_purge_enable = true;
     config.recv_wait_timeout = config.send_wait_timeout = 2;
     config.uri_match_fn = httpd_uri_match_wildcard;
-    if (httpd_start(&server, &config) != ESP_OK) { ESP_LOGE("http", "HTTP server could not start"); return false; }
-    if (!route("/", HTTP_GET, asset) || !route("/app.js", HTTP_GET, asset) || !route("/style.css", HTTP_GET, asset) ||
-        !route("/favicon.ico", HTTP_GET, asset) ||
+    if (httpd_start(&server, &config) != ESP_OK) {
+        ESP_LOGE("http", "HTTP server could not start");
+        return false;
+    }
+    if (!route("/", HTTP_GET, asset) || !route("/app.js", HTTP_GET, asset) ||
+        !route("/style.css", HTTP_GET, asset) || !route("/favicon.ico", HTTP_GET, asset) ||
         !route("/api/*", HTTP_GET, api_get) || !route("/api/*", HTTP_POST, api_post)) {
-        httpd_stop(server); server = nullptr; ESP_LOGE("http", "Cannot register HTTP routes"); return false;
+        httpd_stop(server);
+        server = nullptr;
+        ESP_LOGE("http", "Cannot register HTTP routes");
+        return false;
     }
     ESP_LOGI("http", "Monitor ready on port 80; open the Wi-Fi IP in a browser");
     return true;
 }
-}  // namespace web_server
+} // namespace web_server

@@ -4,48 +4,68 @@
 #include <cstdio>
 #include <cstring>
 
-struct Disk { monitor::Config config; bool writable = true; unsigned writes = 0; };
+struct Disk {
+    monitor::Config config;
+    bool writable = true;
+    unsigned writes = 0;
+};
 bool persist(const monitor::Config &config, void *context) {
     auto &disk = *static_cast<Disk *>(context);
-    if (!disk.writable || !monitor::valid_config(config)) return false;
-    disk.config = config; ++disk.writes; return true;
+    if (!disk.writable || !monitor::valid_config(config))
+        return false;
+    disk.config = config;
+    ++disk.writes;
+    return true;
 }
 battery::Result scan_result(unsigned count) {
-    battery::Result result; result.scan = true; result.device_count = count;
+    battery::Result result;
+    result.scan = true;
+    result.device_count = count;
     for (unsigned i = 0; i < count; ++i) {
-        auto &device = result.devices[i]; device.address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
+        auto &device = result.devices[i];
+        device.address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
         std::snprintf(device.name, sizeof(device.name), "Fixture %u", i);
         device.candidate = device.connectable = true;
     }
     return result;
 }
 battery::Result reading(unsigned soc = 70) {
-    battery::Result result; result.has_sample = true;
-    result.sample.soc_pct = soc; result.sample.current_a = -4.5; result.sample.voltage_v = 13.1;
-    result.duration_ms = 1500; return result;
+    battery::Result result;
+    result.has_sample = true;
+    result.sample.soc_pct = soc;
+    result.sample.current_a = -4.5;
+    result.sample.voltage_v = 13.1;
+    result.duration_ms = 1500;
+    return result;
 }
 void fleet(unsigned size) {
     Disk disk;
-    monitor::Store store; store.initialize({}, persist, &disk);
+    monitor::Store store;
+    store.initialize({}, persist, &disk);
     store.set_interval(0); // Preserve explicit coverage of legacy freshness requests.
     uint32_t scan_id, duplicate;
-    assert(!store.scan(scan_id)); assert(!store.scan(duplicate) && duplicate == scan_id);
-    auto *job = store.next(0); assert(job && job->id == scan_id && !store.next(0));
+    assert(!store.scan(scan_id));
+    assert(!store.scan(duplicate) && duplicate == scan_id);
+    auto *job = store.next(0);
+    assert(job && job->id == scan_id && !store.next(0));
     const auto discovered = scan_result(size);
     store.complete(scan_id, discovered, 10);
     for (unsigned i = 0; i < size; ++i) {
-        monitor::Entry entry; entry.address = discovered.devices[i].address;
+        monitor::Entry entry;
+        entry.address = discovered.devices[i].address;
         std::snprintf(entry.alias, sizeof(entry.alias), "Battery %u", i);
         uint32_t id;
         assert(!store.add(scan_id, entry, id));
         assert(store.config.count == i); // Not registered before protocol verification.
         assert(!store.add(scan_id, entry, duplicate) && duplicate == id);
-        job = store.next(20); assert(job && job->id == id);
+        job = store.next(20);
+        assert(job && job->id == id);
         store.complete(id, reading(), 1000);
         assert(store.config.count == i + 1 && store.cache[i].valid);
     }
     assert(disk.writes == size);
-    monitor::Store rebooted; rebooted.initialize(disk.config, persist, &disk);
+    monitor::Store rebooted;
+    rebooted.initialize(disk.config, persist, &disk);
     assert(rebooted.config.count == size && !rebooted.cache[0].valid);
     for (unsigned i = 0; i < size; ++i) {
         uint32_t id;
@@ -54,11 +74,15 @@ void fleet(unsigned size) {
         assert(!store.refresh(i, 60000, false, duplicate) && duplicate == id);
     }
     for (unsigned i = 0; i < size; ++i) {
-        job = store.next(60000); assert(job && job->attempts == 1);
+        job = store.next(60000);
+        assert(job && job->attempts == 1);
         const auto id = job->id;
         assert(!store.next(60000));
         auto result = reading(80);
-        if (i % 3 == 0) { result.error = "response_timeout_or_disconnect"; result.has_sample = false; }
+        if (i % 3 == 0) {
+            result.error = "response_timeout_or_disconnect";
+            result.has_sample = false;
+        }
         store.complete(id, result, 61000 + i);
         assert(store.cache[i].valid);
         assert(store.cache[i].sample.soc_pct == (i % 3 == 0 ? 70 : 80));
@@ -76,56 +100,77 @@ void fleet(unsigned size) {
     assert(store.cache[0].sample.soc_pct == 80); // Cache follows shifted identity.
 }
 void periodic() {
-    Disk disk; monitor::Config config; config.count = 10;
+    Disk disk;
+    monitor::Config config;
+    config.count = 10;
     for (unsigned i = 0; i < 10; ++i) {
-        config.entries[i].address.bytes = {2,0,0,0,0,uint8_t(i+1)};
+        config.entries[i].address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
         std::strcpy(config.entries[i].alias, "Periodic fixture");
     }
-    monitor::Store store; store.initialize(config, persist, &disk);
+    monitor::Store store;
+    store.initialize(config, persist, &disk);
     assert(store.interval_minutes == 5 && store.stale_ms() == 360000);
     assert(!store.set_interval(61) && store.interval_minutes == 5);
     assert(store.next_check_ms(0) == 5000);
-    store.schedule(4999); assert(!store.next(4999));
+    store.schedule(4999);
+    assert(!store.next(4999));
     store.schedule(5000);
-    auto *job = store.next(5000); assert(job && job->scheduled);
+    auto *job = store.next(5000);
+    assert(job && job->scheduled);
     uint32_t first = job->id, manual = 0;
     assert(!store.refresh(0, 5001, false, manual) && manual == first);
     assert(!job->scheduled); // Manual requests share the read but survive Off.
-    battery::Result failed; failed.error = "response_timeout_or_disconnect";
+    battery::Result failed;
+    failed.error = "response_timeout_or_disconnect";
     store.complete(first, failed, 6000);
     for (unsigned i = 1; i < 10; ++i) {
-        job = store.next(7000+i); assert(job && job->scheduled);
-        store.complete(job->id, reading(), 8000+i);
+        job = store.next(7000 + i);
+        assert(job && job->scheduled);
+        store.complete(job->id, reading(), 8000 + i);
     }
     assert(!store.cache[0].valid && !std::strcmp(store.cache[0].error, failed.error));
-    store.schedule(305999); assert(!store.next(305999));
-    assert(!store.refresh(0, 10000, true, manual) && !manual); // Error does not cause tab-driven retry storms.
-    store.schedule(306000); job = store.next(306000); assert(job && job->entry.address == config.entries[0].address);
+    store.schedule(305999);
+    assert(!store.next(305999));
+    assert(!store.refresh(0, 10000, true, manual) &&
+           !manual); // Error does not cause tab-driven retry storms.
+    store.schedule(306000);
+    job = store.next(306000);
+    assert(job && job->entry.address == config.entries[0].address);
     store.schedule(400000); // No second batch while the first is running.
     store.complete(job->id, reading(91), 400000);
     assert(store.next_check_ms(0) == 700000);
     store.schedule(400000); // Other batteries are due; one read per entry, no catch-up.
-    job = store.next(400000); assert(job);
+    job = store.next(400000);
+    assert(job);
     uint32_t keep = 0;
     assert(!store.refresh(2, 400000, false, keep));
     assert(store.set_interval(0));
     assert(store.next_check_ms(0) == 0);
     unsigned cancelled = 0;
-    for (const auto &item : store.jobs) if (item.state == monitor::State::Cancelled) ++cancelled;
+    for (const auto &item : store.jobs)
+        if (item.state == monitor::State::Cancelled)
+            ++cancelled;
     assert(cancelled == 7); // One running and one manual read remain.
     store.complete(job->id, failed, 401000);
     assert(store.cache[1].valid && store.cache[1].sample.soc_pct == 70 && *store.cache[1].error);
-    job = store.next(401000); assert(job && job->id == keep);
+    job = store.next(401000);
+    assert(job && job->id == keep);
     store.complete(keep, reading(), 402000);
-    store.schedule(9999999); assert(!store.next(9999999));
+    store.schedule(9999999);
+    assert(!store.next(9999999));
     assert(store.set_interval(1));
     store.schedule(9999999);
     unsigned queued = 0;
-    for (const auto &item : store.jobs) if (item.state == monitor::State::Queued) ++queued;
+    for (const auto &item : store.jobs)
+        if (item.state == monitor::State::Queued)
+            ++queued;
     assert(queued == 10 && disk.writes == 0); // Scheduling never persists telemetry.
     assert(store.stale_ms() == 120000);
-    monitor::Store rebooted; rebooted.initialize(config, persist, &disk); rebooted.set_interval(0);
-    rebooted.schedule(5000); assert(!rebooted.next(5000) && !rebooted.cache[0].valid);
+    monitor::Store rebooted;
+    rebooted.initialize(config, persist, &disk);
+    rebooted.set_interval(0);
+    rebooted.schedule(5000);
+    assert(!rebooted.next(5000) && !rebooted.cache[0].valid);
 }
 void refresh_retries() {
     monitor::Config config;
@@ -179,7 +224,10 @@ void refresh_retries() {
     assert(!store.pending(address) && cache.attempted_ms == 11000 && analytics.failures == 1);
 }
 int main() {
-    fleet(5); fleet(10); periodic(); refresh_retries();
+    fleet(5);
+    fleet(10);
+    periodic();
+    refresh_retries();
     assert(std::strcmp(monitor::activity(-0.051), "Discharging") == 0);
     assert(std::strcmp(monitor::activity(0.051), "Charging") == 0);
     assert(std::strcmp(monitor::activity(-0.04), "Idle") == 0);
@@ -192,26 +240,46 @@ int main() {
     assert(!monitor::parse_address("02:00:00:00:00:gg", 0, address));
     assert(!monitor::parse_address("02:00:00:00:00:01", 3, address));
     assert(monitor::parse_address("02:00:00:00:00:01", 0, address));
-    Disk disk; monitor::Store store; store.initialize({}, persist, &disk);
-    uint32_t id; assert(!store.scan(id)); store.next(0); store.complete(id, scan_result(11), 1);
+    Disk disk;
+    monitor::Store store;
+    store.initialize({}, persist, &disk);
+    uint32_t id;
+    assert(!store.scan(id));
+    store.next(0);
+    store.complete(id, scan_result(11), 1);
     const uint32_t generation = id;
     for (unsigned i = 0; i < 10; ++i) {
-        monitor::Entry entry; entry.address = store.discovered[i].address; std::strcpy(entry.alias, "Fixture");
+        monitor::Entry entry;
+        entry.address = store.discovered[i].address;
+        std::strcpy(entry.alias, "Fixture");
         assert(!store.add(generation, entry, id));
     }
-    monitor::Entry extra; extra.address = store.discovered[10].address; std::strcpy(extra.alias, "Extra");
+    monitor::Entry extra;
+    extra.address = store.discovered[10].address;
+    std::strcpy(extra.alias, "Extra");
     assert(std::strcmp(store.add(generation, extra, id), "registry_full") == 0);
-    auto *job = store.next(10); assert(job);
+    auto *job = store.next(10);
+    assert(job);
     const uint32_t retry_id = job->id;
-    battery::Result failed; failed.error = "connect_failed";
+    battery::Result failed;
+    failed.error = "connect_failed";
     store.complete(retry_id, failed, 20);
-    job = store.next(20); assert(job && job->id != retry_id); // Others proceed during retry backoff.
+    job = store.next(20);
+    assert(job && job->id != retry_id); // Others proceed during retry backoff.
     store.complete(job->id, reading(), 30);
-    job = store.next(1020); assert(job && job->id == retry_id && job->attempts == 2);
+    job = store.next(1020);
+    assert(job && job->id == retry_id && job->attempts == 2);
     store.complete(retry_id, failed, 1100);
-    for (const auto &item : store.jobs) if (item.id == retry_id) assert(item.state == monitor::State::Error);
+    for (const auto &item : store.jobs)
+        if (item.id == retry_id)
+            assert(item.state == monitor::State::Error);
     assert(store.config.count == 1); // Failed registration was not persisted.
-    monitor::Config corrupt = disk.config; corrupt.version = 99; assert(!monitor::valid_config(corrupt));
-    corrupt = disk.config; corrupt.count = 11; assert(!monitor::valid_config(corrupt));
-    std::puts("PASS monitor core: 5/10 fixtures, dedup, periodic timing/Off/manual sharing, no catch-up, stale retention, bounded retry, atomic storage, limits, labels, activity");
+    monitor::Config corrupt = disk.config;
+    corrupt.version = 99;
+    assert(!monitor::valid_config(corrupt));
+    corrupt = disk.config;
+    corrupt.count = 11;
+    assert(!monitor::valid_config(corrupt));
+    std::puts(
+        "PASS monitor core: 5/10 fixtures, dedup, periodic timing/Off/manual sharing, no catch-up, stale retention, bounded retry, atomic storage, limits, labels, activity");
 }

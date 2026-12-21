@@ -15,9 +15,25 @@ GapCallback scan_callback;
 struct QueueEmpty {};
 Operation queued{};
 bool queued_work = false;
-enum class Link { Normal, AlreadyGone, Terminating, Delayed, Reset, Retry, Stuck, Rejected,
-                  Cancel, CancelConnect, MissedConnect, StuckCancel, RemoteDrop, StartFailed, EarlyDrop,
-                  ResetBeforeStart, ResetWhileWaiting };
+enum class Link {
+    Normal,
+    AlreadyGone,
+    Terminating,
+    Delayed,
+    Reset,
+    Retry,
+    Stuck,
+    Rejected,
+    Cancel,
+    CancelConnect,
+    MissedConnect,
+    StuckCancel,
+    RemoteDrop,
+    StartFailed,
+    EarlyDrop,
+    ResetBeforeStart,
+    ResetWhileWaiting
+};
 Link link_case = Link::Normal;
 bool connecting = false, connected = false;
 int terminations = 0;
@@ -57,7 +73,8 @@ std::string execute(const char *accepted) {
     std::rewind(log);
     std::string output;
     char line[1024];
-    while (std::fgets(line, sizeof(line), log)) output += line;
+    while (std::fgets(line, sizeof(line), log))
+        output += line;
     std::fclose(log);
     return output;
 }
@@ -75,8 +92,10 @@ void scan_case(Scan mode, int expected_cancels, int expected_waits) {
     cancels = cleanup_waits = 0;
     assert(is_synced() && !is_faulted());
     const char *error = run_scan(false);
-    if (mode == Scan::Normal) assert(!error);
-    else assert(error && !std::strcmp(error, "scan_timeout_or_reset"));
+    if (mode == Scan::Normal)
+        assert(!error);
+    else
+        assert(error && !std::strcmp(error, "scan_timeout_or_reset"));
     assert(cancels == expected_cancels && cleanup_waits == expected_waits);
     assert(is_faulted() == (mode == Scan::Failed));
     // The retired cookie cannot signal a subsequent stage or change results.
@@ -84,7 +103,8 @@ void scan_case(Scan mode, int expected_cancels, int expected_waits) {
     ble_gap_event late{};
     late.type = BLE_GAP_EVENT_DISC;
     scan_callback(&late, scan_cookie);
-    if (mode != Scan::Failed) complete_scan();
+    if (mode != Scan::Failed)
+        complete_scan();
     assert(!device_count && !(*events & kDone));
     if (mode == Scan::Reset) {
         assert(!is_synced());
@@ -97,12 +117,14 @@ Reply reply;
 size_t allocations = 0, fail_at = 0, outstanding = 0;
 void *allocate(size_t n) {
     assert(!*rx_mutex);
-    if (++allocations == fail_at) return nullptr;
+    if (++allocations == fail_at)
+        return nullptr;
     ++outstanding;
     return std::malloc(n);
 }
 void release(void *p) {
-    if (p) --outstanding;
+    if (p)
+        --outstanding;
     std::free(p);
 }
 
@@ -125,10 +147,13 @@ void read_case(Reply mode, bool diagnostics, size_t failure, const char *expecte
             assert(output.find(expected) != std::string::npos);
         } else {
             assert(output.find("\"status\":\"ok\"") != std::string::npos);
-            assert(output.find("ble_rx ") != std::string::npos && output.find("ble_frame ") != std::string::npos);
-            if (!failure) assert(output.find("\"soc_pct\":75") != std::string::npos);
+            assert(output.find("ble_rx ") != std::string::npos &&
+                   output.find("ble_frame ") != std::string::npos);
+            if (!failure)
+                assert(output.find("\"soc_pct\":75") != std::string::npos);
         }
-        if (failure) assert(output.find("battery_sample ") == std::string::npos);
+        if (failure)
+            assert(output.find("battery_sample ") == std::string::npos);
     } else {
         bool called = false;
         const auto received = [](const battery::Result &result, void *context) {
@@ -139,8 +164,10 @@ void read_case(Reply mode, bool diagnostics, size_t failure, const char *expecte
         assert(execute(read_address({}, received, &called)).empty() && called);
     }
     assert(!capture && !awaiting_frame && !*rx_mutex && !outstanding);
-    if (!diagnostics || expected) assert(!allocations);
-    else assert(allocations >= failure);
+    if (!diagnostics || expected)
+        assert(!allocations);
+    else
+        assert(allocations >= failure);
 }
 
 void link_read(Link mode, const char *expected = nullptr) {
@@ -148,7 +175,10 @@ void link_read(Link mode, const char *expected = nullptr) {
     reply = Reply::Good;
     battery::Result result;
     bool received = false;
-    struct Context { battery::Result &result; bool &received; } context{result, received};
+    struct Context {
+        battery::Result &result;
+        bool &received;
+    } context{result, received};
     const auto complete = [](const battery::Result &value, void *opaque) {
         auto &out = *static_cast<Context *>(opaque);
         assert(!out.received);
@@ -159,8 +189,10 @@ void link_read(Link mode, const char *expected = nullptr) {
     if (expected && (!result.error || std::strcmp(result.error, expected)))
         std::fprintf(stderr, "link case %d expected %s, got %s\n", int(mode), expected,
                      result.error ? result.error : "success");
-    if (expected) assert(result.error && !std::strcmp(result.error, expected));
-    else assert(!result.error && result.has_sample && result.sample.soc_pct == 75);
+    if (expected)
+        assert(result.error && !std::strcmp(result.error, expected));
+    else
+        assert(!result.error && result.has_sample && result.sample.soc_pct == 75);
 }
 
 void blocked(const char *reason) {
@@ -203,7 +235,7 @@ void cleanup_cases() {
     link_read(Link::Stuck, failure);
     assert(terminations == 1);
     blocked("disconnect_timeout");
-    connected = false;  // Even a missing callback can be reconciled on the next request.
+    connected = false; // Even a missing callback can be reconciled on the next request.
     link_read(Link::Normal);
     assert(!is_faulted() && !std::strcmp(last_cleanup_failure(), "disconnect_timeout"));
 
@@ -216,7 +248,7 @@ void cleanup_cases() {
 
     link_read(Link::StuckCancel, failure);
     blocked("connect_cancel_timeout");
-    connecting = false;  // Host has finished but has not dispatched the result yet.
+    connecting = false; // Host has finished but has not dispatched the result yet.
     blocked("connect_cancel_timeout");
     connect_event();
     assert(terminations == 1 && !connected);
@@ -237,7 +269,7 @@ void cleanup_cases() {
     link_read(Link::Normal);
     assert(!is_faulted());
 }
-}  // namespace
+} // namespace
 
 int xQueueSend(QueueHandle_t, void *item, int) {
     assert(!queued_work);
@@ -246,13 +278,17 @@ int xQueueSend(QueueHandle_t, void *item, int) {
     return pdTRUE;
 }
 int xQueueReceive(QueueHandle_t, void *item, int) {
-    if (!queued_work) throw QueueEmpty{};
+    if (!queued_work)
+        throw QueueEmpty{};
     *static_cast<Operation *>(item) = queued;
     queued_work = false;
     return pdTRUE;
 }
 
-int ble_hs_id_infer_auto(int, uint8_t *type) { *type = 1; return identity_error; }
+int ble_hs_id_infer_auto(int, uint8_t *type) {
+    *type = 1;
+    return identity_error;
+}
 int ble_gap_disc(uint8_t type, int, ble_gap_disc_params *, GapCallback cb, void *arg) {
     assert(type == 1 && !active);
     scan_cookie = arg;
@@ -264,20 +300,24 @@ int ble_gap_disc(uint8_t type, int, ble_gap_disc_params *, GapCallback cb, void 
         cb(&e, arg);
         complete_scan();
     }
-    if (scenario == Scan::Preempted) complete_scan(99);
+    if (scenario == Scan::Preempted)
+        complete_scan(99);
     if (scenario == Scan::Reset) {
         active = false;
         ble_hs_cfg.reset_cb(1);
     }
     return 0;
 }
-int ble_gap_disc_active() { return active; }
+int ble_gap_disc_active() {
+    return active;
+}
 int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback cb, void *arg) {
     assert(!connected && !connecting);
     link_cookie = arg;
     link_callback = cb;
     terminations = 0;
-    if (link_case == Link::StartFailed) return -1;
+    if (link_case == Link::StartFailed)
+        return -1;
     if (link_case == Link::ResetBeforeStart || link_case == Link::ResetWhileWaiting) {
         if (link_case == Link::ResetBeforeStart) {
             ble_hs_cfg.reset_cb(1);
@@ -292,7 +332,8 @@ int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback cb, vo
     }
     if (link_case == Link::Cancel || link_case == Link::CancelConnect || link_case == Link::StuckCancel)
         connecting = true;
-    else if (link_case != Link::MissedConnect) connect_event();
+    else if (link_case != Link::MissedConnect)
+        connect_event();
     if (retired_cookie) {
         disconnect_event(retired_cookie);
         assert(connection == 1 && !(*events & kDisconnected));
@@ -300,10 +341,14 @@ int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback cb, vo
     }
     return 0;
 }
-int ble_gap_conn_active() { return connecting; }
+int ble_gap_conn_active() {
+    return connecting;
+}
 int ble_gap_conn_cancel() {
-    if (!connecting) return BLE_HS_EALREADY;
-    if (link_case == Link::StuckCancel) return -1;
+    if (!connecting)
+        return BLE_HS_EALREADY;
+    if (link_case == Link::StuckCancel)
+        return -1;
     connect_event(link_case == Link::CancelConnect ? 0 : -1);
     return 0;
 }
@@ -319,17 +364,21 @@ int ble_gap_terminate(uint16_t handle, int) {
         connected = false;
         return BLE_HS_ENOTCONN;
     }
-    if (link_case == Link::Terminating) return BLE_HS_EALREADY;
-    if (link_case == Link::Delayed || link_case == Link::Reset || link_case == Link::Stuck) return 0;
-    if (link_case == Link::Rejected || (link_case == Link::Retry && terminations == 1)) return -1;
+    if (link_case == Link::Terminating)
+        return BLE_HS_EALREADY;
+    if (link_case == Link::Delayed || link_case == Link::Reset || link_case == Link::Stuck)
+        return 0;
+    if (link_case == Link::Rejected || (link_case == Link::Retry && terminations == 1))
+        return -1;
     connected = false;
     disconnect_event(link_cookie);
     return 0;
 }
 int ble_gap_disc_cancel() {
     ++cancels;
-    if (scenario == Scan::Failed || scenario == Scan::LateStop) return -1;
-    active = false;  // No completion callback on success.
+    if (scenario == Scan::Failed || scenario == Scan::LateStop)
+        return -1;
+    active = false; // No completion callback on success.
     return scenario == Scan::AlreadyStopped ? BLE_HS_EALREADY : 0;
 }
 EventBits_t xEventGroupWaitBits(EventGroupHandle_t e, unsigned mask, bool clear, bool, int timeout) {
@@ -345,7 +394,8 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t e, unsigned mask, bool clear,
     if (mask == kDisconnected && timeout == 3000) {
         if (link_case == Link::Terminating || link_case == Link::Delayed) {
             connected = false;
-            if (link_case == Link::Terminating) disconnect_event(link_cookie);
+            if (link_case == Link::Terminating)
+                disconnect_event(link_cookie);
         } else if (link_case == Link::Reset) {
             connected = false;
             ble_hs_cfg.reset_cb(1);
@@ -353,27 +403,40 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t e, unsigned mask, bool clear,
     }
     if (timeout == 2000) {
         ++cleanup_waits;
-        if (scenario == Scan::LateStop) complete_scan();
-        if (link_case == Link::MissedConnect) connect_event();
+        if (scenario == Scan::LateStop)
+            complete_scan();
+        if (link_case == Link::MissedConnect)
+            connect_event();
     }
     const auto bits = *e;
-    if (clear) *e &= ~mask;
+    if (clear)
+        *e &= ~mask;
     return bits;
 }
-int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t n, WriteCallback cb, void *arg) {
-    if (attr == 4) return cb(h, &ok, nullptr, arg);
+int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t n, WriteCallback cb,
+                         void *arg) {
+    if (attr == 4)
+        return cb(h, &ok, nullptr, arg);
     assert(attr == 6 && n == redodo::kStatusRequest.size());
     assert(!std::memcmp(data, redodo::kStatusRequest.data(), n));
-    if (reply == Reply::WriteFailure) return -1;
+    if (reply == Reply::WriteFailure)
+        return -1;
     cb(h, &ok, nullptr, arg);
-    if (link_case == Link::RemoteDrop) return 0;
-    if (reply == Reply::Timeout) return 0;
+    if (link_case == Link::RemoteDrop)
+        return 0;
+    if (reply == Reply::Timeout)
+        return 0;
     // Synthetic 13.2 V frame, delivered in fragments after optional noise.
     uint8_t frame[104]{0, 0, 100, 1, 0x93, 0x55, 0xaa};
-    frame[12] = 0x90; frame[13] = 0x33;
-    for (int i = 16; i < 24; i += 2) { frame[i] = 0xe4; frame[i + 1] = 0x0c; }
+    frame[12] = 0x90;
+    frame[13] = 0x33;
+    for (int i = 16; i < 24; i += 2) {
+        frame[i] = 0xe4;
+        frame[i + 1] = 0x0c;
+    }
     frame[90] = reply == Reply::Invalid ? 101 : 75;
-    for (int i = 0; i < 103; ++i) frame[103] += frame[i];
+    for (int i = 0; i < 103; ++i)
+        frame[103] += frame[i];
     if (reply == Reply::Noisy) {
         uint8_t noise[redodo::kMaxFrame]{};
         notification(arg, noise, sizeof(noise));
@@ -381,7 +444,8 @@ int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t 
     }
     notification(arg, frame, 20);
     notification(arg, frame + 20, sizeof(frame) - 20);
-    if (reply == Reply::Noisy) assert(capture && capture->count == 2 && capture->received == 4);
+    if (reply == Reply::Noisy)
+        assert(capture && capture->count == 2 && capture->received == 4);
     return 0;
 }
 
@@ -419,9 +483,9 @@ int main() {
     read_case(Reply::Good, true, 0);
     const size_t total = allocations;
     assert(total > 10);
-    read_case(Reply::Good, true, 1);      // No root object.
-    read_case(Reply::Good, true, 10);     // Partially built sample.
-    read_case(Reply::Good, true, total);  // Final formatting allocation.
+    read_case(Reply::Good, true, 1);     // No root object.
+    read_case(Reply::Good, true, 10);    // Partially built sample.
+    read_case(Reply::Good, true, total); // Final formatting allocation.
     read_case(Reply::Noisy, true, 1);
     read_case(Reply::Invalid, true, 1, "implausible_pack_values");
     read_case(Reply::Timeout, true, 1, "response_timeout_or_disconnect");
@@ -439,5 +503,6 @@ int main() {
     scenario = Scan::Normal;
     execute(scan());
     assert(!is_faulted());
-    std::puts("PASS BLE host readiness, scan and link cleanup, late events, recovery, fragmented reads and diagnostics");
+    std::puts(
+        "PASS BLE host readiness, scan and link cleanup, late events, recovery, fragmented reads and diagnostics");
 }

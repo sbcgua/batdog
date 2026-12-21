@@ -18,4 +18,4 @@ const char *last_cleanup_failure();
 // Set only after the host has established its local identity. Cleared on reset.
 bool is_synced();
 void status();
-}  // namespace battery_ble
+} // namespace battery_ble

@@ -1,4 +1,5 @@
 """Manage the user-started SSH builder; probe/build need only Windows OpenSSH."""
+
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -15,7 +16,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def native(arguments, *, stream=False, check=True):
     result = subprocess.run(
-        arguments, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+        arguments,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
         stdout=None if stream else subprocess.PIPE,
         stderr=None if stream else subprocess.PIPE,
     )
@@ -34,7 +39,9 @@ def ensure_identity(private, public, comment):
     private.parent.mkdir(parents=True, exist_ok=True)
     if not private.exists():
         if Path(str(private) + ".pub").exists() or public.exists():
-            raise RuntimeError("Private key is missing but its public key exists. Refusing silent key rotation.")
+            raise RuntimeError(
+                "Private key is missing but its public key exists. Refusing silent key rotation."
+            )
         native(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(private)])
     fields = native(["ssh-keygen", "-y", "-f", str(private)]).stdout.split()
     if len(fields) < 2 or fields[0] != "ssh-ed25519" or not re.fullmatch(r"[A-Za-z0-9+/=]+", fields[1]):
@@ -58,11 +65,10 @@ def require_loopback(info, port):
         (info.get("NetworkSettings") or {}).get("Ports"),
         (info.get("HostConfig") or {}).get("PortBindings"),
     )
-    bindings = [binding for mapping in port_maps if mapping
-                for binding in (mapping.get("2222/tcp") or [])]
+    bindings = [binding for mapping in port_maps if mapping for binding in (mapping.get("2222/tcp") or [])]
     if not bindings or any(
-        item.get("HostIp", item.get("HostIP")) != "127.0.0.1"
-        or str(item.get("HostPort")) != str(port) for item in bindings
+        item.get("HostIp", item.get("HostIP")) != "127.0.0.1" or str(item.get("HostPort")) != str(port)
+        for item in bindings
     ):
         raise RuntimeError(
             "Cannot verify loopback-only SSH publication from wslc inspect. "
@@ -87,9 +93,13 @@ class Builder:
 
     def record(self):
         if not self.manifest.is_file():
-            raise RuntimeError("No SSH builder configured. Run tools/build-container.ps1 in your normal terminal.")
+            raise RuntimeError(
+                "No SSH builder configured. Run tools/build-container.ps1 in your normal terminal."
+            )
         data = json.loads(self.manifest.read_text(encoding="utf-8"))
-        if data["project_root"] != str(self.root) or not re.fullmatch(r"[0-9a-f]{12,64}", data["container_id"]):
+        if data["project_root"] != str(self.root) or not re.fullmatch(
+            r"[0-9a-f]{12,64}", data["container_id"]
+        ):
             raise RuntimeError("Builder state belongs to another checkout or has an invalid container ID.")
         return data
 
@@ -106,8 +116,10 @@ class Builder:
                 digest.update(path.name.encode())
                 digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
         return {
-            "project_root": str(self.root), "port": self.port,
-            "base_image": lock["image"], "idf_version": toolchain["idf_version"],
+            "project_root": str(self.root),
+            "port": self.port,
+            "base_image": lock["image"],
+            "idf_version": toolchain["idf_version"],
             "recipe": digest.hexdigest(),
         }
 
@@ -128,7 +140,9 @@ class Builder:
         self.record()
         account, private, public = self.agent_paths()
         ensure_identity(private, public, f"batdog-agent-{self.project_id}")
-        write_text(self.agent_request, json.dumps({"account": account, "public_key": public.name}, indent=2) + "\n")
+        write_text(
+            self.agent_request, json.dumps({"account": account, "public_key": public.name}, indent=2) + "\n"
+        )
         print(f"Prepared a separate project identity for {account}.")
         print(f"Public key awaiting authorization: {public}")
         print("In your normal terminal run: ./tools/build-container.ps1 -Action AuthorizeAgent")
@@ -169,7 +183,9 @@ class Builder:
         except PermissionError:
             _, private, _ = self.agent_paths()
             if not private.is_file():
-                raise RuntimeError("User key is private to another account. Run -Action PrepareAgent in the agent sandbox.")
+                raise RuntimeError(
+                    "User key is private to another account. Run -Action PrepareAgent in the agent sandbox."
+                )
             with private.open("rb"):
                 pass
             return private
@@ -179,20 +195,35 @@ class Builder:
             if "," in str(path):
                 raise RuntimeError("wslc mount syntax cannot represent commas in these paths.")
         return [
-            "wslc", "run", "--detach", "--name", self.name, "--cidfile", str(cidfile),
-            "--publish", f"127.0.0.1:{self.port}:2222",
-            "--mount", f"type=bind,source={self.root},target=/project",
-            "--tmpfs", "/project/.tools:ro,nosuid,nodev,noexec,size=1m",
-            "--mount", f"type=bind,source={self.public.parent},target=/run/batdog-client,readonly",
-            "--mount", f"type=volume,source={self.name}-hostkeys,target=/var/lib/batdog-ssh",
-            "--workdir", "/project", image,
+            "wslc",
+            "run",
+            "--detach",
+            "--name",
+            self.name,
+            "--cidfile",
+            str(cidfile),
+            "--publish",
+            f"127.0.0.1:{self.port}:2222",
+            "--mount",
+            f"type=bind,source={self.root},target=/project",
+            "--tmpfs",
+            "/project/.tools:ro,nosuid,nodev,noexec,size=1m",
+            "--mount",
+            f"type=bind,source={self.public.parent},target=/run/batdog-client,readonly",
+            "--mount",
+            f"type=volume,source={self.name}-hostkeys,target=/var/lib/batdog-ssh",
+            "--workdir",
+            "/project",
+            image,
         ]
 
     def pin_host_key(self, container_id):
         result = None
         for _ in range(25):
-            result = native(["wslc", "exec", container_id, "cat",
-                             "/var/lib/batdog-ssh/ssh_host_ed25519_key.pub"], check=False)
+            result = native(
+                ["wslc", "exec", container_id, "cat", "/var/lib/batdog-ssh/ssh_host_ed25519_key.pub"],
+                check=False,
+            )
             if result.returncode == 0:
                 break
             time.sleep(0.2)
@@ -214,15 +245,27 @@ class Builder:
         if self.manifest.exists():
             saved = self.record()
             if any(saved.get(key) != value for key, value in config.items()):
-                raise RuntimeError("Builder settings changed. Use -Action Remove, then Start to recreate; keys persist.")
+                raise RuntimeError(
+                    "Builder settings changed. Use -Action Remove, then Start to recreate; keys persist."
+                )
             container_id = saved["container_id"]
             info = inspect_container(container_id)
             if not info.get("State", {}).get("Running", False):
                 native(["wslc", "start", container_id], stream=True)
         else:
             image = f"batdog-ssh-builder:{config['recipe'][:16]}"
-            native(["wslc", "build", "--build-arg", f"IDF_IMAGE={config['base_image']}",
-                    "--tag", image, str(self.context)], stream=True)
+            native(
+                [
+                    "wslc",
+                    "build",
+                    "--build-arg",
+                    f"IDF_IMAGE={config['base_image']}",
+                    "--tag",
+                    image,
+                    str(self.context),
+                ],
+                stream=True,
+            )
             native(["wslc", "volume", "create", f"{self.name}-hostkeys"])
             cidfile = self.state / "container.cid"
             # Only this regular bookkeeping file is replaced; keys/volumes are never removed.
@@ -254,15 +297,39 @@ class Builder:
             raise ValueError("SSH accepts only probe or build.")
         saved = self.record()
         if not self.private.is_file() or not self.known_hosts.is_file():
-            raise RuntimeError("SSH identity or pinned host key is missing; run Start in your normal terminal.")
+            raise RuntimeError(
+                "SSH identity or pinned host key is missing; run Start in your normal terminal."
+            )
         identity = self.readable_identity()
         return [
-            "ssh", "-F", "none", "-T", "-i", str(identity), "-p", str(saved["port"]),
-            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
-            "-o", "StrictHostKeyChecking=yes", "-o", f'UserKnownHostsFile="{self.known_hosts.as_posix()}"',
-            "-o", "GlobalKnownHostsFile=none", "-o", "ClearAllForwardings=yes",
-            "-o", "ForwardAgent=no", "-o", "ConnectTimeout=5",
-            "builder@127.0.0.1", action,
+            "ssh",
+            "-F",
+            "none",
+            "-T",
+            "-i",
+            str(identity),
+            "-p",
+            str(saved["port"]),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            f'UserKnownHostsFile="{self.known_hosts.as_posix()}"',
+            "-o",
+            "GlobalKnownHostsFile=none",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "ConnectTimeout=5",
+            "builder@127.0.0.1",
+            action,
         ]
 
     def connect(self, action):
@@ -281,11 +348,19 @@ class Builder:
         archive = log.with_name(f"build-ssh-{started.strftime('%Y%m%dT%H%M%S%fZ')}.log")
         print(f"Saving SSH build output to {log}", flush=True)
         code = None
-        with log.open("w", encoding="utf-8", buffering=1) as transcript, \
-                archive.open("x", encoding="utf-8", buffering=1) as history:
+        with log.open("w", encoding="utf-8", buffering=1) as transcript, archive.open(
+            "x", encoding="utf-8", buffering=1
+        ) as history:
             try:
-                process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                           stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                process = subprocess.Popen(
+                    arguments,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
                 for line in process.stdout:
                     print(line, end="", flush=True)
                     transcript.write(line)
@@ -293,11 +368,20 @@ class Builder:
                 process.stdout.close()
                 code = process.wait()
             finally:
-                write_text(archive.with_suffix(".json"), json.dumps({
-                    "started_utc": started.isoformat(),
-                    "finished_utc": datetime.now(timezone.utc).isoformat(),
-                    "transport": "ssh-builder", "exit_code": code, "log": archive.name,
-                }, indent=2) + "\n")
+                write_text(
+                    archive.with_suffix(".json"),
+                    json.dumps(
+                        {
+                            "started_utc": started.isoformat(),
+                            "finished_utc": datetime.now(timezone.utc).isoformat(),
+                            "transport": "ssh-builder",
+                            "exit_code": code,
+                            "log": archive.name,
+                        },
+                        indent=2,
+                    )
+                    + "\n",
+                )
                 print(f"Archived SSH build log: {archive}", flush=True)
         if code:
             raise RuntimeError(f"SSH build failed (exit {code}). Do not flash previous artifacts. See {log}")
@@ -318,13 +402,17 @@ class Builder:
                 native(["wslc", "stop", container_id], stream=True)
             native(["wslc", "remove", container_id], stream=True)
             self.manifest.unlink()
-            print("Removed this project's container. Client key, host-key volume, and build files are preserved.")
+            print(
+                "Removed this project's container. Client key, host-key volume, and build files are preserved."
+            )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("start", "stop", "status", "remove", "probe", "build",
-                                           "prepareagent", "authorizeagent"))
+    parser.add_argument(
+        "action",
+        choices=("start", "stop", "status", "remove", "probe", "build", "prepareagent", "authorizeagent"),
+    )
     parser.add_argument("--port", type=int, default=2222)
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:

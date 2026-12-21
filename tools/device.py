@@ -1,4 +1,5 @@
 """Native Windows flash/serial tools. Run using .tools/venv/Scripts/python.exe."""
+
 from __future__ import annotations
 
 import argparse
@@ -26,11 +27,25 @@ def flash_arguments(build_dir: Path, port: str, baud: int) -> list[str]:
     settings = metadata["flash_settings"]
     if settings["flash_size"].upper() != "4MB":
         raise ValueError("Expected the 4 MB TTGO T8 build")
-    arguments = ["--chip", chip, "--port", port, "--baud", str(baud),
-                 "--before", "default-reset", "--after", "hard-reset", "write-flash",
-                 "--flash-mode", settings["flash_mode"],
-                 "--flash-freq", settings["flash_freq"],
-                 "--flash-size", settings["flash_size"]]
+    arguments = [
+        "--chip",
+        chip,
+        "--port",
+        port,
+        "--baud",
+        str(baud),
+        "--before",
+        "default-reset",
+        "--after",
+        "hard-reset",
+        "write-flash",
+        "--flash-mode",
+        settings["flash_mode"],
+        "--flash-freq",
+        settings["flash_freq"],
+        "--flash-size",
+        settings["flash_size"],
+    ]
     files = metadata["flash_files"]
     if not files:
         raise ValueError("Generated metadata contains no images to flash")
@@ -67,6 +82,7 @@ class Transcript:
 
 class SerialSession:
     """Keep a bounded buffer so partial USB/UART reads do not lose protocol lines."""
+
     def __init__(self, connection, transcript: Transcript):
         self.connection = connection
         self.transcript = transcript
@@ -79,7 +95,7 @@ class SerialSession:
                 if newline > MAX_LINE_BYTES:
                     raise ValueError("Device emitted an oversized serial line")
                 data = bytes(self.buffer[:newline])
-                del self.buffer[:newline + 1]
+                del self.buffer[: newline + 1]
                 line = data.rstrip(b"\r").decode("utf-8", errors="replace")
                 self.transcript.record("RX", line)
                 return line
@@ -109,6 +125,7 @@ class SerialSession:
 def open_serial(port: str):
     # Import lazily: host-independent helpers/tests do not require pyserial installed.
     import serial
+
     connection = serial.Serial(port=None, baudrate=115200, timeout=0.1, write_timeout=2)
     connection.dtr = False
     connection.rts = False
@@ -162,7 +179,9 @@ def smoke(port: str, count: int, transcript: Transcript):
         session = SerialSession(connection, transcript)
         synchronize(session)
         session.request("ping reopened", "pong reopened")
-    transcript.record("PASS", f"{count * 2} tokenized pings, parser recovery, software reboot, and port reopen")
+    transcript.record(
+        "PASS", f"{count * 2} tokenized pings, parser recovery, software reboot, and port reopen"
+    )
 
 
 def monitor(port: str, transcript: Transcript):
@@ -189,8 +208,12 @@ def ble_operation(session: SerialSession, command: str, timeout: float) -> dict:
     deadline = time.monotonic() + timeout
     pong_seen = False
     result = None
-    prefixes = {"ble_device ": "devices", "ble_rx ": "notifications",
-                "ble_frame ": "frames", "battery_sample ": "samples"}
+    prefixes = {
+        "ble_device ": "devices",
+        "ble_rx ": "notifications",
+        "ble_frame ": "frames",
+        "battery_sample ": "samples",
+    }
     while result is None or not pong_seen:
         line = session.line_until(deadline)
         if line == f"pong {token}":
@@ -198,14 +221,14 @@ def ble_operation(session: SerialSession, command: str, timeout: float) -> dict:
         elif line.startswith("error "):
             raise RuntimeError(f"Firmware rejected BLE command: {line}")
         elif line.startswith("ble_result "):
-            candidate = json.loads(line[len("ble_result "):])
+            candidate = json.loads(line[len("ble_result ") :])
             if candidate.get("operation") not in (None, operation):
                 raise ValueError(f"Unexpected BLE completion: {candidate!r}")
             result = candidate
         else:
             for prefix, collection in prefixes.items():
                 if line.startswith(prefix):
-                    capture[collection].append(json.loads(line[len(prefix):]))
+                    capture[collection].append(json.loads(line[len(prefix) :]))
                     break
     capture["result"] = result
     capture["serial_responsive"] = pong_seen
@@ -237,7 +260,9 @@ def run_esptool(arguments: list[str]):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["ports", "info", "flash", "smoke", "monitor", "ble-scan", "ble-read"])
+    parser.add_argument(
+        "command", choices=["ports", "info", "flash", "smoke", "monitor", "ble-scan", "ble-read"]
+    )
     parser.add_argument("--port", default="COM4")
     parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
     parser.add_argument("--flash-baud", type=int, default=460800)
@@ -257,6 +282,7 @@ def main(argv=None) -> int:
     try:
         if args.command == "ports":
             from serial.tools.list_ports import comports
+
             for device in comports():
                 print(f"{device.device}: {device.description} [{device.hwid}]")
         elif args.command == "info":

@@ -1,0 +1,10 @@
+line-length = 110
+# The read-only NAS recorder imports several host modules on Python 3.8.
+target-version = "py38"
+
+[lint]
+select = ["E9", "F"]
+
+[format]
+quote-style = "preserve"
+line-ending = "auto"

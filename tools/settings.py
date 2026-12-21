@@ -1,4 +1,5 @@
 """USB settings for local naming, NTP and nominal battery capacities."""
+
 from __future__ import annotations
 
 import argparse
@@ -17,8 +18,15 @@ except ImportError:
 
 def host(value: str, single: bool = False) -> str:
     pattern = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?" if single else r"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
-    if not 1 <= len(value) <= 63 or any(not re.fullmatch(pattern, part) for part in value.split(".")) or single and "." in value:
-        raise ValueError("Use a hostname/IP up to 63 characters; device names use one lowercase label without .local")
+    if (
+        not 1 <= len(value) <= 63
+        or any(not re.fullmatch(pattern, part) for part in value.split("."))
+        or single
+        and "." in value
+    ):
+        raise ValueError(
+            "Use a hostname/IP up to 63 characters; device names use one lowercase label without .local"
+        )
     return value
 
 
@@ -28,7 +36,11 @@ def operation(args) -> tuple[str, str]:
     if args.action == "ntp":
         return "network ntp " + host(args.value), "network_settings saved"
     if args.action == "capacity":
-        if not re.fullmatch(r"[0-9a-f]{12}-[01]", args.battery) or not math.isfinite(args.ah) or not 1 <= args.ah <= 1000:
+        if (
+            not re.fullmatch(r"[0-9a-f]{12}-[01]", args.battery)
+            or not math.isfinite(args.ah)
+            or not 1 <= args.ah <= 1000
+        ):
             raise ValueError("Use an ID from status and a nominal capacity from 1 to 1000 Ah")
         return f"monitor capacity {args.battery} {args.ah:.3f}", "monitor_capacity saved"
     raise ValueError("Unknown settings action")
@@ -66,8 +78,15 @@ def main(argv=None) -> int:
             else:
                 network = exchange(session, "network status", "network_status ")
                 batteries = exchange(session, "monitor capacities", "monitor_capacities ")
-                print(json.dumps({"network": json.loads(network.split(" ", 1)[1]),
-                                  **json.loads(batteries.split(" ", 1)[1])}, indent=2))
+                print(
+                    json.dumps(
+                        {
+                            "network": json.loads(network.split(" ", 1)[1]),
+                            **json.loads(batteries.split(" ", 1)[1]),
+                        },
+                        indent=2,
+                    )
+                )
         return 0
     except (OSError, ValueError, RuntimeError, TimeoutError) as error:
         print(f"Settings failed: {error}", file=sys.stderr)

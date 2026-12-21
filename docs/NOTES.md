@@ -638,3 +638,11 @@ Daily medians in bytes for successful pairs with 24 operations and BLE idle at t
 | 0–24 | 2,772 | 60,416 | 39,536 | 34,816 |
 | 24–48 | 2,814 | 60,536 | 39,908 | 34,816 |
 | 48–72 | 2,804 | 60,468 | 39,880 | 34,816 |
+
+## 2026-12-22 - Phase 3.1 development checks
+
+The [local checks](DEVELOPMENT.md#local-development-checks) passed with Python 3.14.7, Node.js 24.21.0, Edge and the SSH builder. All 84 Python tests, the simulator, browser fixtures and ten native suites passed. A fresh temporary Windows copy also passed the host checks with the locked npm packages. The native runner passed independently in the pinned ESP-IDF image.
+
+The full HTTP fixture still used 21,504 peak tracked bytes, with a largest allocation of 1,024 bytes. The 72-hour native exercise used a virtual clock. The local T8 build kept version 0.6.5 and produced a 1,317,184-byte image, 1,072 bytes larger than the [deployed dashboard build](#2026-12-18---dashboard-changes-before-deploying-065). All four embedded assets matched the checkout. The local image digest was `0582c11fc346d7f369aa6f930f07322461a6f38cf160b2edf6dcbd883deb30e2`. No upload, flash or hardware test was performed.
+
+The portable monitor and decoder passed clang-tidy in a disposable Linux container. The [workflow](../.github/workflows/ci.yml) passed local actionlint validation. A hosted GitHub Actions run remains unverified.

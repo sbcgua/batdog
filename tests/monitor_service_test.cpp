@@ -1,18 +1,23 @@
 #include "monitor_fixture.hpp"
 cJSON *parsed_response(const char *id = nullptr) {
     JsonResponse json;
-    if (id) assert(monitor_service::detail(id, json));
-    else monitor_service::snapshot(json);
+    if (id)
+        assert(monitor_service::detail(id, json));
+    else
+        monitor_service::snapshot(json);
     std::string text;
-    for (auto *p = json.first(); p; p = p->next) text.append(p->data, p->used);
+    for (auto *p = json.first(); p; p = p->next)
+        text.append(p->data, p->used);
     auto *result = cJSON_ParseWithOpts(text.c_str(), nullptr, true);
     assert(result);
     return result;
 }
 const char *settings(const char *json) {
-    auto *body=cJSON_Parse(json); JsonResponse response;
-    const char *error=monitor_service::action("/api/settings",body,response);
-    cJSON_Delete(body); return error;
+    auto *body = cJSON_Parse(json);
+    JsonResponse response;
+    const char *error = monitor_service::action("/api/settings", body, response);
+    cJSON_Delete(body);
+    return error;
 }
 void optional_settings(const monitor::Config &config, const battery::Result &good) {
     auto &store = monitor_service::store;
@@ -46,7 +51,8 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     auto *stats = cJSON_GetObjectItemCaseSensitive(details, "analytics");
     assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(stats, "nominal_capacity_ah")));
     assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")));
-    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(stats, "capacity_source")), "unavailable"));
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(stats, "capacity_source")),
+                        "unavailable"));
     cJSON_Delete(details);
 
     // A failed repair must leave the warnings and all persisted settings intact.
@@ -102,79 +108,117 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor_service::kUnavailableAh);
 }
 int main() {
-    monitor::Config config; config.count=2;
-    for(unsigned i=0;i<2;++i) { config.entries[i].address.bytes={2,0,0,0,0,uint8_t(i+1)}; std::strcpy(config.entries[i].alias,"Fixture"); }
-    const auto *bytes=reinterpret_cast<const uint8_t *>(&config);
-    disk["config"]={bytes,bytes+sizeof(config)};
-    const auto registry=disk["config"];
-    assert(monitor_service::initialize() && monitor_service::store.interval_minutes==5);
+    monitor::Config config;
+    config.count = 2;
+    for (unsigned i = 0; i < 2; ++i) {
+        config.entries[i].address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
+        std::strcpy(config.entries[i].alias, "Fixture");
+    }
+    const auto *bytes = reinterpret_cast<const uint8_t *>(&config);
+    disk["config"] = {bytes, bytes + sizeof(config)};
+    const auto registry = disk["config"];
+    assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 5);
     auto *initial = parsed_response();
     assert(!cJSON_HasObjectItem(initial, "ble_cleanup_error"));
     cJSON_Delete(initial);
     cleanup_error = "disconnect_timeout";
     auto *recovered = parsed_response();
     assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(recovered, "ble_faulted")));
-    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(recovered, "ble_cleanup_error")),
-                        "disconnect_timeout"));
+    assert(
+        !std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(recovered, "ble_cleanup_error")),
+                     "disconnect_timeout"));
     cJSON_Delete(recovered);
     cleanup_error = nullptr;
-    for(const char *body: {"{}","{\"interval_minutes\":-1}","{\"interval_minutes\":61}","{\"interval_minutes\":1.5}","{\"interval_minutes\":true}","{\"interval_minutes\":\"5\"}"}) {
-        assert(!std::strcmp(settings(body),"invalid_interval"));
+    for (const char *body :
+         {"{}", "{\"interval_minutes\":-1}", "{\"interval_minutes\":61}", "{\"interval_minutes\":1.5}",
+          "{\"interval_minutes\":true}", "{\"interval_minutes\":\"5\"}"}) {
+        assert(!std::strcmp(settings(body), "invalid_interval"));
     }
-    assert(writes==0 && disk["config"]==registry);
-    assert(!settings("{\"interval_minutes\":1}") && writes==1);
-    assert(!settings("{\"interval_minutes\":1}") && writes==1); // Unchanged settings do not wear flash.
-    assert(monitor_service::initialize() && monitor_service::store.interval_minutes==1);
-    writable=false; assert(!std::strcmp(settings("{\"interval_minutes\":0}"),"settings_storage_failed"));
-    assert(monitor_service::store.interval_minutes==1); writable=true;
+    assert(writes == 0 && disk["config"] == registry);
+    assert(!settings("{\"interval_minutes\":1}") && writes == 1);
+    assert(!settings("{\"interval_minutes\":1}") && writes == 1); // Unchanged settings do not wear flash.
+    assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 1);
+    writable = false;
+    assert(!std::strcmp(settings("{\"interval_minutes\":0}"), "settings_storage_failed"));
+    assert(monitor_service::store.interval_minutes == 1);
+    writable = true;
     assert(!settings("{\"interval_minutes\":0}"));
-    assert(monitor_service::initialize() && monitor_service::store.interval_minutes==0);
-    now=5000; monitor_service::poll(); assert(!busy);
+    assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 0);
+    now = 5000;
+    monitor_service::poll();
+    assert(!busy);
     assert(!settings("{\"interval_minutes\":1}"));
-    busy=true; monitor_service::poll(); assert(!callback); // OTA/worker reservation suppresses scheduling.
-    busy=false; monitor_service::poll(); assert(busy && callback);
-    battery::Result failed; failed.error="response_timeout_or_disconnect";
-    now=6000; busy=false; callback(failed,callback_context);
-    monitor_service::poll(); assert(busy); // Unavailable first battery does not stop the next one.
-    battery::Result good; good.has_sample=true; good.sample.soc_pct=75; good.sample.remaining_ah=75; good.sample.current_a=5;
-    now=7000; busy=false; callback(good,callback_context);
-    auto *snapshot=parsed_response();
-    const auto *first=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot,"batteries"),0);
-    const auto *second=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot,"batteries"),1);
-    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first,"last_check_result")),"error"));
-    assert(cJSON_GetObjectItemCaseSensitive(first,"next_check_in_ms")->valueint==59000);
-    assert(cJSON_GetObjectItemCaseSensitive(second,"next_check_in_ms")->valueint==60000);
-    assert(cJSON_GetObjectItemCaseSensitive(snapshot,"stale_after_ms")->valueint==120000);
-    assert(!cJSON_GetObjectItemCaseSensitive(second,"analytics")); // Never allocate history for overview cards.
-    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first,"estimate_target")),"none"));
-    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(first,"estimate_hours")));
-    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(second,"estimate_target")),"full"));
-    assert(cJSON_GetObjectItemCaseSensitive(second,"estimate_hours")->valuedouble==5);
+    busy = true;
+    monitor_service::poll();
+    assert(!callback); // OTA/worker reservation suppresses scheduling.
+    busy = false;
+    monitor_service::poll();
+    assert(busy && callback);
+    battery::Result failed;
+    failed.error = "response_timeout_or_disconnect";
+    now = 6000;
+    busy = false;
+    callback(failed, callback_context);
+    monitor_service::poll();
+    assert(busy); // Unavailable first battery does not stop the next one.
+    battery::Result good;
+    good.has_sample = true;
+    good.sample.soc_pct = 75;
+    good.sample.remaining_ah = 75;
+    good.sample.current_a = 5;
+    now = 7000;
+    busy = false;
+    callback(good, callback_context);
+    auto *snapshot = parsed_response();
+    const auto *first = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot, "batteries"), 0);
+    const auto *second = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot, "batteries"), 1);
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first, "last_check_result")),
+                        "error"));
+    assert(cJSON_GetObjectItemCaseSensitive(first, "next_check_in_ms")->valueint == 59000);
+    assert(cJSON_GetObjectItemCaseSensitive(second, "next_check_in_ms")->valueint == 60000);
+    assert(cJSON_GetObjectItemCaseSensitive(snapshot, "stale_after_ms")->valueint == 120000);
+    assert(
+        !cJSON_GetObjectItemCaseSensitive(second, "analytics")); // Never allocate history for overview cards.
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(first, "estimate_target")),
+                        "none"));
+    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(first, "estimate_hours")));
+    assert(!std::strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(second, "estimate_target")),
+                        "full"));
+    assert(cJSON_GetObjectItemCaseSensitive(second, "estimate_hours")->valuedouble == 5);
     cJSON_Delete(snapshot);
-    char battery_id[18]; monitor::identity(config.entries[1].address, battery_id, sizeof(battery_id));
-    auto *details=parsed_response(battery_id);
-    auto *stats=cJSON_GetObjectItemCaseSensitive(details,"analytics");
-    assert(cJSON_GetObjectItemCaseSensitive(stats,"estimate_hours")->valuedouble==5);
-    assert(cJSON_GetObjectItemCaseSensitive(stats,"minimum_soc_pct")->valueint==75);
-    assert(cJSON_GetObjectItemCaseSensitive(stats,"minimum_unix_ms")->valuedouble==1700000007000.0);
-    assert(std::strlen(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(stats,"history"),"soc_hex")))==288);
+    char battery_id[18];
+    monitor::identity(config.entries[1].address, battery_id, sizeof(battery_id));
+    auto *details = parsed_response(battery_id);
+    auto *stats = cJSON_GetObjectItemCaseSensitive(details, "analytics");
+    assert(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")->valuedouble == 5);
+    assert(cJSON_GetObjectItemCaseSensitive(stats, "minimum_soc_pct")->valueint == 75);
+    assert(cJSON_GetObjectItemCaseSensitive(stats, "minimum_unix_ms")->valuedouble == 1700000007000.0);
+    assert(std::strlen(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(
+               cJSON_GetObjectItemCaseSensitive(stats, "history"), "soc_hex"))) == 288);
     cJSON_Delete(details);
-    now+=121000; snapshot=parsed_response();
-    second=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot,"batteries"),1);
-    assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(second,"estimate_hours"))); // Stale readings cannot retain an ETA.
+    now += 121000;
+    snapshot = parsed_response();
+    second = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(snapshot, "batteries"), 1);
+    assert(cJSON_IsNull(
+        cJSON_GetObjectItemCaseSensitive(second, "estimate_hours"))); // Stale readings cannot retain an ETA.
     cJSON_Delete(snapshot);
-    char capacity_command[80]; std::snprintf(capacity_command,sizeof(capacity_command),"monitor capacity %s 50",battery_id);
+    char capacity_command[80];
+    std::snprintf(capacity_command, sizeof(capacity_command), "monitor capacity %s 50", battery_id);
     assert(monitor_service::command(capacity_command));
-    assert(monitor_service::store.nominal_ah[1]==50);
-    writable=false; std::snprintf(capacity_command,sizeof(capacity_command),"monitor capacity %s 75",battery_id);
-    assert(monitor_service::command(capacity_command) && monitor_service::store.nominal_ah[1]==50); writable=true;
-    const unsigned saved_writes=writes;
-    assert(monitor_service::initialize() && !monitor_service::store.cache[1].valid && writes==saved_writes);
-    assert(monitor_service::store.nominal_ah[1]==50 && monitor_service::store.analytics[1].minimum==analytics::kMissing);
-    assert(disk["config"]==registry);
+    assert(monitor_service::store.nominal_ah[1] == 50);
+    writable = false;
+    std::snprintf(capacity_command, sizeof(capacity_command), "monitor capacity %s 75", battery_id);
+    assert(monitor_service::command(capacity_command) && monitor_service::store.nominal_ah[1] == 50);
+    writable = true;
+    const unsigned saved_writes = writes;
+    assert(monitor_service::initialize() && !monitor_service::store.cache[1].valid && writes == saved_writes);
+    assert(monitor_service::store.nominal_ah[1] == 50 &&
+           monitor_service::store.analytics[1].minimum == analytics::kMissing);
+    assert(disk["config"] == registry);
     optional_settings(config, good);
     disk["config"] = {1, 2, 3};
     assert(!monitor_service::initialize()); // A corrupt registry must still fail closed.
     assert(disk["config"].size() == 3);
-    std::puts("PASS monitor service: settings validation, persistence and repair, registry isolation, Off, OTA reservation, background failures and diagnostics");
+    std::puts(
+        "PASS monitor service: settings validation, persistence and repair, registry isolation, Off, OTA reservation, background failures and diagnostics");
 }

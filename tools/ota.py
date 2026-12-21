@@ -1,4 +1,5 @@
 """Private USB OTA setup and certificate-pinned HTTPS application uploads."""
+
 from __future__ import annotations
 
 import argparse
@@ -26,7 +27,7 @@ except ImportError:
     from wifi import PrivateTranscript
 
 DEFAULT_TRUST = ROOT / '.tools/ota/device.json'
-MAX_IMAGE = 0x1e0000
+MAX_IMAGE = 0x1E0000
 ITERATIONS = 100000
 
 
@@ -36,6 +37,7 @@ class OtaError(ValueError):
 
 class UploadProgress:
     """Keep progress on stderr so stdout remains the final deployment result."""
+
     def __init__(self, stream=None):
         self.stream = stream if stream is not None else sys.stderr
         self.interactive = self.stream.isatty()
@@ -98,23 +100,44 @@ def make_identity(password):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Batdog T8 OTA')])
     now = datetime.now(timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
-            .public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=3650))
-            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER))
-    private = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.TraditionalOpenSSL,
-                                serialization.NoEncryption())
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.DER)
+    )
+    private = key.private_bytes(
+        serialization.Encoding.DER,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    )
     salt = secrets.token_bytes(16)
     if len(cert) > 768 or len(private) > 192:
         raise OtaError('Generated certificate/key exceeds the device limit.')
-    wire = (struct.pack('<I', 1) + salt + hashlib.sha256(derive(password, salt)).digest()
-            + struct.pack('<HH', len(cert), len(private)) + cert.ljust(768, b'\0') + private.ljust(192, b'\0'))
-    trust = {'certificate_der': base64.b64encode(cert).decode('ascii'), 'salt': salt.hex(), 'iterations': ITERATIONS}
+    wire = (
+        struct.pack('<I', 1)
+        + salt
+        + hashlib.sha256(derive(password, salt)).digest()
+        + struct.pack('<HH', len(cert), len(private))
+        + cert.ljust(768, b'\0')
+        + private.ljust(192, b'\0')
+    )
+    trust = {
+        'certificate_der': base64.b64encode(cert).decode('ascii'),
+        'salt': salt.hex(),
+        'iterations': ITERATIONS,
+    }
     return wire, trust
 
 
@@ -122,7 +145,7 @@ def serial_response(session, prefix, timeout=5):
     value = session.wait_for(lambda line: line.startswith(prefix) or line.startswith('error '), timeout)
     if not value.startswith(prefix):
         raise OtaError('Device rejected OTA setup; check USB status and retry.')
-    return value[len(prefix):]
+    return value[len(prefix) :]
 
 
 def export_trust(session):
@@ -142,7 +165,11 @@ def validate_trust(trust):
     # Parse DER before storing or using it. No private key is in this file.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(cert))
-    return {'certificate_der': base64.b64encode(cert).decode('ascii'), 'salt': salt.hex(), 'iterations': ITERATIONS}
+    return {
+        'certificate_der': base64.b64encode(cert).decode('ascii'),
+        'salt': salt.hex(),
+        'iterations': ITERATIONS,
+    }
 
 
 def save_trust(path, trust):
@@ -162,7 +189,7 @@ def usb_setup(port, trust_path, password):
             session.send('ota begin ' + token)
             serial_response(session, 'ota_ready ' + token)
             for start in range(0, len(wire), 40):
-                chunk = wire[start:start + 40]
+                chunk = wire[start : start + 40]
                 session.send('ota chunk ' + token + ' ' + chunk.hex())
                 serial_response(session, f'ota_chunk {token} {start + len(chunk)}')
             session.send('ota commit ' + token)
@@ -182,7 +209,7 @@ def usb_setup(port, trust_path, password):
 
 
 def validate_image(data):
-    if not 320 <= len(data) <= MAX_IMAGE or data[0] != 0xe9 or not 1 <= data[1] <= 16 or data[23] != 1:
+    if not 320 <= len(data) <= MAX_IMAGE or data[0] != 0xE9 or not 1 <= data[1] <= 16 or data[23] != 1:
         raise OtaError('Use an ESP32 application image that fits the OTA slot.')
     if struct.unpack_from('<H', data, 12)[0] != 0 or data[32:36] != b'\x32\x54\xcd\xab':
         raise OtaError('Image target or application descriptor is invalid.')
@@ -191,12 +218,16 @@ def validate_image(data):
     try:
         version = data[48:80].split(b'\0', 1)[0].decode('ascii')
         fields = version.split('.')
-        if (len(fields) != 3 or any(not f.isdecimal() for f in fields)
-                or any(int(f) > 999 for f in fields) or tuple(map(int, fields)) < (0, 4, 0)):
+        if (
+            len(fields) != 3
+            or any(not f.isdecimal() for f in fields)
+            or any(int(f) > 999 for f in fields)
+            or tuple(map(int, fields)) < (0, 4, 0)
+        ):
             raise ValueError
     except (ValueError, UnicodeError):
         raise OtaError('Image must be an OTA-capable Batdog release (0.4.0 or newer).') from None
-    offset, checksum = 24, 0xef
+    offset, checksum = 24, 0xEF
     for _ in range(data[1]):
         if offset + 8 > len(data) - 32:
             raise OtaError('Truncated image segment.')
@@ -204,7 +235,7 @@ def validate_image(data):
         offset += 8
         if offset + length > len(data) - 32:
             raise OtaError('Truncated image segment.')
-        for value in data[offset:offset + length]:
+        for value in data[offset : offset + length]:
             checksum ^= value
         offset += length
     checksum_offset = ((offset + 16) // 16) * 16 - 1
@@ -218,8 +249,15 @@ def validate_image(data):
 class Client:
     def __init__(self, url, trust, password, timeout=8):
         origin = urllib.parse.urlsplit(url)
-        if (origin.scheme != 'https' or not origin.hostname or origin.username or origin.password
-                or origin.path not in ('', '/') or origin.query or origin.fragment):
+        if (
+            origin.scheme != 'https'
+            or not origin.hostname
+            or origin.username
+            or origin.password
+            or origin.path not in ('', '/')
+            or origin.query
+            or origin.fragment
+        ):
             raise OtaError('Use a plain HTTPS origin without credentials or a path.')
         self.host, self.port = origin.hostname, origin.port or 443
         self.cert = base64.b64decode(trust['certificate_der'], validate=True)
@@ -237,7 +275,9 @@ class Client:
         try:
             connection.connect()
             if not hmac.compare_digest(connection.sock.getpeercert(binary_form=True), self.cert):
-                raise OtaError('Device certificate differs from the USB pin. Re-enroll through USB after investigating.')
+                raise OtaError(
+                    'Device certificate differs from the USB pin. Re-enroll through USB after investigating.'
+                )
             connection.putrequest(method, path)
             connection.putheader('Authorization', self.authorization)
             connection.putheader('Connection', 'close')
@@ -251,7 +291,7 @@ class Client:
                 if progress:
                     progress.transfer(0, len(data))
                 for offset in range(0, len(data), 4096):
-                    chunk = data[offset:offset + 4096]
+                    chunk = data[offset : offset + 4096]
                     connection.send(chunk)
                     if progress:
                         progress.transfer(offset + len(chunk), len(data))
@@ -260,7 +300,9 @@ class Client:
             response = connection.getresponse()
             if response.status not in (200, 202):
                 # Never reflect a response body that could echo Authorization.
-                raise OtaError(f'Device returned HTTP {response.status}; check credentials, BLE activity and device status.')
+                raise OtaError(
+                    f'Device returned HTTP {response.status}; check credentials, BLE activity and device status.'
+                )
             raw = response.read(4097)
             if len(raw) > 4096:
                 raise OtaError('Device response exceeded the diagnostic limit.')
@@ -299,20 +341,24 @@ def upload(client, data, wait=60, progress=None):
             continue
         if after.get('partition') == before.get('partition'):
             continue
-        if (after.get('image_digest') != image['image_digest'] or after.get('firmware') != image['version']):
+        if after.get('image_digest') != image['image_digest'] or after.get('firmware') != image['version']:
             raise OtaError('Device booted an unexpected image; inspect USB diagnostics.')
         if after.get('boot_confirmed'):
             if progress:
                 progress.message('New firmware boot confirmed.')
             return after
-    raise OtaError('Upload accepted but the new boot was not confirmed; inspect status/USB for rollback or recovery.')
+    raise OtaError(
+        'Upload accepted but the new boot was not confirmed; inspect status/USB for rollback or recovery.'
+    )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('setup', 'trust', 'forget', 'serial-status', 'status', 'upload'))
     parser.add_argument('--port', default='COM4')
-    parser.add_argument('--trust', type=Path, default=DEFAULT_TRUST, help='USB-enrolled public certificate and salt')
+    parser.add_argument(
+        '--trust', type=Path, default=DEFAULT_TRUST, help='USB-enrolled public certificate and salt'
+    )
     parser.add_argument('--url', help='HTTPS device origin')
     parser.add_argument('--image', type=Path, default=ROOT / 'build/ttgo-t8/batdog.bin')
     args = parser.parse_args(argv)
@@ -337,7 +383,9 @@ def main(argv=None):
                         raise OtaError('OTA identity removal failed.')
                     session.request('reboot', 'rebooting')
                     session.wait_for(lambda line: line.startswith('ready '), timeout=15)
-                    print('OTA identity removed; HTTPS updates disabled until setup. Wi-Fi and registry retained.')
+                    print(
+                        'OTA identity removed; HTTPS updates disabled until setup. Wi-Fi and registry retained.'
+                    )
                 else:
                     session.send('ota status')
                     print(json.dumps(json.loads(serial_response(session, 'ota_status ')), indent=2))
@@ -356,9 +404,23 @@ def main(argv=None):
             else:
                 result = client.status()
             # Fixed diagnostics only; do not echo arbitrary server text.
-            fields = ('firmware', 'board', 'image_digest', 'partition', 'boot_confirmed', 'configured',
-                      'https_ready', 'restart_required', 'updating', 'reboot_pending', 'uptime_ms',
-                      'heap_free', 'heap_min', 'largest_free_block', 'reset_reason')
+            fields = (
+                'firmware',
+                'board',
+                'image_digest',
+                'partition',
+                'boot_confirmed',
+                'configured',
+                'https_ready',
+                'restart_required',
+                'updating',
+                'reboot_pending',
+                'uptime_ms',
+                'heap_free',
+                'heap_min',
+                'largest_free_block',
+                'reset_reason',
+            )
             print(json.dumps({k: result.get(k) for k in fields}, indent=2))
             if data is not None:
                 print('PASS: uploaded image booted and passed local startup confirmation.')
@@ -367,8 +429,12 @@ def main(argv=None):
         print('OTA operation cancelled. An accepted update may still reboot; check status.', file=sys.stderr)
         return 130
     except Exception as error:
-        print(str(error) if isinstance(error, OtaError) else
-              f'OTA operation failed ({type(error).__name__}); check the device, trust file and connection.', file=sys.stderr)
+        print(
+            str(error)
+            if isinstance(error, OtaError)
+            else f'OTA operation failed ({type(error).__name__}); check the device, trust file and connection.',
+            file=sys.stderr,
+        )
         return 1
 
 

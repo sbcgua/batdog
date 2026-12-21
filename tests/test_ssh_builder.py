@@ -1,4 +1,5 @@
 """SSH builder boundaries and failure handling without a real runtime or network."""
+
 import contextlib
 import io
 import json
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class BuilderTests(unittest.TestCase):
     def setUp(self):
+        (ROOT / "build").mkdir(exist_ok=True)
         # Include spaces to exercise Windows native argument quoting.
         self.temp = tempfile.TemporaryDirectory(prefix="ssh builder ", dir=ROOT / "build")
         self.addCleanup(self.temp.cleanup)
@@ -45,18 +47,26 @@ class BuilderTests(unittest.TestCase):
         elif arguments[:2] == ["wslc", "run"]:
             Path(arguments[arguments.index("--cidfile") + 1]).write_text(self.container_id)
         elif arguments[:3] == ["wslc", "container", "inspect"]:
-            output = json.dumps([{
-                "State": {"Running": True},
-                "Ports": {"2222/tcp": [
-                    {"HostIp": "127.0.0.1", "HostPort": "2222"},
-                ]},
-            }])
+            output = json.dumps(
+                [
+                    {
+                        "State": {"Running": True},
+                        "Ports": {
+                            "2222/tcp": [
+                                {"HostIp": "127.0.0.1", "HostPort": "2222"},
+                            ]
+                        },
+                    }
+                ]
+            )
         elif arguments[:2] == ["wslc", "exec"]:
             output = self.host_key + "\n"
         return subprocess.CompletedProcess(arguments, 0, output, "")
 
     def configured(self):
-        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             self.builder.start()
 
     def test_start_masks_client_credentials_and_mounts_only_public_key_directory(self):
@@ -64,7 +74,9 @@ class BuilderTests(unittest.TestCase):
         run = next(args for args in self.calls if args[:2] == ["wslc", "run"])
         self.assertIn("127.0.0.1:2222:2222", run)
         self.assertIn("/project/.tools:ro,nosuid,nodev,noexec,size=1m", run)
-        self.assertIn(f"type=bind,source={self.builder.public.parent},target=/run/batdog-client,readonly", run)
+        self.assertIn(
+            f"type=bind,source={self.builder.public.parent},target=/run/batdog-client,readonly", run
+        )
         self.assertFalse(any(str(self.builder.private.parent) in value for value in run))
         build = next(args for args in self.calls if args[:2] == ["wslc", "build"])
         self.assertEqual(build[-1], str(self.root / "tools/ssh-builder"))
@@ -81,12 +93,20 @@ class BuilderTests(unittest.TestCase):
         for ip in ("0.0.0.0", "::", None):
             with self.subTest(ip=ip):
                 with self.assertRaisesRegex(RuntimeError, "loopback-only"):
-                    ssh_builder.require_loopback({"HostConfig": {"PortBindings": {
-                        "2222/tcp": [{"HostIp": ip, "HostPort": "2222"}],
-                    }}}, 2222)
+                    ssh_builder.require_loopback(
+                        {
+                            "HostConfig": {
+                                "PortBindings": {
+                                    "2222/tcp": [{"HostIp": ip, "HostPort": "2222"}],
+                                }
+                            }
+                        },
+                        2222,
+                    )
         self.configured()
-        with patch.object(ssh_builder, "native", side_effect=self.fake_native), \
-                patch.object(ssh_builder, "require_loopback", side_effect=RuntimeError("bad binding")):
+        with patch.object(ssh_builder, "native", side_effect=self.fake_native), patch.object(
+            ssh_builder, "require_loopback", side_effect=RuntimeError("bad binding")
+        ):
             with self.assertRaisesRegex(RuntimeError, "bad binding"):
                 self.builder.start()
         self.assertEqual(self.calls[-1], ["wslc", "stop", self.container_id])
@@ -107,10 +127,13 @@ class BuilderTests(unittest.TestCase):
 
     def test_conflicting_inspect_formats_do_not_hide_a_wildcard_binding(self):
         with self.assertRaisesRegex(RuntimeError, "loopback-only"):
-            ssh_builder.require_loopback({
-                "Ports": {"2222/tcp": [{"HostIp": "127.0.0.1", "HostPort": "2222"}]},
-                "HostConfig": {"PortBindings": {"2222/tcp": [{"HostIp": "0.0.0.0", "HostPort": "2222"}]}},
-            }, 2222)
+            ssh_builder.require_loopback(
+                {
+                    "Ports": {"2222/tcp": [{"HostIp": "127.0.0.1", "HostPort": "2222"}]},
+                    "HostConfig": {"PortBindings": {"2222/tcp": [{"HostIp": "0.0.0.0", "HostPort": "2222"}]}},
+                },
+                2222,
+            )
 
     def test_host_identity_change_is_not_silently_trusted(self):
         self.configured()
@@ -125,11 +148,14 @@ class BuilderTests(unittest.TestCase):
         self.configured()
         before = self.builder.private.read_bytes()
         self.calls.clear()
-        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             self.builder.start()
             self.builder.manage("remove")
-        self.assertFalse(any(args[:2] in (["wslc", "build"], ["wslc", "run"], ["ssh-keygen", "-q"])
-                             for args in self.calls))
+        self.assertFalse(
+            any(args[:2] in (["wslc", "build"], ["wslc", "run"], ["ssh-keygen", "-q"]) for args in self.calls)
+        )
         self.assertEqual(self.builder.private.read_bytes(), before)
         self.assertTrue(self.builder.known_hosts.exists())
         self.assertFalse(self.builder.manifest.exists())
@@ -150,8 +176,9 @@ class BuilderTests(unittest.TestCase):
 
     def test_failed_remote_probe_is_not_reported_as_success(self):
         self.configured()
-        with patch.object(ssh_builder, "native", return_value=subprocess.CompletedProcess([], 0, "unrelated\n", "")), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(
+            ssh_builder, "native", return_value=subprocess.CompletedProcess([], 0, "unrelated\n", "")
+        ), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "marker is missing"):
                 self.builder.connect("probe")
 
@@ -163,13 +190,14 @@ class BuilderTests(unittest.TestCase):
         (output / "build-ssh.log").write_text("old build marker")
         process = unittest.mock.Mock(stdout=io.StringIO("compiler diagnostic\n"))
         process.wait.return_value = 7
-        with patch.object(ssh_builder.subprocess, "Popen", return_value=process), \
-                contextlib.redirect_stdout(io.StringIO()) as console:
+        with patch.object(ssh_builder.subprocess, "Popen", return_value=process), contextlib.redirect_stdout(
+            io.StringIO()
+        ) as console:
             with self.assertRaisesRegex(RuntimeError, "Do not flash previous artifacts"):
                 self.builder.connect("build")
         self.assertIn("compiler diagnostic", console.getvalue())
         self.assertEqual((output / "build-ssh.log").read_text(), "compiler diagnostic\n")
-        archive, = output.glob("build-ssh-*.log")
+        (archive,) = output.glob("build-ssh-*.log")
         self.assertEqual(archive.read_text(), "compiler diagnostic\n")
         metadata = json.loads(archive.with_suffix(".json").read_text())
         self.assertEqual(metadata["exit_code"], 7)
@@ -177,8 +205,9 @@ class BuilderTests(unittest.TestCase):
         # A subsequent attempt must preserve this failed run for diagnosis.
         process.stdout = io.StringIO("next compiler diagnostic\n")
         process.wait.return_value = 0
-        with patch.object(ssh_builder.subprocess, "Popen", return_value=process), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(ssh_builder.subprocess, "Popen", return_value=process), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             self.builder.connect("build")
         self.assertEqual(archive.read_text(), "compiler diagnostic\n")
         self.assertEqual(len(list(output.glob("build-ssh-*.log"))), 2)
@@ -197,7 +226,9 @@ class BuilderTests(unittest.TestCase):
         self.configured()
         original = self.builder.private.read_bytes()
         self.calls.clear()
-        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             self.builder.prepare_agent()
             self.builder.authorize_agent()
         request = json.loads(self.builder.agent_request.read_text())
@@ -213,7 +244,9 @@ class BuilderTests(unittest.TestCase):
 
     def test_private_identity_selection_keeps_user_and_agent_keys_separate(self):
         self.configured()
-        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(ssh_builder, "native", side_effect=self.fake_native), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
             self.builder.prepare_agent()
             _, agent_private, _ = self.builder.agent_paths()
         original_open = Path.open
@@ -223,17 +256,24 @@ class BuilderTests(unittest.TestCase):
                 raise PermissionError("private to normal user")
             return original_open(path, *args, **kwargs)
 
-        with patch.object(ssh_builder, "native", side_effect=self.fake_native), \
-                patch.object(Path, "open", private_to_user):
+        with patch.object(ssh_builder, "native", side_effect=self.fake_native), patch.object(
+            Path, "open", private_to_user
+        ):
             self.assertEqual(self.builder.readable_identity(), agent_private)
             self.assertIn(str(agent_private), self.builder.ssh_arguments("probe"))
         self.assertEqual(self.builder.readable_identity(), self.builder.private)
 
     def test_agent_authorization_rejects_paths_outside_the_public_key_directory(self):
         self.configured()
-        ssh_builder.write_text(self.builder.agent_request, json.dumps({
-            "account": "sandbox", "public_key": "../private/client_ed25519",
-        }))
+        ssh_builder.write_text(
+            self.builder.agent_request,
+            json.dumps(
+                {
+                    "account": "sandbox",
+                    "public_key": "../private/client_ed25519",
+                }
+            ),
+        )
         with patch.object(ssh_builder, "native") as command:
             with self.assertRaisesRegex(RuntimeError, "Invalid agent public-key filename"):
                 self.builder.authorize_agent()
@@ -252,8 +292,9 @@ class BuilderTests(unittest.TestCase):
     def test_real_openssh_parses_paths_with_spaces_without_network_connection(self):
         self.configured()
         arguments = self.builder.ssh_arguments("probe")
-        result = subprocess.run(arguments[:1] + ["-G"] + arguments[1:],
-                                capture_output=True, text=True, timeout=10)
+        result = subprocess.run(
+            arguments[:1] + ["-G"] + arguments[1:], capture_output=True, text=True, timeout=10
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("hostname 127.0.0.1", result.stdout)
         self.assertIn(str(self.builder.known_hosts).replace("\\", "/"), result.stdout)
@@ -266,7 +307,10 @@ class DispatchTests(unittest.TestCase):
             with self.subTest(command=command):
                 result = subprocess.run(
                     ["C:/Program Files/Git/bin/bash.exe", str(ROOT / "tools/ssh-builder/run-command.sh")],
-                    env=dict(os.environ, SSH_ORIGINAL_COMMAND=command), capture_output=True, text=True, timeout=10,
+                    env=dict(os.environ, SSH_ORIGINAL_COMMAND=command),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 )
                 self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
                 self.assertIn("Only the exact commands", result.stderr)

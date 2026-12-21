@@ -15,11 +15,13 @@ struct Metric {
     std::atomic<int> value{-1};
     void minimum(int sample) {
         const int previous = value.load();
-        if (previous < 0 || sample < previous) value = sample;
+        if (previous < 0 || sample < previous)
+            value = sample;
     }
     const char *format(char (&text)[12]) const {
         const int current = value.load();
-        if (current < 0) return "null";
+        if (current < 0)
+            return "null";
         std::snprintf(text, sizeof(text), "%d", current);
         return text;
     }
@@ -53,4 +55,4 @@ inline void state_built(bool complete, int64_t elapsed_us) {
     state_block.minimum(int(info.largest_free_block));
 #endif
 }
-}  // namespace resource_metrics
+} // namespace resource_metrics

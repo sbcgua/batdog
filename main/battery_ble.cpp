@@ -69,7 +69,9 @@ std::atomic<bool> initialized{false}, busy{false}, faulted{false};
 std::atomic<const char *> last_cleanup_error{nullptr};
 enum class ConnectState { Idle, Starting, Waiting };
 std::atomic<ConnectState> connect_state{ConnectState::Idle};
-bool connect_pending() { return connect_state.load() != ConnectState::Idle; }
+bool connect_pending() {
+    return connect_state.load() != ConnectState::Idle;
+}
 std::atomic<uintptr_t> generation{0};
 std::atomic<uint16_t> connection{BLE_HS_CONN_HANDLE_NONE};
 std::atomic<int> operation_status{0};
@@ -94,13 +96,14 @@ struct NotificationTrace {
 
     void append(const uint8_t *data, size_t length) {
         ++received;
-        if (received != count + 1 || count == lengths.size() || length > bytes.size() - used) return;
+        if (received != count + 1 || count == lengths.size() || length > bytes.size() - used)
+            return;
         std::memcpy(bytes.data() + used, data, length);
         lengths[count++] = length;
         used += length;
     }
 };
-NotificationTrace *capture = nullptr;  // Protected by rx_mutex.
+NotificationTrace *capture = nullptr; // Protected by rx_mutex.
 
 void json_line(const char *prefix, cJSON *object) {
     if (!object) {
@@ -119,8 +122,8 @@ void json_line(const char *prefix, cJSON *object) {
 }
 
 void address_text(const ble_addr_t &address, char *out, size_t size) {
-    std::snprintf(out, size, "%02X:%02X:%02X:%02X:%02X:%02X", address.val[5], address.val[4],
-                  address.val[3], address.val[2], address.val[1], address.val[0]);
+    std::snprintf(out, size, "%02X:%02X:%02X:%02X:%02X:%02X", address.val[5], address.val[4], address.val[3],
+                  address.val[2], address.val[1], address.val[0]);
 }
 
 void hex_text(const uint8_t *bytes, size_t size, char *out) {
@@ -132,8 +135,12 @@ void hex_text(const uint8_t *bytes, size_t size, char *out) {
     out[2 * size] = '\0';
 }
 
-void *cookie() { return reinterpret_cast<void *>(generation.load()); }
-bool current(void *arg) { return reinterpret_cast<uintptr_t>(arg) == generation.load(); }
+void *cookie() {
+    return reinterpret_cast<void *>(generation.load());
+}
+bool current(void *arg) {
+    return reinterpret_cast<uintptr_t>(arg) == generation.load();
+}
 // Retire the previous operation under the same mutex as its callbacks.
 // Never call NimBLE or wait for events while holding this mutex.
 struct CallbackLock {
@@ -157,11 +164,11 @@ void begin_stage() {
 }
 
 bool wait_stage(const char *stage, int milliseconds = 6000) {
-    const auto flags = xEventGroupWaitBits(events, kDone | kDisconnected, pdTRUE, pdFALSE,
-                                          pdMS_TO_TICKS(milliseconds));
+    const auto flags =
+        xEventGroupWaitBits(events, kDone | kDisconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(milliseconds));
     if ((flags & kDisconnected) || !(flags & kDone) || operation_status.load() != 0) {
-        ESP_LOGW(kTag, "%s failed: status=%d disconnected=%d timeout=%d", stage,
-                 operation_status.load(), !!(flags & kDisconnected), !(flags & kDone));
+        ESP_LOGW(kTag, "%s failed: status=%d disconnected=%d timeout=%d", stage, operation_status.load(),
+                 !!(flags & kDisconnected), !(flags & kDone));
         return false;
     }
     return true;
@@ -176,10 +183,13 @@ bool stage_result(int rc, const char *stage, int milliseconds = 6000) {
 }
 
 void add_service(Device &device, const ble_uuid_t *uuid) {
-    if (ble_uuid_cmp(uuid, &kService.u) == 0) device.ffe0 = true;
+    if (ble_uuid_cmp(uuid, &kService.u) == 0)
+        device.ffe0 = true;
     for (size_t i = 0; i < device.service_count; ++i)
-        if (ble_uuid_cmp(uuid, &device.services[i].u) == 0) return;
-    if (device.service_count == device.services.size()) return;
+        if (ble_uuid_cmp(uuid, &device.services[i].u) == 0)
+            return;
+    if (device.service_count == device.services.size())
+        return;
     auto &destination = device.services[device.service_count++];
     // Copy into fixed storage: advertisement parser pointers expire after the callback.
     if (uuid->type == BLE_UUID_TYPE_16) {
@@ -201,26 +211,31 @@ void update_advertisement(Device &device, const ble_gap_disc_desc &advert, const
     device.connectable |= advert.event_type == BLE_HCI_ADV_RPT_EVTYPE_ADV_IND ||
                           advert.event_type == BLE_HCI_ADV_RPT_EVTYPE_DIR_IND;
     if (fields.name && fields.name_len) {
-        const size_t length = fields.name_len < sizeof(device.name) - 1 ? fields.name_len : sizeof(device.name) - 1;
+        const size_t length =
+            fields.name_len < sizeof(device.name) - 1 ? fields.name_len : sizeof(device.name) - 1;
         for (size_t i = 0; i < length; ++i)
             device.name[i] = fields.name[i] >= 32 && fields.name[i] <= 126 ? fields.name[i] : '_';
         device.name[length] = '\0';
     }
     if (fields.mfg_data && fields.mfg_data_len >= 2)
         device.manufacturer = fields.mfg_data[0] | (uint16_t(fields.mfg_data[1]) << 8);
-    for (int i = 0; i < fields.num_uuids16; ++i) add_service(device, &fields.uuids16[i].u);
-    for (int i = 0; i < fields.num_uuids32; ++i) add_service(device, &fields.uuids32[i].u);
-    for (int i = 0; i < fields.num_uuids128; ++i) add_service(device, &fields.uuids128[i].u);
+    for (int i = 0; i < fields.num_uuids16; ++i)
+        add_service(device, &fields.uuids16[i].u);
+    for (int i = 0; i < fields.num_uuids32; ++i)
+        add_service(device, &fields.uuids32[i].u);
+    for (int i = 0; i < fields.num_uuids128; ++i)
+        add_service(device, &fields.uuids128[i].u);
     device.candidate = device.ffe0 || device.manufacturer == 0x585a || name_candidate(device.name);
 }
 
 void advertisement(const ble_gap_disc_desc &advert) {
     ble_hs_adv_fields fields{};
-    if (ble_hs_adv_parse_fields(&fields, advert.data, advert.length_data) != 0) return;
+    if (ble_hs_adv_parse_fields(&fields, advert.data, advert.length_data) != 0)
+        return;
     size_t index = 0;
-    while (index < device_count &&
-           (devices[index].address.type != advert.addr.type ||
-            std::memcmp(devices[index].address.val, advert.addr.val, 6) != 0)) ++index;
+    while (index < device_count && (devices[index].address.type != advert.addr.type ||
+                                    std::memcmp(devices[index].address.val, advert.addr.val, 6) != 0))
+        ++index;
     if (index < device_count) {
         update_advertisement(devices[index], advert, fields);
         return;
@@ -249,8 +264,10 @@ int scan_event(ble_gap_event *event, void *arg) {
     // Retire its cookie under the same lock before reusing the device table.
     xSemaphoreTake(rx_mutex, portMAX_DELAY);
     if (current(arg)) {
-        if (event->type == BLE_GAP_EVENT_DISC) advertisement(event->disc);
-        if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) done(event->disc_complete.reason);
+        if (event->type == BLE_GAP_EVENT_DISC)
+            advertisement(event->disc);
+        if (event->type == BLE_GAP_EVENT_DISC_COMPLETE)
+            done(event->disc_complete.reason);
     }
     xSemaphoreGive(rx_mutex);
     return 0;
@@ -261,7 +278,8 @@ int gap_event(ble_gap_event *event, void *arg) {
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT: {
             CallbackLock lock;
-            if (!current(arg)) break;
+            if (!current(arg))
+                break;
             if (event->connect.status == 0) {
                 connection = event->connect.conn_handle;
                 // A successful connection can beat cancellation, even after
@@ -274,16 +292,19 @@ int gap_event(ble_gap_event *event, void *arg) {
         }
         case BLE_GAP_EVENT_DISCONNECT: {
             CallbackLock lock;
-            if (!current(arg)) break;
+            if (!current(arg))
+                break;
             // A peer can drop during setup, before CONNECT reports a handle.
-            if (!connect_pending() && event->disconnect.conn.conn_handle != connection.load()) break;
+            if (!connect_pending() && event->disconnect.conn.conn_handle != connection.load())
+                break;
             connection = BLE_HS_CONN_HANDLE_NONE;
             connect_state = ConnectState::Idle;
             xEventGroupSetBits(events, kDisconnected);
             break;
         }
         case BLE_GAP_EVENT_NOTIFY_RX: {
-            if (!current(arg) || !awaiting_frame.load()) break;
+            if (!current(arg) || !awaiting_frame.load())
+                break;
             const auto *buffer = event->notify_rx.om;
             if (!buffer) {
                 ESP_LOGW(kTag, "Ignoring notification without a receive buffer");
@@ -300,7 +321,8 @@ int gap_event(ble_gap_event *event, void *arg) {
             xSemaphoreTake(rx_mutex, portMAX_DELAY);
             if (current(arg) && awaiting_frame.load() && event->notify_rx.attr_handle == rx_handle &&
                 event->notify_rx.conn_handle == connection.load()) {
-                if (capture) capture->append(bytes.data(), length);
+                if (capture)
+                    capture->append(bytes.data(), length);
                 for (size_t i = 0; i < length; ++i) {
                     if (assembler.push(bytes[i], response)) {
                         awaiting_frame = false;
@@ -312,7 +334,8 @@ int gap_event(ble_gap_event *event, void *arg) {
             xSemaphoreGive(rx_mutex);
             break;
         }
-        default: break;
+        default:
+            break;
     }
     if (terminate_late)
         ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -321,7 +344,8 @@ int gap_event(ble_gap_event *event, void *arg) {
 
 int services_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_svc *service, void *arg) {
     CallbackLock lock;
-    if (!current(arg) || handle != connection.load()) return 0;
+    if (!current(arg) || handle != connection.load())
+        return 0;
     if (error->status == 0 && service) {
         if (ble_uuid_cmp(&service->uuid.u, &kService.u) == 0) {
             service_start = service->start_handle;
@@ -335,7 +359,8 @@ int services_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_svc
 
 int characteristics_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_chr *chr, void *arg) {
     CallbackLock lock;
-    if (!current(arg) || handle != connection.load()) return 0;
+    if (!current(arg) || handle != connection.load())
+        return 0;
     if (error->status == 0 && chr) {
         if (rx_handle && chr->def_handle > rx_handle && chr->def_handle <= rx_end)
             rx_end = chr->def_handle - 1;
@@ -354,12 +379,14 @@ int characteristics_cb(uint16_t handle, const ble_gatt_error *error, const ble_g
     return 0;
 }
 
-int descriptors_cb(uint16_t handle, const ble_gatt_error *error, uint16_t,
-                   const ble_gatt_dsc *descriptor, void *arg) {
+int descriptors_cb(uint16_t handle, const ble_gatt_error *error, uint16_t, const ble_gatt_dsc *descriptor,
+                   void *arg) {
     CallbackLock lock;
-    if (!current(arg) || handle != connection.load()) return 0;
+    if (!current(arg) || handle != connection.load())
+        return 0;
     if (error->status == 0 && descriptor) {
-        if (ble_uuid_cmp(&descriptor->uuid.u, &kCccd.u) == 0) cccd_handle = descriptor->handle;
+        if (ble_uuid_cmp(&descriptor->uuid.u, &kCccd.u) == 0)
+            cccd_handle = descriptor->handle;
     } else {
         done(error->status == BLE_HS_EDONE ? 0 : error->status);
     }
@@ -368,7 +395,8 @@ int descriptors_cb(uint16_t handle, const ble_gatt_error *error, uint16_t,
 
 int write_cb(uint16_t handle, const ble_gatt_error *error, ble_gatt_attr *, void *arg) {
     CallbackLock lock;
-    if (current(arg) && handle == connection.load()) done(error->status);
+    if (current(arg) && handle == connection.load())
+        done(error->status);
     return 0;
 }
 
@@ -391,7 +419,8 @@ void host_reset(int reason) {
 void host_sync() {
     uint8_t address_type = 0;
     int rc = ble_hs_util_ensure_addr(0);
-    if (rc == 0) rc = ble_hs_id_infer_auto(0, &address_type);
+    if (rc == 0)
+        rc = ble_hs_id_infer_auto(0, &address_type);
     if (rc != 0) {
         xEventGroupClearBits(events, kSynced);
         ESP_LOGE(kTag, "Cannot establish local BLE identity: %d", rc);
@@ -407,8 +436,7 @@ void print_device(size_t index) {
     char address[18];
     address_text(device.address, address, sizeof(address));
     auto *json = cJSON_CreateObject();
-    if (!json ||
-        !cJSON_AddNumberToObject(json, "index", index + 1) ||
+    if (!json || !cJSON_AddNumberToObject(json, "index", index + 1) ||
         !cJSON_AddStringToObject(json, "address", address) ||
         !cJSON_AddNumberToObject(json, "address_type", device.address.type) ||
         !cJSON_AddNumberToObject(json, "rssi", device.rssi) ||
@@ -428,16 +456,20 @@ void print_device(size_t index) {
             return;
         }
     }
-    if (services) json_line("ble_device", json);
-    else cJSON_Delete(json);
+    if (services)
+        json_line("ble_device", json);
+    else
+        cJSON_Delete(json);
 }
 
 bool stop_scan() {
     // NimBLE fully stops discovery on successful cancellation. The timer or
     // host reset may also have stopped it before this task got to cancel.
-    if (!ble_gap_disc_active()) return true;
+    if (!ble_gap_disc_active())
+        return true;
     const int rc = ble_gap_disc_cancel();
-    if (rc == 0 || !ble_gap_disc_active()) return true;
+    if (rc == 0 || !ble_gap_disc_active())
+        return true;
     ESP_LOGW(kTag, "Discovery still active after cancel: %d", rc);
     xEventGroupWaitBits(events, kDone | kDisconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
     return !ble_gap_disc_active();
@@ -447,7 +479,7 @@ const char *run_scan(bool diagnostics) {
     device_count = 0;
     dropped_advertisements = 0;
     ble_gap_disc_params params{};
-    params.passive = 0;  // Obtain names and services supplied in scan responses too.
+    params.passive = 0; // Obtain names and services supplied in scan responses too.
     params.filter_duplicates = 0;
     begin_stage();
     const int rc = ble_gap_disc(own_address_type, kScanMs, &params, scan_event, cookie());
@@ -468,10 +500,11 @@ const char *run_scan(bool diagnostics) {
         return "scan_timeout_or_reset";
     }
     if (diagnostics) {
-        for (size_t i = 0; i < device_count; ++i) print_device(i);
+        for (size_t i = 0; i < device_count; ++i)
+            print_device(i);
     }
-    ESP_LOGI(kTag, "Scan complete: %u devices; %u reports dropped at capacity",
-             unsigned(device_count), dropped_advertisements);
+    ESP_LOGI(kTag, "Scan complete: %u devices; %u reports dropped at capacity", unsigned(device_count),
+             dropped_advertisements);
     return nullptr;
 }
 
@@ -479,8 +512,10 @@ const char *run_scan(bool diagnostics) {
 // removes the host entry before delivering the disconnect callback.
 bool link_gone() {
     const auto handle = connection.load();
-    if (handle == BLE_HS_CONN_HANDLE_NONE) return true;
-    if (ble_gap_conn_find(handle, nullptr) != BLE_HS_ENOTCONN) return false;
+    if (handle == BLE_HS_CONN_HANDLE_NONE)
+        return true;
+    if (ble_gap_conn_find(handle, nullptr) != BLE_HS_ENOTCONN)
+        return false;
     connection = BLE_HS_CONN_HANDLE_NONE;
     return true;
 }
@@ -490,7 +525,8 @@ bool disconnect() {
     if (connect_pending()) {
         // Inactive can also mean CONNECT is still being delivered. Wait for
         // its result before deciding whether there is a link to terminate.
-        if (ble_gap_conn_active()) ble_gap_conn_cancel();
+        if (ble_gap_conn_active())
+            ble_gap_conn_cancel();
         if (connect_pending())
             xEventGroupWaitBits(events, kDone | kDisconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
         CallbackLock lock;
@@ -501,14 +537,16 @@ bool disconnect() {
     }
 
     const auto handle = connection.load();
-    if (handle == BLE_HS_CONN_HANDLE_NONE) return true;
+    if (handle == BLE_HS_CONN_HANDLE_NONE)
+        return true;
     for (int attempt = 0; attempt < 2; ++attempt) {
         const int rc = ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
-        if (link_gone()) return true;
+        if (link_gone())
+            return true;
         const bool terminating = rc == 0 || rc == BLE_HS_EALREADY;
-        xEventGroupWaitBits(events, kDisconnected, pdTRUE, pdFALSE,
-                            pdMS_TO_TICKS(terminating ? 3000 : 200));
-        if (link_gone()) return true;
+        xEventGroupWaitBits(events, kDisconnected, pdTRUE, pdFALSE, pdMS_TO_TICKS(terminating ? 3000 : 200));
+        if (link_gone())
+            return true;
         if (terminating || attempt == 1) {
             ESP_LOGE(kTag, "Disconnect unresolved: status=%d", rc);
             cleanup_failed(terminating ? "disconnect_timeout" : "disconnect_start_failed");
@@ -525,23 +563,27 @@ void print_trace(const NotificationTrace &trace, const char *address) {
         const unsigned length = trace.lengths[i];
         hex_text(trace.bytes.data() + offset, length, hex.data());
         offset += length;
-        std::printf("ble_rx {\"notification\":%u,\"bytes\":%u,\"hex\":\"%s\"}\n",
-                    unsigned(i + 1), length, hex.data());
+        std::printf("ble_rx {\"notification\":%u,\"bytes\":%u,\"hex\":\"%s\"}\n", unsigned(i + 1), length,
+                    hex.data());
     }
-    if (trace.count < trace.received) ESP_LOGW(kTag, "Notification capture truncated");
-    if (!response.size) return;
+    if (trace.count < trace.received)
+        ESP_LOGW(kTag, "Notification capture truncated");
+    if (!response.size)
+        return;
     hex_text(response.bytes.data(), response.size, hex.data());
     std::printf("ble_frame {\"address\":\"%s\",\"hex\":\"%s\",\"bytes\":%u,"
-                "\"notifications\":%u,\"discarded_bytes\":%u}\n", address, hex.data(),
-                unsigned(response.size), trace.received, unsigned(assembler.discarded()));
+                "\"notifications\":%u,\"discarded_bytes\":%u}\n",
+                address, hex.data(), unsigned(response.size), trace.received,
+                unsigned(assembler.discarded()));
 }
 
-template<typename Values>
-bool add_numbers(cJSON *json, const char *key, const Values &values) {
+template <typename Values> bool add_numbers(cJSON *json, const char *key, const Values &values) {
     auto *array = cJSON_AddArrayToObject(json, key);
-    if (!array) return false;
+    if (!array)
+        return false;
     for (auto value : values) {
-        if (!cJSON_AddItemToArray(array, cJSON_CreateNumber(value))) return false;
+        if (!cJSON_AddItemToArray(array, cJSON_CreateNumber(value)))
+            return false;
     }
     return true;
 }
@@ -550,8 +592,7 @@ void print_sample(const char *address, const redodo::Sample &sample) {
     char protection[19];
     std::snprintf(protection, sizeof(protection), "0x%016" PRIx64, sample.protection_raw);
     auto *json = cJSON_CreateObject();
-    if (json &&
-        cJSON_AddStringToObject(json, "address", address) &&
+    if (json && cJSON_AddStringToObject(json, "address", address) &&
         cJSON_AddStringToObject(json, "verification", "provisional_until_app_comparison") &&
         cJSON_AddNumberToObject(json, "voltage_v", sample.voltage_v) &&
         cJSON_AddNumberToObject(json, "current_a", sample.current_a) &&
@@ -578,15 +619,17 @@ const char *request_status() {
     if (tx_properties & BLE_GATT_CHR_PROP_WRITE) {
         begin_stage();
         const int rc = ble_gattc_write_flat(connection.load(), tx_handle, redodo::kStatusRequest.data(),
-                                           redodo::kStatusRequest.size(), write_cb, cookie());
-        if (!stage_result(rc, "status_write")) return "status_write_failed";
+                                            redodo::kStatusRequest.size(), write_cb, cookie());
+        if (!stage_result(rc, "status_write"))
+            return "status_write_failed";
     } else {
-        const int rc = ble_gattc_write_no_rsp_flat(connection.load(), tx_handle, redodo::kStatusRequest.data(),
-                                                   redodo::kStatusRequest.size());
-        if (rc != 0) return "status_write_failed";
+        const int rc = ble_gattc_write_no_rsp_flat(
+            connection.load(), tx_handle, redodo::kStatusRequest.data(), redodo::kStatusRequest.size());
+        if (rc != 0)
+            return "status_write_failed";
     }
-    const auto flags = xEventGroupWaitBits(events, kFrame | kDisconnected, pdFALSE, pdFALSE,
-                                          pdMS_TO_TICKS(8000));
+    const auto flags =
+        xEventGroupWaitBits(events, kFrame | kDisconnected, pdFALSE, pdFALSE, pdMS_TO_TICKS(8000));
     return (flags & kFrame) ? nullptr : "response_timeout_or_disconnect";
 }
 
@@ -599,29 +642,37 @@ const char *query(const Device &device, redodo::Sample &sample, bool diagnostics
     // A synchronous callback may already have moved Starting to Idle.
     auto starting = ConnectState::Starting;
     connect_state.compare_exchange_strong(starting, rc == 0 ? ConnectState::Waiting : ConnectState::Idle);
-    if (!stage_result(rc, "connect", 12000)) return "connect_failed";
+    if (!stage_result(rc, "connect", 12000))
+        return "connect_failed";
     begin_stage();
     rc = ble_gattc_disc_all_svcs(connection.load(), services_cb, cookie());
-    if (!stage_result(rc, "services")) return "service_discovery_failed";
-    if (!service_start) return "ffe0_service_missing";
+    if (!stage_result(rc, "services"))
+        return "service_discovery_failed";
+    if (!service_start)
+        return "ffe0_service_missing";
     begin_stage();
     rc = ble_gattc_disc_all_chrs(connection.load(), service_start, service_end, characteristics_cb, cookie());
-    if (!stage_result(rc, "characteristics")) return "characteristic_discovery_failed";
+    if (!stage_result(rc, "characteristics"))
+        return "characteristic_discovery_failed";
     if (!rx_handle || !tx_handle || !(rx_properties & BLE_GATT_CHR_PROP_NOTIFY) ||
         !(tx_properties & (BLE_GATT_CHR_PROP_WRITE | BLE_GATT_CHR_PROP_WRITE_NO_RSP)))
         return "required_characteristics_missing";
     begin_stage();
     rc = ble_gattc_disc_all_dscs(connection.load(), rx_handle, rx_end, descriptors_cb, cookie());
-    if (!stage_result(rc, "descriptors")) return "descriptor_discovery_failed";
-    if (!cccd_handle) return "rx_cccd_missing";
+    if (!stage_result(rc, "descriptors"))
+        return "descriptor_discovery_failed";
+    if (!cccd_handle)
+        return "rx_cccd_missing";
     const uint8_t subscribe[2] = {1, 0};
     begin_stage();
-    rc = ble_gattc_write_flat(connection.load(), cccd_handle, subscribe, sizeof(subscribe), write_cb, cookie());
-    if (!stage_result(rc, "subscribe")) return "notification_subscribe_failed";
+    rc = ble_gattc_write_flat(connection.load(), cccd_handle, subscribe, sizeof(subscribe), write_cb,
+                              cookie());
+    if (!stage_result(rc, "subscribe"))
+        return "notification_subscribe_failed";
 
     if (diagnostics) {
-        ESP_LOGI(kTag, "Status request: RX=%u TX=%u CCCD=%u MTU=%u", rx_handle, tx_handle,
-                 cccd_handle, unsigned(ble_att_mtu(connection.load())));
+        ESP_LOGI(kTag, "Status request: RX=%u TX=%u CCCD=%u MTU=%u", rx_handle, tx_handle, cccd_handle,
+                 unsigned(ble_att_mtu(connection.load())));
     }
     NotificationTrace trace;
     xSemaphoreTake(rx_mutex, portMAX_DELAY);
@@ -640,12 +691,14 @@ const char *query(const Device &device, redodo::Sample &sample, bool diagnostics
     capture = nullptr;
     xSemaphoreGive(rx_mutex);
 
-    if (!error) redodo::decode_rg24(response, sample, error);
+    if (!error)
+        redodo::decode_rg24(response, sample, error);
     if (diagnostics) {
         char address[18];
         address_text(device.address, address, sizeof(address));
         print_trace(trace, address);
-        if (!error) print_sample(address, sample);
+        if (!error)
+            print_sample(address, sample);
     }
     return error;
 }
@@ -653,12 +706,14 @@ const char *query(const Device &device, redodo::Sample &sample, bool diagnostics
 void worker(void *) {
     Operation operation{};
     while (true) {
-        if (xQueueReceive(operations, &operation, portMAX_DELAY) != pdTRUE) continue;
+        if (xQueueReceive(operations, &operation, portMAX_DELAY) != pdTRUE)
+            continue;
         const int64_t started = esp_timer_get_time();
         battery::Result completion;
         completion.scan = operation.kind == Kind::Scan;
         // A web scan also reuses the device table, without printing indices.
-        if (completion.scan) serial_scan_valid = false;
+        if (completion.scan)
+            serial_scan_valid = false;
         {
             CallbackLock lock;
             generation.fetch_add(1);
@@ -675,7 +730,8 @@ void worker(void *) {
                 for (size_t i = 0; i < device_count; ++i) {
                     auto &out = completion.devices[i];
                     const auto &source = devices[i];
-                    for (size_t j = 0; j < 6; ++j) out.address.bytes[j] = source.address.val[5 - j];
+                    for (size_t j = 0; j < 6; ++j)
+                        out.address.bytes[j] = source.address.val[5 - j];
                     out.address.type = source.address.type;
                     std::memcpy(out.name, source.name, sizeof(out.name));
                     out.rssi = source.rssi;
@@ -687,7 +743,8 @@ void worker(void *) {
         } else if (operation.kind == Kind::AddressRead) {
             Device target{};
             target.address.type = operation.device.address.type;
-            for (size_t j = 0; j < 6; ++j) target.address.val[5 - j] = operation.device.address.bytes[j];
+            for (size_t j = 0; j < 6; ++j)
+                target.address.val[5 - j] = operation.device.address.bytes[j];
             std::memcpy(target.name, operation.device.name, sizeof(target.name));
             error = query(target, completion.sample, false);
             completion.has_sample = !error;
@@ -709,27 +766,30 @@ void worker(void *) {
             // completion even when optional diagnostic JSON could not be built.
             std::printf("ble_result {\"operation\":\"%s\",\"status\":\"%s\","
                         "\"index\":%u,\"devices\":%u,\"duration_ms\":%" PRIu32 "%s%s%s}\n",
-                        completion.scan ? "scan" : "read", error ? "error" : "ok",
-                        operation.index, unsigned(device_count), completion.duration_ms,
-                        error ? ",\"error\":\"" : "", error ? error : "", error ? "\"" : "");
+                        completion.scan ? "scan" : "read", error ? "error" : "ok", operation.index,
+                        unsigned(device_count), completion.duration_ms, error ? ",\"error\":\"" : "",
+                        error ? error : "", error ? "\"" : "");
             std::fflush(stdout);
         }
         busy = false;
-        if (operation.callback) operation.callback(completion, operation.context);
+        if (operation.callback)
+            operation.callback(completion, operation.context);
         resource_metrics::ble.sample();
     }
 }
 
-const char *submit(Kind kind, unsigned index, battery::Completion callback = nullptr,
-                   void *context = nullptr, const battery::Discovery *device = nullptr) {
-    if (!initialized.load()) return "error ble_unavailable";
+const char *submit(Kind kind, unsigned index, battery::Completion callback = nullptr, void *context = nullptr,
+                   const battery::Discovery *device = nullptr) {
+    if (!initialized.load())
+        return "error ble_unavailable";
     bool expected = false;
-    if (!busy.compare_exchange_strong(expected, true)) return "error ble_busy";
+    if (!busy.compare_exchange_strong(expected, true))
+        return "error ble_busy";
     // No polling task or forced reset. A later request can resume only after
     // the previous procedure and any link have verifiably ended.
     if (faulted.load()) {
-        if (!is_synced() || connect_pending() || ble_gap_conn_active() ||
-            ble_gap_disc_active() || !link_gone()) {
+        if (!is_synced() || connect_pending() || ble_gap_conn_active() || ble_gap_disc_active() ||
+            !link_gone()) {
             busy = false;
             return "error ble_cleanup_fault_reboot_required";
         }
@@ -739,14 +799,15 @@ const char *submit(Kind kind, unsigned index, battery::Completion callback = nul
     Operation operation{kind, index};
     operation.callback = callback;
     operation.context = context;
-    if (device) operation.device = *device;
+    if (device)
+        operation.device = *device;
     if (xQueueSend(operations, &operation, 0) != pdTRUE) {
         busy = false;
         return "error ble_queue_full";
     }
     return "ble accepted";
 }
-}  // namespace
+} // namespace
 
 bool initialize() {
     const esp_err_t nvs = nvs_flash_init();
@@ -778,24 +839,40 @@ bool initialize() {
     return true;
 }
 
-const char *scan() { return submit(Kind::Scan, 0); }
-const char *read(unsigned index) { return submit(Kind::Read, index); }
-const char *scan(battery::Completion callback, void *context) { return submit(Kind::Scan, 0, callback, context); }
+const char *scan() {
+    return submit(Kind::Scan, 0);
+}
+const char *read(unsigned index) {
+    return submit(Kind::Read, index);
+}
+const char *scan(battery::Completion callback, void *context) {
+    return submit(Kind::Scan, 0, callback, context);
+}
 const char *read_address(const battery::Discovery &device, battery::Completion callback, void *context) {
     return submit(Kind::AddressRead, 0, callback, context, &device);
 }
-bool is_busy() { return busy.load(); }
+bool is_busy() {
+    return busy.load();
+}
 bool reserve_maintenance() {
     bool expected = false;
     return busy.compare_exchange_strong(expected, true);
 }
-void release_maintenance() { busy = false; }
-bool is_faulted() { return faulted.load(); }
-const char *last_cleanup_failure() { return last_cleanup_error.load(); }
-bool is_synced() { return events && (xEventGroupGetBits(events) & kSynced); }
+void release_maintenance() {
+    busy = false;
+}
+bool is_faulted() {
+    return faulted.load();
+}
+const char *last_cleanup_failure() {
+    return last_cleanup_error.load();
+}
+bool is_synced() {
+    return events && (xEventGroupGetBits(events) & kSynced);
+}
 void status() {
-    std::printf("ble_status initialized=%d synced=%d busy=%d faulted=%d\n", initialized.load(),
-                is_synced(), busy.load(), faulted.load());
+    std::printf("ble_status initialized=%d synced=%d busy=%d faulted=%d\n", initialized.load(), is_synced(),
+                busy.load(), faulted.load());
     std::fflush(stdout);
 }
-}  // namespace battery_ble
+} // namespace battery_ble

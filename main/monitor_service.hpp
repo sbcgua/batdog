@@ -8,4 +8,4 @@ bool command(const char *line);
 void snapshot(JsonResponse &json, bool serial = false);
 bool detail(const char *id, JsonResponse &json);
 const char *action(const char *path, const cJSON *body, JsonResponse &response);
-}  // namespace monitor_service
+} // namespace monitor_service

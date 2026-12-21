@@ -1,4 +1,5 @@
 """Sample T8 heap over USB twice a second without network traffic or a reboot command."""
+
 import argparse
 from datetime import datetime, timezone
 import json
@@ -35,10 +36,17 @@ def sample(session):
             events.append(dict(log_ms=int(stamp), operation=int(job), kind=kind, attempt=int(attempt)))
         elif match := RESULT.fullmatch(line):
             stamp, job, result, duration = match.groups()
-            if result not in ('ok', 'connect_failed', 'response_timeout_or_disconnect',
-                              'disconnect_cleanup_failed_reboot_required', 'ble_not_synced'):
+            if result not in (
+                'ok',
+                'connect_failed',
+                'response_timeout_or_disconnect',
+                'disconnect_cleanup_failed_reboot_required',
+                'ble_not_synced',
+            ):
                 result = 'other_error'
-            events.append(dict(log_ms=int(stamp), operation=int(job), result=result, duration_ms=int(duration)))
+            events.append(
+                dict(log_ms=int(stamp), operation=int(job), result=result, duration_ms=int(duration))
+            )
 
 
 def record(session, output, duration):
@@ -60,7 +68,9 @@ def record(session, output, duration):
                 summary['new_minima'] += 1
                 row['new_minimum'] = True
         else:
-            summary.update(first_free=row['heap_free'], first_min=row['heap_min'], sampled_low=row['heap_free'])
+            summary.update(
+                first_free=row['heap_free'], first_min=row['heap_min'], sampled_low=row['heap_free']
+            )
         summary['samples'] += 1
         summary['sampled_low'] = min(summary['sampled_low'], row['heap_free'])
         summary.update(last_free=row['heap_free'], last_min=row['heap_min'])

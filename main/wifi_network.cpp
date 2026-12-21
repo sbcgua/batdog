@@ -21,7 +21,8 @@
 namespace wifi_network {
 void clear_buffer(void *buffer, unsigned size) {
     auto *bytes = static_cast<volatile uint8_t *>(buffer);
-    while (size--) *bytes++ = 0;
+    while (size--)
+        *bytes++ = 0;
 }
 
 namespace {
@@ -84,23 +85,24 @@ void set_state(const char *state, const char *ip = "", int64_t retry_at = 0) {
     xSemaphoreGive(mutex);
 }
 Snapshot read_snapshot() {
-    if (!mutex) return {};
+    if (!mutex)
+        return {};
     xSemaphoreTake(mutex, portMAX_DELAY);
     const auto copy = snapshot;
     xSemaphoreGive(mutex);
     return copy;
 }
 bool valid_credentials(const Credentials &value) {
-    if (value.version != 1 || !value.ssid_length || value.ssid_length > 32 ||
-        value.password_length < 8 || value.password_length > 64 ||
-        value.ssid[value.ssid_length] || value.password[value.password_length] ||
-        std::strlen(value.ssid) != value.ssid_length ||
-        std::strlen(value.password) != value.password_length) return false;
+    if (value.version != 1 || !value.ssid_length || value.ssid_length > 32 || value.password_length < 8 ||
+        value.password_length > 64 || value.ssid[value.ssid_length] ||
+        value.password[value.password_length] || std::strlen(value.ssid) != value.ssid_length ||
+        std::strlen(value.password) != value.password_length)
+        return false;
     if (value.password_length == 64) {
         for (unsigned i = 0; i < 64; ++i) {
             const char c = value.password[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-                  (c >= 'A' && c <= 'F'))) return false;
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                return false;
         }
     }
     return true;
@@ -108,7 +110,8 @@ bool valid_credentials(const Credentials &value) {
 esp_err_t load(Credentials &value) {
     nvs_handle_t handle;
     esp_err_t error = nvs_open(kNamespace, NVS_READONLY, &handle);
-    if (error != ESP_OK) return error;
+    if (error != ESP_OK)
+        return error;
     size_t length = sizeof(value);
     error = nvs_get_blob(handle, "credentials", &value, &length);
     nvs_close(handle);
@@ -119,17 +122,21 @@ esp_err_t load(Credentials &value) {
 esp_err_t persist(const Credentials *value) {
     nvs_handle_t handle;
     esp_err_t error = nvs_open(kNamespace, NVS_READWRITE, &handle);
-    if (error != ESP_OK) return error;
-    error = value ? nvs_set_blob(handle, "credentials", value, sizeof(*value)) :
-                    nvs_erase_key(handle, "credentials");
-    if (error == ESP_ERR_NVS_NOT_FOUND && !value) error = ESP_OK;
-    if (error == ESP_OK) error = nvs_commit(handle);
+    if (error != ESP_OK)
+        return error;
+    error = value ? nvs_set_blob(handle, "credentials", value, sizeof(*value))
+                  : nvs_erase_key(handle, "credentials");
+    if (error == ESP_ERR_NVS_NOT_FOUND && !value)
+        error = ESP_OK;
+    if (error == ESP_OK)
+        error = nvs_commit(handle);
     nvs_close(handle);
     return error;
 }
 void cancel_timer() {
     timer_due_us = 0;
-    if (retry_timer) esp_timer_stop(retry_timer);
+    if (retry_timer)
+        esp_timer_stop(retry_timer);
 }
 void schedule_retry() {
     cancel_timer();
@@ -168,7 +175,8 @@ esp_err_t configure(const Credentials &value) {
     connecting = false;
     if (started) {
         const esp_err_t error = esp_wifi_stop();
-        if (error != ESP_OK) return error;
+        if (error != ESP_OK)
+            return error;
         started = false;
     }
     wifi_config_t config{};
@@ -178,7 +186,8 @@ esp_err_t configure(const Credentials &value) {
     config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     const esp_err_t error = esp_wifi_set_config(WIFI_IF_STA, &config);
     clear_buffer(&config, sizeof(config));
-    if (error != ESP_OK) return error;
+    if (error != ESP_OK)
+        return error;
     xSemaphoreTake(mutex, portMAX_DELAY);
     snapshot.configured = true;
     std::memcpy(snapshot.ssid, value.ssid, sizeof(snapshot.ssid));
@@ -195,8 +204,10 @@ void network_event(void *, esp_event_base_t base, int32_t id, void *data) {
         if (id == kRetry) {
             // A timer event queued before a cancel/reconfigure must not expire
             // the replacement connection's new deadline.
-            if (!timer_due_us || esp_timer_get_time() + 1000 < timer_due_us) return;
-            if (!read_snapshot().configured || !started) return;
+            if (!timer_due_us || esp_timer_get_time() + 1000 < timer_due_us)
+                return;
+            if (!read_snapshot().configured || !started)
+                return;
             if (connecting) {
                 ESP_LOGW(kTag, "Wi-Fi association/IP deadline reached");
                 esp_wifi_disconnect();
@@ -214,8 +225,7 @@ void network_event(void *, esp_event_base_t base, int32_t id, void *data) {
         clear_buffer(&pending_credentials, sizeof(pending_credentials));
         xSemaphoreGive(mutex);
         // Restore does not rewrite flash on every boot.
-        const esp_err_t storage_error = id == kRestore ? ESP_OK :
-            persist(id == kApply ? &value : nullptr);
+        const esp_err_t storage_error = id == kRestore ? ESP_OK : persist(id == kApply ? &value : nullptr);
         if (storage_error != ESP_OK) {
             ESP_LOGE(kTag, "Saving Wi-Fi configuration failed: %s", esp_err_to_name(storage_error));
             result(token, "error", "storage_failed");
@@ -263,12 +273,14 @@ void network_event(void *, esp_event_base_t base, int32_t id, void *data) {
         return;
     }
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        if (read_snapshot().configured) connect();
+        if (read_snapshot().configured)
+            connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_ap_record_t ap{};
         // A stop/reconfigure can leave an old disconnect event queued behind a
         // successful new association. Do not erase that connection's IP/state.
-        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return;
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+            return;
         const auto *event = static_cast<wifi_event_sta_disconnected_t *>(data);
         xSemaphoreTake(mutex, portMAX_DELAY);
         snapshot.disconnect_reason = event->reason;
@@ -279,12 +291,14 @@ void network_event(void *, esp_event_base_t base, int32_t id, void *data) {
             schedule_retry();
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-        if (!read_snapshot().configured || !started) return;
+        if (!read_snapshot().configured || !started)
+            return;
         const auto *event = static_cast<ip_event_got_ip_t *>(data);
         wifi_ap_record_t ap{};
         const auto desired = read_snapshot();
         if (event->esp_netif != station || esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
-            std::strncmp(reinterpret_cast<const char *>(ap.ssid), desired.ssid, 32) != 0) return;
+            std::strncmp(reinterpret_cast<const char *>(ap.ssid), desired.ssid, 32) != 0)
+            return;
         char ip[16];
         std::snprintf(ip, sizeof(ip), IPSTR, IP2STR(&event->ip_info.ip));
         cancel_timer();
@@ -293,14 +307,17 @@ void network_event(void *, esp_event_base_t base, int32_t id, void *data) {
         set_state("connected", ip);
         ESP_LOGI(kTag, "Wi-Fi connected; IP=%s", ip);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
-        if (!read_snapshot().configured || !started) return;
+        if (!read_snapshot().configured || !started)
+            return;
         esp_netif_ip_info_t info{};
-        if (esp_netif_get_ip_info(station, &info) == ESP_OK && info.ip.addr) return;
+        if (esp_netif_get_ip_info(station, &info) == ESP_OK && info.ip.addr)
+            return;
         cancel_timer();
         connecting = true;
         set_state("waiting_ip");
         timer_due_us = esp_timer_get_time() + 20LL * 1000000;
-        if (esp_timer_start_once(retry_timer, 20ULL * 1000000) != ESP_OK) set_state("error");
+        if (esp_timer_start_once(retry_timer, 20ULL * 1000000) != ESP_OK)
+            set_state("error");
         ESP_LOGW(kTag, "Wi-Fi IP lost; waiting before reconnecting");
     }
 }
@@ -317,10 +334,11 @@ void reset_setup() {
     clear_buffer(&staged, sizeof(staged));
 }
 bool valid_token(const char *token) {
-    if (std::strlen(token) != kTokenSize) return false;
+    if (std::strlen(token) != kTokenSize)
+        return false;
     for (unsigned i = 0; i < kTokenSize; ++i) {
-        if (!((token[i] >= '0' && token[i] <= '9') ||
-              (token[i] >= 'a' && token[i] <= 'f'))) return false;
+        if (!((token[i] >= '0' && token[i] <= '9') || (token[i] >= 'a' && token[i] <= 'f')))
+            return false;
     }
     return true;
 }
@@ -329,7 +347,8 @@ bool decode(const char *text, char *target, size_t capacity, uint8_t &length) {
     if (std::strlen(text) > ((capacity + 2) / 3) * 4 ||
         mbedtls_base64_decode(reinterpret_cast<unsigned char *>(target), capacity, &size,
                               reinterpret_cast<const unsigned char *>(text), std::strlen(text)) != 0 ||
-        size == 0 || size > capacity || std::memchr(target, 0, size)) return false;
+        size == 0 || size > capacity || std::memchr(target, 0, size))
+        return false;
     target[size] = '\0';
     length = static_cast<uint8_t>(size);
     return true;
@@ -342,7 +361,8 @@ bool submit(int32_t operation, const char *token, const Credentials *value) {
     }
     pending = true;
     std::memcpy(pending_token, token, sizeof(pending_token));
-    if (value) pending_credentials = *value;
+    if (value)
+        pending_credentials = *value;
     xSemaphoreGive(mutex);
     if (esp_event_post(kNetworkEvent, operation, nullptr, 0, 0) != ESP_OK) {
         xSemaphoreTake(mutex, portMAX_DELAY);
@@ -359,7 +379,10 @@ bool submit(int32_t operation, const char *token, const Credentials *value) {
 void status() {
     const auto state = read_snapshot();
     auto *json = cJSON_CreateObject();
-    if (!json) { reply("error out_of_memory"); return; }
+    if (!json) {
+        reply("error out_of_memory");
+        return;
+    }
     cJSON_AddBoolToObject(json, "available", state.available);
     cJSON_AddBoolToObject(json, "configured", state.configured);
     cJSON_AddStringToObject(json, "state", state.state);
@@ -369,39 +392,53 @@ void status() {
     const int64_t remaining = std::max<int64_t>(0, state.retry_at_us - esp_timer_get_time());
     cJSON_AddNumberToObject(json, "retry_in_s", (remaining + 999999) / 1000000);
     char *text = cJSON_PrintUnformatted(json);
-    if (text) { std::printf("wifi_status %s\n", text); cJSON_free(text); }
-    else reply("error out_of_memory");
+    if (text) {
+        std::printf("wifi_status %s\n", text);
+        cJSON_free(text);
+    } else
+        reply("error out_of_memory");
     cJSON_Delete(json);
     std::fflush(stdout);
 }
-}  // namespace
+} // namespace
 
 bool initialize() {
     mutex = xSemaphoreCreateMutex();
-    if (!mutex) return false;
+    if (!mutex)
+        return false;
     esp_err_t error = nvs_flash_init();
-    if (error == ESP_OK) error = esp_netif_init();
+    if (error == ESP_OK)
+        error = esp_netif_init();
     if (error != ESP_OK) {
-        ESP_LOGE(kTag, "Network storage/netif initialization failed: %s; no automatic erase", esp_err_to_name(error));
+        ESP_LOGE(kTag, "Network storage/netif initialization failed: %s; no automatic erase",
+                 esp_err_to_name(error));
         return false;
     }
     error = esp_event_loop_create_default();
-    if (error != ESP_OK && error != ESP_ERR_INVALID_STATE) return false;
+    if (error != ESP_OK && error != ESP_ERR_INVALID_STATE)
+        return false;
     station = esp_netif_create_default_wifi_sta();
-    if (!station) return false;
+    if (!station)
+        return false;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
     error = esp_wifi_init(&config);
-    if (error != ESP_OK) return false;
+    if (error != ESP_OK)
+        return false;
     error = esp_wifi_set_storage(WIFI_STORAGE_RAM);
-    if (error == ESP_OK) error = esp_wifi_set_mode(WIFI_MODE_STA);
-    if (error != ESP_OK) return false;
+    if (error == ESP_OK)
+        error = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (error != ESP_OK)
+        return false;
     esp_timer_create_args_t args{};
     args.callback = timer_callback;
     args.name = "wifi_retry";
     if (esp_timer_create(&args, &retry_timer) != ESP_OK ||
-        esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, nullptr, &wifi_handler) != ESP_OK ||
-        esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, network_event, nullptr, &ip_handler) != ESP_OK ||
-        esp_event_handler_instance_register(kNetworkEvent, ESP_EVENT_ANY_ID, network_event, nullptr, &app_handler) != ESP_OK)
+        esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, nullptr,
+                                            &wifi_handler) != ESP_OK ||
+        esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, network_event, nullptr,
+                                            &ip_handler) != ESP_OK ||
+        esp_event_handler_instance_register(kNetworkEvent, ESP_EVENT_ANY_ID, network_event, nullptr,
+                                            &app_handler) != ESP_OK)
         return false;
     xSemaphoreTake(mutex, portMAX_DELAY);
     snapshot.available = true;
@@ -418,14 +455,17 @@ bool initialize() {
     } else if (error == ESP_ERR_NVS_NOT_FOUND) {
         ESP_LOGI(kTag, "Wi-Fi unconfigured; use tools/wifi.py setup through USB");
     } else {
-        ESP_LOGE(kTag, "Saved Wi-Fi configuration unreadable: %s; preserving stored data", esp_err_to_name(error));
+        ESP_LOGE(kTag, "Saved Wi-Fi configuration unreadable: %s; preserving stored data",
+                 esp_err_to_name(error));
         set_state("storage_error");
     }
     clear_buffer(&saved, sizeof(saved));
     return true;
 }
 
-bool station_started() { return started.load(); }
+bool station_started() {
+    return started.load();
+}
 
 void poll_serial() {
     if (setup != Setup::None && esp_timer_get_time() > setup_deadline) {
@@ -435,22 +475,41 @@ void poll_serial() {
     }
 }
 bool command(const char *line) {
-    if (std::strncmp(line, "wifi ", 5) != 0) return false;
+    if (std::strncmp(line, "wifi ", 5) != 0)
+        return false;
     poll_serial();
-    if (std::strcmp(line, "wifi status") == 0) { status(); return true; }
-    if (!read_snapshot().available) { reply("error wifi_unavailable"); return true; }
+    if (std::strcmp(line, "wifi status") == 0) {
+        status();
+        return true;
+    }
+    if (!read_snapshot().available) {
+        reply("error wifi_unavailable");
+        return true;
+    }
     const char *operation = line + 5;
     const char *token = std::strchr(operation, ' ');
-    if (!token) { reply("error wifi_command"); return true; }
+    if (!token) {
+        reply("error wifi_command");
+        return true;
+    }
     const size_t operation_length = token++ - operation;
     const char *payload = std::strchr(token, ' ');
     char id[kTokenSize + 1]{};
     const size_t token_length = payload ? size_t(payload - token) : std::strlen(token);
-    if (token_length != kTokenSize) { reply("error wifi_token"); return true; }
+    if (token_length != kTokenSize) {
+        reply("error wifi_token");
+        return true;
+    }
     std::memcpy(id, token, kTokenSize);
-    if (!valid_token(id)) { reply("error wifi_token"); return true; }
+    if (!valid_token(id)) {
+        reply("error wifi_token");
+        return true;
+    }
     if (operation_length == 5 && std::memcmp(operation, "setup", 5) == 0 && !payload) {
-        if (setup != Setup::None) { reply("error wifi_setup_busy"); return true; }
+        if (setup != Setup::None) {
+            reply("error wifi_setup_busy");
+            return true;
+        }
         reset_setup();
         staged.version = 1;
         std::memcpy(setup_token, id, sizeof(id));
@@ -459,20 +518,23 @@ bool command(const char *line) {
         std::printf("wifi_ssid_ready %s\n", id);
     } else if (operation_length == 6 && std::memcmp(operation, "forget", 6) == 0 && !payload) {
         reset_setup();
-        if (!submit(kForget, id, nullptr)) reply("error wifi_busy");
+        if (!submit(kForget, id, nullptr))
+            reply("error wifi_busy");
     } else if (std::strcmp(id, setup_token) != 0 || setup == Setup::None) {
         reply("error wifi_session_mismatch");
     } else if (operation_length == 6 && std::memcmp(operation, "cancel", 6) == 0 && !payload) {
         reset_setup();
         std::printf("wifi_cancelled %s\n", id);
-    } else if (operation_length == 4 && std::memcmp(operation, "ssid", 4) == 0 &&
-               setup == Setup::Ssid && payload && decode(payload + 1, staged.ssid, 32, staged.ssid_length)) {
+    } else if (operation_length == 4 && std::memcmp(operation, "ssid", 4) == 0 && setup == Setup::Ssid &&
+               payload && decode(payload + 1, staged.ssid, 32, staged.ssid_length)) {
         setup = Setup::Password;
         std::printf("wifi_password_ready %s\n", id);
     } else if (operation_length == 8 && std::memcmp(operation, "password", 8) == 0 &&
-               setup == Setup::Password && payload && decode(payload + 1, staged.password, 64, staged.password_length) &&
+               setup == Setup::Password && payload &&
+               decode(payload + 1, staged.password, 64, staged.password_length) &&
                valid_credentials(staged)) {
-        if (!submit(kApply, id, &staged)) reply("error wifi_busy");
+        if (!submit(kApply, id, &staged))
+            reply("error wifi_busy");
         reset_setup();
     } else {
         reset_setup();
@@ -481,4 +543,4 @@ bool command(const char *line) {
     std::fflush(stdout);
     return true;
 }
-}  // namespace wifi_network
+} // namespace wifi_network

@@ -1,4 +1,5 @@
 """Private USB Wi-Fi provisioning; credentials never enter argv or transcripts."""
+
 from __future__ import annotations
 
 import argparse
@@ -32,8 +33,9 @@ def validate_credentials(ssid: str, password: str) -> tuple[bytes, bytes]:
     secret = password.encode("utf-8")
     if not 1 <= len(network) <= 32 or b"\0" in network:
         raise WifiError("SSID must contain 1–32 UTF-8 bytes without NUL")
-    if b"\0" in secret or not (8 <= len(secret) <= 63 or
-            len(secret) == 64 and all(c in b"0123456789abcdefABCDEF" for c in secret)):
+    if b"\0" in secret or not (
+        8 <= len(secret) <= 63 or len(secret) == 64 and all(c in b"0123456789abcdefABCDEF" for c in secret)
+    ):
         raise WifiError("WPA2/WPA3 password must contain 8–63 UTF-8 bytes, or a 64-digit hexadecimal PSK")
     return network, secret
 
@@ -45,12 +47,17 @@ def hidden_password() -> str:
         try:
             return getpass.getpass("Wi-Fi password (hidden): ")
         except getpass.GetPassWarning:
-            raise WifiError("Hidden input unavailable; run this helper in an interactive Windows terminal") from None
+            raise WifiError(
+                "Hidden input unavailable; run this helper in an interactive Windows terminal"
+            ) from None
 
 
 def response(session: SerialSession, prefix: str, timeout=10) -> str:
-    line = session.wait_for(lambda text: (text.startswith(prefix) if prefix.endswith(" ") else text == prefix)
-                            or text.startswith("error "), timeout)
+    line = session.wait_for(
+        lambda text: (text.startswith(prefix) if prefix.endswith(" ") else text == prefix)
+        or text.startswith("error "),
+        timeout,
+    )
     if line.startswith("error "):
         # Never reflect an arbitrary firmware error/echo into host output.
         raise WifiError("Firmware rejected the Wi-Fi operation; retry or inspect wifi status")
@@ -85,7 +92,7 @@ def status(session: SerialSession) -> dict:
     session.send("wifi status")
     line = response(session, "wifi_status ")
     try:
-        data = json.loads(line[len("wifi_status "):])
+        data = json.loads(line[len("wifi_status ") :])
         if not isinstance(data, dict) or not isinstance(data.get("state"), str):
             raise ValueError
         return data
@@ -138,8 +145,11 @@ def check_recovery(session: SerialSession, password: str, timeout: float) -> dic
             # ESP-IDF v5.5.6: 15=4-way handshake timeout, 202=auth failure,
             # 204=handshake timeout. Other failures do not establish this check.
             if current.get("state") != "connected" and current.get("disconnect_reason") in (15, 202, 204):
-                print(f"Authentication failure observed: reason={current['disconnect_reason']}; "
-                      f"serial checks passed={probes}.", flush=True)
+                print(
+                    f"Authentication failure observed: reason={current['disconnect_reason']}; "
+                    f"serial checks passed={probes}.",
+                    flush=True,
+                )
                 break
             if time.monotonic() >= deadline:
                 raise WifiError("An authentication failure was not observed within the check window")
@@ -151,9 +161,14 @@ def check_recovery(session: SerialSession, password: str, timeout: float) -> dic
         configure(session, ssid, password)
         restored = wait_connected(session, timeout)
         if restored.get("state") != "connected":
-            raise WifiError("Working credentials were saved but reconnection is pending; inspect status or rerun setup")
+            raise WifiError(
+                "Working credentials were saved but reconnection is pending; inspect status or rerun setup"
+            )
         print("Working Wi-Fi connection restored.", flush=True)
-    print("PASS: authentication failure, serial responsiveness, and credential replacement recovery.", flush=True)
+    print(
+        "PASS: authentication failure, serial responsiveness, and credential replacement recovery.",
+        flush=True,
+    )
     return restored
 
 
@@ -173,7 +188,10 @@ def main(argv=None) -> int:
             password = hidden_password()
             validate_credentials(ssid, password)
         elif args.command == "check-recovery":
-            print("Enter the current working Wi-Fi password. This check temporarily replaces this ESP32's credentials.", flush=True)
+            print(
+                "Enter the current working Wi-Fi password. This check temporarily replaces this ESP32's credentials.",
+                flush=True,
+            )
             password = hidden_password()
         with open_serial(args.port) as connection:
             session = SerialSession(connection, PrivateTranscript())
@@ -193,8 +211,15 @@ def main(argv=None) -> int:
             else:
                 current = status(session)
         # Print only selected public fields, never raw device traffic.
-        print(json.dumps({key: current.get(key) for key in
-                          ("available", "configured", "state", "ip", "disconnect_reason", "retry_in_s")}, indent=2))
+        print(
+            json.dumps(
+                {
+                    key: current.get(key)
+                    for key in ("available", "configured", "state", "ip", "disconnect_reason", "retry_in_s")
+                },
+                indent=2,
+            )
+        )
         if args.command == "setup" and current.get("state") != "connected":
             print("Connection is pending; the ESP32 will retry. Credentials remain saved.", flush=True)
             return 1
@@ -207,7 +232,10 @@ def main(argv=None) -> int:
         if isinstance(error, WifiError):
             print(str(error), file=sys.stderr)
         else:
-            print(f"Wi-Fi operation failed ({type(error).__name__}); check the port and device.", file=sys.stderr)
+            print(
+                f"Wi-Fi operation failed ({type(error).__name__}); check the port and device.",
+                file=sys.stderr,
+            )
         return 1
 
 

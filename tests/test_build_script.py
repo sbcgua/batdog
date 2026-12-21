@@ -1,4 +1,5 @@
 """Exercise the real PowerShell wrapper without a container runtime or SDK."""
+
 import json
 import os
 from pathlib import Path
@@ -11,9 +12,12 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-@unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"),
-                     "Requires Windows PowerShell")
+@unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "Requires Windows PowerShell")
 class BuildScriptTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        (ROOT / "build").mkdir(exist_ok=True)
+
     def run_build(self, directory, exit_code, artifacts=True):
         root = Path(directory)
         tools = root / "tools"
@@ -26,14 +30,23 @@ class BuildScriptTests(unittest.TestCase):
         if artifacts:
             (build / "flasher_args.json").write_text("{}")
         (root / "wslc.cmd").write_text(
-            "@echo off\necho compiler stdout\necho compiler stderr 1>&2\n"
-            f"exit /b {exit_code}\n"
+            f"@echo off\necho compiler stdout\necho compiler stderr 1>&2\nexit /b {exit_code}\n"
         )
         env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
         result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "RemoteSigned",
-             "-File", str(tools / "build.ps1")],
-            cwd=root, env=env, capture_output=True, text=True, timeout=30,
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "RemoteSigned",
+                "-File",
+                str(tools / "build.ps1"),
+            ],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         raw = (build / "build.log").read_bytes()
         log = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")

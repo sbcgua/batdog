@@ -1,2 +1,4 @@
 #pragma once
-namespace web_server { bool initialize(); }
+namespace web_server {
+bool initialize();
+}

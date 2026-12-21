@@ -1,4 +1,5 @@
 """Host tests for artifact path validation and fragmented/noisy serial replies."""
+
 import importlib.util
 import json
 from pathlib import Path
@@ -120,9 +121,13 @@ class SerialTests(unittest.TestCase):
 
     @patch.object(device.secrets, "token_hex", return_value="testtoken")
     def test_ble_scan_collects_devices_and_checks_uart_during_scan(self, _token):
-        serial = FakeSerial([b'ble accepted\npong ble-live-testtoken\n',
-                             b'ble_device {"index":1,"name":"R-12100-test","candidate":true}\n',
-                             b'ble_result {"operation":"scan","status":"ok"}\n'])
+        serial = FakeSerial(
+            [
+                b'ble accepted\npong ble-live-testtoken\n',
+                b'ble_device {"index":1,"name":"R-12100-test","candidate":true}\n',
+                b'ble_result {"operation":"scan","status":"ok"}\n',
+            ]
+        )
         result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble scan", 1)
         self.assertTrue(result["serial_responsive"])
         self.assertEqual(result["devices"][0]["name"], "R-12100-test")
@@ -130,18 +135,26 @@ class SerialTests(unittest.TestCase):
 
     @patch.object(device.secrets, "token_hex", return_value="testtoken")
     def test_ble_immediate_completion_before_acceptance_and_pong(self, _token):
-        serial = FakeSerial([b'ble_result {"operation":"read","status":"error","error":"scan_index_not_found"}\n',
-                             b'ble accepted\npong ble-live-testtoken\n'])
+        serial = FakeSerial(
+            [
+                b'ble_result {"operation":"read","status":"error","error":"scan_index_not_found"}\n',
+                b'ble accepted\npong ble-live-testtoken\n',
+            ]
+        )
         result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble read 1", 1)
         self.assertEqual(result["result"]["error"], "scan_index_not_found")
         self.assertTrue(result["serial_responsive"])
 
     @patch.object(device.secrets, "token_hex", return_value="testtoken")
     def test_ble_preserves_raw_frame_and_provisional_sample(self, _token):
-        serial = FakeSerial([b'pong ble-live-testtoken\nble_rx {"hex":"0000"}\n',
-                             b'ble_frame {"hex":"000064","bytes":3}\n',
-                             b'battery_sample {"soc_pct":75}\n',
-                             b'ble_result {"operation":"read","status":"ok"}\n'])
+        serial = FakeSerial(
+            [
+                b'pong ble-live-testtoken\nble_rx {"hex":"0000"}\n',
+                b'ble_frame {"hex":"000064","bytes":3}\n',
+                b'battery_sample {"soc_pct":75}\n',
+                b'ble_result {"operation":"read","status":"ok"}\n',
+            ]
+        )
         result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble read 1", 1)
         self.assertEqual(result["frames"][0]["hex"], "000064")
         self.assertEqual(result["samples"][0]["soc_pct"], 75)

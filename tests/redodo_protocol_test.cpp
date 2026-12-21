@@ -11,11 +11,13 @@ void put16(redodo::Frame &frame, size_t offset, uint16_t value) {
     frame.bytes[offset + 1] = value >> 8;
 }
 void put32(redodo::Frame &frame, size_t offset, uint32_t value) {
-    for (int i = 0; i < 4; ++i) frame.bytes[offset + i] = (value >> (i * 8)) & 255;
+    for (int i = 0; i < 4; ++i)
+        frame.bytes[offset + i] = (value >> (i * 8)) & 255;
 }
 void seal(redodo::Frame &frame) {
     uint8_t sum = 0;
-    for (size_t i = 0; i + 1 < frame.size; ++i) sum = uint8_t(sum + frame.bytes[i]);
+    for (size_t i = 0; i + 1 < frame.size; ++i)
+        sum = uint8_t(sum + frame.bytes[i]);
     frame.bytes[frame.size - 1] = sum;
 }
 redodo::Frame fixture() {
@@ -28,7 +30,8 @@ redodo::Frame fixture() {
     frame.bytes[5] = 0x55;
     frame.bytes[6] = 0xaa;
     put16(frame, 12, 13200);
-    for (size_t i = 0; i < 4; ++i) put16(frame, 16 + 2 * i, 3300);
+    for (size_t i = 0; i < 4; ++i)
+        put16(frame, 16 + 2 * i, 3300);
     put32(frame, 48, uint32_t(-1250));
     put16(frame, 52, uint16_t(-5));
     put16(frame, 54, 22);
@@ -40,8 +43,10 @@ redodo::Frame fixture() {
     seal(frame);
     return frame;
 }
-bool near(double a, double b) { return std::fabs(a - b) < 0.000001; }
-}  // namespace
+bool near(double a, double b) {
+    return std::fabs(a - b) < 0.000001;
+}
+} // namespace
 
 int main() {
     const auto frame = fixture();
@@ -57,9 +62,12 @@ int main() {
         redodo::Assembler assembler;
         redodo::Frame assembled;
         unsigned completed = 0;
-        for (size_t i = 0; i < split; ++i) completed += assembler.push(frame.bytes[i], assembled);
-        if (split < frame.size) assert(completed == 0);
-        for (size_t i = split; i < frame.size; ++i) completed += assembler.push(frame.bytes[i], assembled);
+        for (size_t i = 0; i < split; ++i)
+            completed += assembler.push(frame.bytes[i], assembled);
+        if (split < frame.size)
+            assert(completed == 0);
+        for (size_t i = split; i < frame.size; ++i)
+            completed += assembler.push(frame.bytes[i], assembled);
         assert(completed == 1 && assembled.bytes == frame.bytes && assembled.size == frame.size);
     }
 
@@ -69,40 +77,47 @@ int main() {
     assert(!redodo::valid_status_frame(bad));
     redodo::Assembler assembler;
     redodo::Frame assembled;
-    for (size_t i = 0; i < bad.size; ++i) assert(!assembler.push(bad.bytes[i], assembled));
+    for (size_t i = 0; i < bad.size; ++i)
+        assert(!assembler.push(bad.bytes[i], assembled));
     unsigned completed = 0;
-    for (size_t i = 0; i < frame.size; ++i) completed += assembler.push(frame.bytes[i], assembled);
+    for (size_t i = 0; i < frame.size; ++i)
+        completed += assembler.push(frame.bytes[i], assembled);
     assert(completed == 1 && assembler.discarded() == bad.size);
 
     // A plausible header with a bogus long length cannot conceal a complete frame.
     assembler.reset();
     const uint8_t noise[] = {0xab, 0, 0, 250, 1, 0x93, 0x55, 0xaa};
-    for (uint8_t byte : noise) assert(!assembler.push(byte, assembled));
+    for (uint8_t byte : noise)
+        assert(!assembler.push(byte, assembled));
     completed = 0;
-    for (size_t i = 0; i < frame.size; ++i) completed += assembler.push(frame.bytes[i], assembled);
+    for (size_t i = 0; i < frame.size; ++i)
+        completed += assembler.push(frame.bytes[i], assembled);
     assert(completed == 1);
 
     assembler.reset();
-    for (size_t i = 0; i < frame.size - 1; ++i) assert(!assembler.push(frame.bytes[i], assembled));
+    for (size_t i = 0; i < frame.size - 1; ++i)
+        assert(!assembler.push(frame.bytes[i], assembled));
     assert(assembler.buffered() == frame.size - 1);
     assembler.reset();
     assert(assembler.buffered() == 0);
-    for (size_t i = 0; i < 5000; ++i) assert(!assembler.push(0xff, assembled));
+    for (size_t i = 0; i < 5000; ++i)
+        assert(!assembler.push(0xff, assembled));
     assert(assembler.buffered() <= redodo::kMaxFrame);
 
     auto implausible = frame;
     put16(implausible, 90, 101);
     seal(implausible);
     assert(!redodo::decode_rg24(implausible, sample, error));
-    assert(sample.soc_pct == 75);  // Failure must not replace a previous valid sample.
+    assert(sample.soc_pct == 75); // Failure must not replace a previous valid sample.
     implausible = frame;
-    put16(implausible, 24, 3300);  // Fifth cell means it is not the selected 4S profile.
+    put16(implausible, 24, 3300); // Fifth cell means it is not the selected 4S profile.
     seal(implausible);
     assert(!redodo::decode_rg24(implausible, sample, error));
     auto truncated = frame;
     truncated.size = 96;
     assert(!redodo::decode_rg24(truncated, sample, error));
 
-    std::puts("PASS redodo protocol: signed fields, every split, bad checksum, resync, bounds, profile validation");
+    std::puts(
+        "PASS redodo protocol: signed fields, every split, bad checksum, resync, bounds, profile validation");
     return 0;
 }
