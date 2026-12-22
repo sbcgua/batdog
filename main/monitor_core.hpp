@@ -9,6 +9,8 @@ constexpr size_t kMaxBatteries = 10;
 constexpr size_t kMaxJobs = 24;
 constexpr uint64_t kFreshMs = 30000;
 constexpr uint64_t kStaleMs = 60000;
+// Saved capacities are 1..1000 Ah. Keep the error with the value as entries move.
+constexpr double kUnavailableAh = 0;
 struct Entry {
     battery::Address address;
     char advertised_name[40]{};

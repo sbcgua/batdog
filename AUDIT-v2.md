@@ -20,9 +20,15 @@ passed with unchanged HTTP memory use and a 1,317,840-byte T8 image.
 into the HTTP server. The [monitor operations](main/monitor_service.hpp) own
 lookup and mutation under the lock. [Local checks](docs/NOTES.md#2026-12-22---phase-342-monitor-operations)
 passed with unchanged HTTP memory use and a 1,318,144-byte T8 image.
-Hosted CI and hardware checks remain unverified for 3.3 through 3.4.2.
-Next is [3.4.3, serialization](#34-monitor-service). Cover analytics expiration
-during reads and preserve coherent, bounded responses and unlocked sends.
+3.4.3 extracted [state, detail and serial JSON](main/monitor_json.cpp).
+[Local checks](docs/NOTES.md#2026-12-22---phase-343-monitor-serialization)
+confirmed matching synthetic responses, unchanged memory measurements
+and a 1,318,096-byte T8 image.
+
+Hosted CI and hardware checks remain unverified for 3.3 through 3.4.3.
+Next is [3.4.4, per-battery runtime state](#34-monitor-service). Test
+removal, shifting, re-registration and pending jobs before grouping the
+runtime fields. Keep the persisted registry separate.
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

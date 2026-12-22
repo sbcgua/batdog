@@ -16,7 +16,7 @@ def run_native_tests(root: Path, sdk: Path, build: Path):
     stubs = tests / "http_stubs"
     cjson = sdk / "components/json/cJSON"
     cjson_object = build / "http_test_cjson.o"
-    monitor_sources = ("monitor_core.cpp", "monitor_storage.cpp")
+    monitor_sources = ("monitor_core.cpp", "monitor_storage.cpp", "monitor_json.cpp")
     monitor_flags = ("-DBATDOG_MONITOR_HOST_TEST",)
 
     # Suite name, include paths in search order, extra production sources, extra flags.

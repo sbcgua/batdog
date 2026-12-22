@@ -136,4 +136,4 @@ Require user confirmation before requesting a [restart](SETUP.md#restart-the-mon
 
 ## Simulator coverage
 
-The [simulator](UI_DEV.md) serves the dashboard routes with synthetic readings and in-memory settings. Its restart is immediate. It does not exercise real BLE retries, cleanup, flash, memory pressure or OTA coordination. See [Firmware architecture](ARCHITECTURE.md) for ownership and persistence. The [HTTP handlers](../main/web_server.cpp), [monitor service](../main/monitor_service.cpp) and [scheduling policy](../main/monitor_core.cpp) implement the device contract.
+The [simulator](UI_DEV.md) serves the dashboard routes with synthetic readings and in-memory settings. Its restart is immediate. It does not exercise real BLE retries, cleanup, flash, memory pressure or OTA coordination. See [Firmware architecture](ARCHITECTURE.md) for ownership and persistence. On the device, the [HTTP handlers](../main/web_server.cpp) call the [monitor service](../main/monitor_service.cpp). The [monitor core](../main/monitor_core.cpp) schedules work and the [JSON serializer](../main/monitor_json.cpp) builds state and detail responses.

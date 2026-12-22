@@ -348,6 +348,48 @@ void mixed_checks() {
     std::printf("HTTP virtual 72h polls=%u attempts=%u terminal_failures=%u\n", polls, attempts, failures);
 }
 
+void check_read_expiration() {
+    // No scheduler ticks between the last good samples and these reads.
+    now = 1000;
+    assert(monitor_service::initialize());
+    auto &store = monitor_service::store;
+    for (size_t i = 0; i < 3; ++i) {
+        uint32_t id;
+        assert(store.refresh(i, now, false, id) == monitor::Error::None);
+        run_next(good());
+    }
+    constexpr auto first = "/api/batteries/020000000001-0";
+    auto check_detail = [&](bool expired) {
+        const auto response = get(first);
+        assert(response.status == "200 OK");
+        auto *root = cJSON_Parse(response.response.c_str());
+        const auto *stats = field(root, "analytics");
+        assert(bool(cJSON_IsTrue(field(stats, "discharge_paused"))) == expired);
+        assert(bool(cJSON_IsTrue(field(stats, "discharge_interrupted"))) == expired);
+        assert(field(stats, "estimate_observations")->valueint == (expired ? 0 : 1));
+        assert(!std::strcmp(field(stats, "estimate_target")->valuestring, expired ? "none" : "empty"));
+        assert(cJSON_IsNull(field(stats, "estimate_hours"))); // Already stale at the gap limit.
+        cJSON_Delete(root);
+    };
+    now += store.analytics_gap_ms();
+    check_detail(false);
+    ++now;
+    JsonResponse serial;
+    monitor_service::snapshot(serial, true);
+    assert(serial.first() && !store.analytics[0].paused());
+    check_detail(true);
+    assert(store.analytics[0].paused() && !store.analytics[1].paused());
+    // A failed response still updates expiration for the battery it visited.
+    assert(get("/api/batteries/020000000002-0", 1).status == "503 Service Unavailable");
+    assert(store.analytics[1].paused() && !store.analytics[2].paused());
+    const auto state = get("/api/state");
+    auto *root = cJSON_Parse(state.response.c_str());
+    const auto *third = cJSON_GetArrayItem(field(root, "batteries"), 2);
+    assert(store.analytics[2].paused() && !std::strcmp(field(third, "estimate_target")->valuestring, "none"));
+    assert(cJSON_IsTrue(field(third, "has_sample")) && cJSON_IsNull(field(third, "estimate_hours")));
+    cJSON_Delete(root);
+}
+
 void check_post_errors() {
     // Reload the persisted fixture without the virtual run's jobs or discovery results.
     now = 1000; // Before the first automatic checks become due.
@@ -438,6 +480,7 @@ int main() {
     assert(get("/api/batteries/missing").status == "404 Not Found");
     check_refresh();
     mixed_checks();
+    check_read_expiration();
     check_post_errors();
     std::puts("PASS HTTP resources: 10 batteries, 24 operations, 32 candidates, OOM and send recovery");
 }

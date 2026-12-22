@@ -87,14 +87,22 @@ holds the lock for the whole batch and returns up to ten copied job IDs.
 They fit in the first 1 KiB response block. If the server cannot reserve that
 block, it returns HTTP 503 before the operation can change state.
 
+The service passes the store by reference to the [JSON serializer](../main/monitor_json.cpp)
+while holding the mutex. The serializer builds dashboard state, battery
+details and the two USB reports in [1 KiB blocks](../main/json_response.hpp).
+Only the serialized bytes leave the lock. A failed allocation discards all
+blocks before the caller reports an error.
+
 Two distinctions matter during debugging.
 
 - **Worker busy and job pending are separate.** The worker clears its busy
   flag before invoking the monitor callback. The store still prevents another
   monitor job from running until completion updates the current job.
-- **Reading the cache can expire analytics.** Both the polling loop and response
-  construction check for long gaps. A serializer change must preserve the
-  behavior of paused sessions and expired estimates.
+- **Reading the cache can expire analytics.** Between scheduler ticks, a
+  dashboard state read checks every pack for a long gap. A detail read checks
+  only the selected pack. Crossing the gap limit pauses an active discharge
+  session and clears the estimate even if response construction fails.
+  USB status and capacity reports leave analytics unchanged.
 
 ## Startup and recovery
 

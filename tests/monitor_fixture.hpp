@@ -36,6 +36,7 @@ int64_t esp_timer_get_time() {
     return now * 1000;
 }
 uint32_t esp_get_free_heap_size() {
+    assert(locked); // Sampled during state and serial status construction.
     return 90000;
 }
 const esp_app_desc_t *esp_app_get_description() {
@@ -141,6 +142,7 @@ Admission read_address(const battery::Discovery &, battery::Completion cb, void 
 } // namespace battery_ble
 namespace network_services {
 int64_t unix_ms_at(uint64_t ms) {
+    assert(locked); // The minimum timestamp belongs to the same detail snapshot.
     return 1700000000000LL + int64_t(ms);
 }
 } // namespace network_services

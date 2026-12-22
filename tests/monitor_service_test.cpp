@@ -1,9 +1,10 @@
 #include "monitor_fixture.hpp"
 #include "monitor_registry_fixture.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <unistd.h>
 
-void expect_serial(const char *command, const char *expected) {
+std::string serial_line(const char *command) {
     std::fflush(stdout);
     const int original = dup(fileno(stdout));
     auto *log = std::tmpfile();
@@ -13,10 +14,55 @@ void expect_serial(const char *command, const char *expected) {
     assert(dup2(original, fileno(stdout)) >= 0);
     close(original);
     std::rewind(log);
-    char line[128];
-    assert(std::fgets(line, sizeof(line), log) && !std::strcmp(line, expected));
+    char line[4096];
+    assert(std::fgets(line, sizeof(line), log) && std::strchr(line, '\n'));
     assert(std::fgetc(log) == EOF);
     std::fclose(log);
+    return line;
+}
+void expect_serial(const char *command, const char *expected) {
+    assert(serial_line(command) == expected);
+}
+void serial_responses() {
+    auto parse = [](const char *command, const char *prefix) {
+        const auto line = serial_line(command);
+        assert(line.find(prefix) == 0);
+        auto *root = cJSON_ParseWithOpts(line.c_str() + std::strlen(prefix), nullptr, true);
+        assert(cJSON_IsObject(root));
+        return root;
+    };
+    auto field = cJSON_GetObjectItemCaseSensitive;
+    auto *capacities = parse("monitor capacities", "monitor_capacities ");
+    auto *packs = field(capacities, "batteries");
+    assert(cJSON_GetArraySize(packs) == 2);
+    auto *first = cJSON_GetArrayItem(packs, 0);
+    auto *second = cJSON_GetArrayItem(packs, 1);
+    assert(!std::strcmp(field(first, "id")->valuestring, "020000000001-0"));
+    assert(!std::strcmp(field(first, "name")->valuestring, "Fixture"));
+    assert(cJSON_IsNull(field(first, "nominal_capacity_ah")));
+    assert(!std::strcmp(field(first, "capacity_error")->valuestring, "invalid_saved_capacity_not_erased"));
+    assert(field(second, "nominal_capacity_ah")->valuedouble == 50 && !field(second, "capacity_error"));
+    cJSON_Delete(capacities);
+
+    auto *status = parse("monitor status", "monitor_state ");
+    assert(!field(status, "operations") && !field(status, "discovered"));
+    packs = field(status, "batteries");
+    assert(cJSON_GetArraySize(packs) == 2);
+    first = cJSON_GetArrayItem(packs, 0);
+    assert(!field(first, "id") && !field(first, "name") && !field(first, "analytics"));
+    assert(field(first, "capacity_error") && cJSON_IsTrue(field(first, "has_sample")));
+    assert(field(cJSON_GetArrayItem(packs, 1), "index")->valueint == 1);
+    cJSON_Delete(status);
+
+    cJSON_Hooks hooks{[](size_t) -> void * {
+                          assert(locked);
+                          return nullptr;
+                      },
+                      std::free};
+    cJSON_InitHooks(&hooks);
+    expect_serial("monitor capacities", "error out_of_memory\n");
+    expect_serial("monitor status", "error monitor_unavailable\n");
+    cJSON_InitHooks(nullptr);
 }
 cJSON *parsed_response(const char *id = nullptr) {
     JsonResponse json;
@@ -55,7 +101,7 @@ void storage_failures() {
     nvs.capacity = ESP_FAIL;
     disk["interval_min"] = {1}; // Unreadable, not a valid one-minute setting.
     assert(monitor_service::initialize() && store.interval_minutes == 5 && monitor_service::interval_error);
-    assert(store.nominal_ah[0] == monitor_service::kUnavailableAh);
+    assert(store.nominal_ah[0] == monitor::kUnavailableAh);
     nvs.registry = ESP_FAIL;
     assert(store.rename(0, "Changed", "") == Error::StorageFailed);
     assert(monitor_service::set_interval(5) == Error::SettingsStorageFailed);
@@ -72,7 +118,7 @@ void storage_failures() {
     assert(store.interval_minutes == 5 && monitor_service::interval_error);
     assert(store.pending(store.config.entries[0].address));
     assert(monitor_service::set_capacity(0, 100) == Error::CapacityStorageFailed);
-    assert(store.nominal_ah[0] == monitor_service::kUnavailableAh);
+    assert(store.nominal_ah[0] == monitor::kUnavailableAh);
     assert(writes == 3 && commits == 3);
     nvs.commit = ESP_OK;
 
@@ -101,6 +147,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     reading.sample.remaining_ah = 40;
     run_next(reading);
     run_next(reading);
+    serial_responses();
     auto *state = parsed_response();
     assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(state, "available")));
     auto *monitoring = cJSON_GetObjectItemCaseSensitive(state, "monitoring");
@@ -126,7 +173,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     writable = false;
     assert(monitor_service::set_interval(5) == monitor::Error::SettingsStorageFailed);
     assert(monitor_service::set_capacity(0, 100) == monitor::Error::CapacityStorageFailed);
-    assert(monitor_service::interval_error && store.nominal_ah[0] == monitor_service::kUnavailableAh);
+    assert(monitor_service::interval_error && store.nominal_ah[0] == monitor::kUnavailableAh);
     writable = true;
     assert(disk == before && writes == saved_writes);
     assert(monitor_service::set_interval(5) == monitor::Error::None && !monitor_service::interval_error);
@@ -143,7 +190,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     run_next(scan);
     assert(store.add(scan_id, config.entries[0], add_id) == monitor::Error::None);
     run_next(reading);
-    assert(store.nominal_ah[1] == monitor_service::kUnavailableAh);
+    assert(store.nominal_ah[1] == monitor::kUnavailableAh);
     assert(disk[key] == before.at(key));
 
     // Time to empty depends only on remaining Ah and measured current.
@@ -172,7 +219,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     assert(monitor_service::set_interval(0) == monitor::Error::None);
     disk[key] = {0, 0, 0, 0, 0}; // Too large for the mock NVS uint32_t read.
     assert(monitor_service::initialize() && !monitor_service::interval_error && store.interval_minutes == 0);
-    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor_service::kUnavailableAh);
+    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor::kUnavailableAh);
 }
 void admission_race() {
     using battery_ble::Admission;
