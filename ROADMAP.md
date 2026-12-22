@@ -26,9 +26,8 @@ The [72-hour T8 run on 0.6.5](docs/NOTES.md#2026-12-21---four-pack-monitoring-on
 
 ## Phase 3 · Maintainability
 
-The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) now cover formatting, static analysis and regression tests. Confirm all three [CI jobs](docs/DEVELOPMENT.md#continuous-integration) on the next GitHub run.
+The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) and [CI jobs](docs/DEVELOPMENT.md#continuous-integration) cover formatting, static analysis and regression tests. The [firmware architecture](docs/ARCHITECTURE.md), [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md) describe the behavior to preserve during refactoring.
 
-- Document architecture, task ownership, locking, startup/recovery, resource budgets, the current HTTP API and Redodo protocol before refactoring.
 - Introduce typed internal results. Separate monitor persistence and serialization, reduce lock scope, and encapsulate per-battery runtime state. Separate BLE discovery and diagnostics from connection lifecycle.
 - Consolidate browser freshness and error state derivation. Correlate serial BLE diagnostics with their operation.
 - Expand coverage for BLE discovery, incomplete GATT profiles and late callbacks. Review portability assumptions before Phase 4.

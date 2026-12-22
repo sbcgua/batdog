@@ -1,6 +1,8 @@
 # Development and diagnostics
 
-Use the [setup guide](SETUP.md) for the initial build and USB flash. Run the commands below from the repository root in Windows PowerShell.
+Use the [setup guide](SETUP.md) for the initial build and USB flash. Run commands from the repository root in Windows PowerShell unless a section specifies Linux.
+
+To follow a reading through the system, start with the [firmware architecture](ARCHITECTURE.md#follow-a-refresh). The [dashboard API](API.md) describes what the browser sees. The [Redodo protocol](PROTOCOL.md) explains how the firmware reads a pack.
 
 ## Build and test
 
@@ -113,11 +115,11 @@ If a read times out, check distance, wake state, and whether a phone holds the c
 
 If `faulted=1`, save `monitor status` before restarting. On 0.6.4 and earlier, restart the ESP32 to resume monitoring. From 0.6.5, let the next automatic check run or select **Refresh all**. Batdog checks that the host is ready and the previous scan, connection attempt and link have ended before accepting more work. If the warning persists, [restart the monitor](SETUP.md#restart-the-monitor). The older operation error codes ending in `reboot_required` remain for compatibility.
 
-For comparison, reconnect the app after the ESP32 read and check the same battery. Negative current was verified in a known-discharge test. Positive charging, current magnitude, capacity/health values, temperature slots, and status flags still need protocol validation. Keep pack identities in the ignored `.local/batteries.local.txt` inventory and keep raw captures out of Git.
+For comparison, reconnect the app after the ESP32 read and check the same battery. See [decoded fields](PROTOCOL.md#decoded-fields) and [measurement confidence](PROTOCOL.md#measurement-confidence) for the current interpretation and outstanding checks. Keep pack identities in the ignored `.local/batteries.local.txt` inventory and keep raw captures out of Git.
 
 ## HTTP diagnostics
 
-From 0.6.5 the dashboard can send `POST /api/restart` with `{"confirm":true}`, `Content-Type: application/json` and `X-Batdog-Request: 1`. HTTP 202 means the restart is scheduled. HTTP 409 indicates an unconfirmed boot, active BLE work, an update or a pending restart. An idle BLE cleanup fault still permits a restart. During a stability run, save evidence before restarting and start a fresh recording afterward.
+Use the [dashboard API](API.md#requests) for routes, headers, example bodies and acknowledgements. [Follow the operation](API.md#follow-an-operation) to distinguish a queued request from a completed check. During a stability run, save evidence before [restarting the monitor](SETUP.md#restart-the-monitor) and start a fresh recording afterward.
 
 From a terminal with access to the device’s LAN, substitute its IP address.
 
@@ -126,8 +128,6 @@ From a terminal with access to the device’s LAN, substitute its IP address.
 ```
 
 The checker compares embedded assets to the checkout, monitors cached state/details and response times, exercises malformed requests, and verifies scan deduplication. It scans advertisements without reading or changing registered batteries. Results go to `build/ttgo-t8/http-check-*.json`. Use a matching firmware checkout for asset comparison. A local socket permission error calls for rerunning from a terminal with LAN access.
-
-The read endpoints are `GET /api/state` and `GET /api/batteries/<id>`. UI actions use JSON POSTs with `X-Batdog-Request: 1`. Scan, registration, refresh all, and interval updates use `/api/scan`, `/api/register`, `/api/refresh`, and `/api/settings`. Per-battery actions use `/api/batteries/<id>/{refresh,rename,remove}`. Poll state for any returned operation ID. The [UI development guide](UI_DEV.md) describes the simulator subset. See the [firmware handlers](../main/web_server.cpp) and [monitor service](../main/monitor_service.cpp) for device request and response fields.
 
 Build logs, screenshots, captures, and the private inventory are ignored by Git. Back them up separately if you need them when moving the checkout. See [historical verification notes](NOTES.md) for dated evidence.
 

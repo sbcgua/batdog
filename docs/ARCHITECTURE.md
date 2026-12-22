@@ -1,0 +1,144 @@
+# Firmware architecture
+
+Batdog 0.6.5 runs on the TTGO T8. The ESP32 schedules battery checks, keeps the
+latest readings and serves the dashboard. Closing the browser leaves automatic
+checks running. A dashboard GET reads the cache. Only a scheduled check or an
+explicit request starts Bluetooth work.
+
+For request and response formats, see the [dashboard API](API.md). For the
+battery wire format, see the [Redodo protocol](PROTOCOL.md).
+
+## Follow a refresh
+
+```text
+Browser ◄──► HTTP server ◄──► Monitor service ◄──► Store (jobs and cache)
+                                ▲        │
+                     completion │        │ main loop submits one job
+                                │        ▼
+USB diagnostics ◄──────────► BLE worker ◄──► NimBLE host ◄──► Battery
+                                 │
+                                 └──► Redodo decoder
+```
+
+1. The [HTTP server](../main/web_server.cpp) validates the request. The
+   [monitor service](../main/monitor_service.cpp) reserves space for the
+   acknowledgement before changing state. A refresh returns an operation ID.
+   Two requests for the same battery can share the same job.
+2. The main loop calls `monitor_service::poll()`. With the worker free, the
+   [store](../main/monitor_core.cpp) schedules due checks and selects the
+   eligible queued job with the lowest ID. The service marks it running via
+   `Store::next()`, copies the job under the monitor mutex and submits it
+   after unlocking. If another caller took the worker, `defer()` puts the job
+   back and reverses the attempt count.
+3. The [BLE worker](../main/battery_ble.cpp) connects, discovers the GATT
+   attributes, subscribes and requests status. NimBLE callbacks feed the frame
+   assembler. The worker decodes the response and cleans up the link before
+   reporting the result. The completion callback uses the job ID to update
+   the store under the monitor mutex. The result reference expires on return.
+4. A first `connect_failed` requeues that job for one second later. Other
+   batteries can run in the meantime. The previous completed check remains
+   visible. A terminal failure updates the attempt time and error while keeping
+   the last good sample and its timestamp. Success replaces both sample and
+   timestamp and updates [analytics](ANALYTICS.md).
+5. The [browser](../main/web/app.js) polls for the outcome. It requests the
+   full history only for open details. With automatic checks off, the first
+   page load can send a separate refresh for older readings.
+
+The scheduler uses monotonic time. An unread pack first becomes due five
+seconds after boot. Later checks are due one interval after the last completed
+attempt. A scheduled batch finishes before another starts. Turning checks off
+cancels queued automatic jobs. Running jobs and queued jobs shared with an
+explicit manual refresh survive.
+
+## Ownership and synchronization
+
+| Execution context | Responsibility and boundary |
+| --- | --- |
+| [Main task](../main/main.cpp) | Services the watchdog, polls startup and restart decisions, schedules monitor work, manages naming and time services, and dispatches UART commands. |
+| HTTP server task | Serves embedded assets and the dashboard API. The monitor mutex protects the store, registry writes and JSON construction. Only serialized bytes survive unlocking. Socket sends happen after release. |
+| BLE worker | Accepts one operation at a time via a one-entry FreeRTOS queue. USB scans and indexed reads use this same worker directly and bypass the monitor job history. |
+| NimBLE host | Delivers scan, connection, discovery and notification callbacks. A generation value rejects callbacks from retired operations. The callback mutex protects retirement and shared receive state. The worker waits for events outside this mutex. |
+| [Wi-Fi event loop](../main/wifi_network.cpp) | Applies or restores credentials and processes station and IP events. A timer posts retries to the loop. A separate mutex protects pending configuration and the status snapshot. |
+| [Network services](../main/network_services.cpp) in the main task | Polling manages mDNS and SNTP. The time callback publishes a clock offset under a short critical section. Wall time labels observations and never drives scheduling. |
+| [HTTPS server task](../main/ota_service.cpp) | Handles authenticated OTA status and uploads. Uploads and dashboard restarts reserve the worker's atomic busy flag, excluding new BLE work. A failed upload releases the reservation. A scheduled reboot retains it. |
+
+Two distinctions matter during debugging.
+
+- **Worker busy and job pending are separate.** The worker clears its busy
+  flag before invoking the monitor callback. The store still prevents another
+  monitor job from running until completion updates the current job.
+- **Reading the cache can expire analytics.** Both the polling loop and response
+  construction check for long gaps. A serializer change must preserve the
+  behavior of paused sessions and expired estimates.
+
+## Startup and recovery
+
+After UART setup and a flash-size check, the main task initializes BLE,
+Wi-Fi, naming and time services, the monitor, HTTP and OTA in that order.
+BLE host synchronization and Wi-Fi connection proceed asynchronously. USB
+setup remains available on an unprovisioned board.
+
+**Boot confirmation.** Starting five seconds after boot, the OTA service checks
+initialization of BLE, Wi-Fi, the monitor, HTTP and OTA. BLE must synchronize
+without a cleanup fault. A pending update also requires the enrolled HTTPS
+server and a locally started Wi-Fi station. The startup deadline for BLE and
+station readiness is 15 seconds from boot. A separate 15-second task watchdog
+covers main-loop stalls. A failed health check on a pending image requests
+rollback. Access point association, DHCP, mDNS, time sync and
+battery reachability are independent of confirmation. See [OTA recovery](OTA.md#how-updates-work).
+
+**BLE cleanup.** A delayed disconnect callback can arrive after NimBLE has
+removed a connection. The worker checks the host connection table before
+declaring a cleanup failure. If cleanup remains uncertain, it blocks new work.
+On a later submission it checks synchronization, pending connection results,
+active connection attempts, scanning and the old link before clearing the
+fault. The last cleanup error remains available for diagnosis until reboot.
+See [USB diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware).
+
+## What survives a restart
+
+The [monitor core](../main/monitor_core.hpp) has no SDK dependency. It calls
+the service's save function before publishing a changed registry. Registration
+also requires a successful verification read. Removal shifts the corresponding
+cache, analytics and capacity together.
+
+| NVS namespace | Key and contents |
+| --- | --- |
+| `batdog_registry` | `config` holds the version 1 registry blob with count, addresses, address types and labels. `interval_min` is a separate unsigned 32-bit value. |
+| `batdog_capacity` | `c` followed by the battery ID maps to an unsigned 32-bit value in mAh. Removing and re-adding the same identity restores its override. |
+| `batdog_wifi` | `credentials` holds the versioned Wi-Fi credentials and lengths. |
+| `batdog_network` | `settings` holds the versioned hostname and NTP choice. |
+| `batdog_ota` | `identity` holds the [OTA identity](../main/ota_policy.hpp), including private key material. |
+
+Registry, Wi-Fi and network settings blobs use C++ structure layouts. Preserve
+field order, sizes and version checks when changing RAM structures. Jobs, scan
+results, samples, error history and analytics live only in RAM.
+
+An invalid saved registry disables scheduling and monitor mutations while
+preserving the data. A bad interval falls back to five minutes. A bad capacity
+override disables time to full for that battery. The latter two warnings clear
+after a successful repair.
+
+## Resource limits and board assumptions
+
+| Resource | T8 configuration |
+| --- | --- |
+| Store | 10 batteries, 24 job slots including history, 32 discovery entries |
+| [Analytics](../main/battery_analytics.hpp) | At most 240 bytes per battery, including 144 ten-minute SOC slots |
+| [Dashboard JSON](../main/json_response.hpp) | 512-byte request limit, 1 KiB response blocks. Construction must finish before transmission. |
+| Server sockets | Five HTTP clients and one HTTPS client configured |
+| Task stacks | Main and NimBLE host 6 KiB each, BLE worker 10 KiB, HTTP and HTTPS 8 KiB each |
+| [Flash layout](../partitions.csv) | 4 MiB minimum, two application slots of `0x1e0000` bytes each, 1 KiB OTA transfer buffer |
+
+The [host resource test](../tests/http_resources_test.cpp) limits tracked
+response allocations to 24 KiB at full occupancy. The [72-hour T8 run](NOTES.md#2026-12-21---four-pack-monitoring-on-065)
+used four batteries. Its minimum reported free heap was 8,956 bytes. No cleanup
+fault occurred, so recovery from that fault remains covered by [simulation](../tests/battery_ble_test.cpp).
+Use the [measurement guide](DEVELOPMENT.md#resource-and-stability-checks) when
+changing these budgets.
+
+For a future board, review the [build target](../tools/toolchain.json),
+[SDK defaults](../sdkconfig.defaults), UART0 console, flash layout and board
+identity together. The [USB helper](../tools/device.py), [OTA client](../tools/ota.py)
+and firmware image policy each check target assumptions. The current build
+targets the original ESP32 and uses no PSRAM.

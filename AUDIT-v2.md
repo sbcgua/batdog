@@ -5,10 +5,10 @@ Phase 3 implementation plan. The [original audit](AUDIT.md) describes 0.6.2.
 Use the [roadmap](ROADMAP.md) for priorities and the [verification log](docs/NOTES.md)
 for dated evidence.
 
-**Checkpoint · 2026-12-22.** [3.1 passed locally](docs/NOTES.md#2026-12-22---phase-31-development-checks).
-The first hosted run exposed a Windows path assertion. Verify the revised
-[CI jobs](docs/DEVELOPMENT.md#continuous-integration) on GitHub. Next is
-[3.2](#32-architecture-and-api-documentation).
+**Checkpoint · 2026-12-22.** 3.1 passed [locally and on GitHub](docs/NOTES.md#hosted-windows-path-failure-and-ci-split).
+3.2 documented the [firmware architecture](docs/ARCHITECTURE.md),
+[dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md).
+Next is [3.3, typed internal results](#33-typed-internal-results).
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

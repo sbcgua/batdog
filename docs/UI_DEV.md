@@ -42,20 +42,9 @@ With `--fail-refresh`, add **Demo Load** and refresh it. Registration succeeds, 
 
 The server runs one job at a time, shares duplicate requests, and retains up to 24 jobs. A scan takes about 500 ms and a read about 700 ms. Periodic reads continue with the page closed. [The analytics model](../tools/analytics.mjs) simulates history, estimates and discharge sessions. Radio retries, flash persistence and real heap use need separate hardware checks.
 
-| Route | Behavior |
-| --- | --- |
-| `GET /api/state` | Return cached cards, monitoring settings, operations and discoveries |
-| `GET /api/batteries/<id>` | Return cached details including analytics |
-| `POST /api/scan` | Queue discovery and update the scan generation on completion |
-| `POST /api/register` | Check identity, scan generation and labels, then queue a verification read |
-| `POST /api/refresh` | Refresh the fleet, honoring `only_stale` and sharing pending work |
-| `POST /api/batteries/<id>/refresh` | Queue or share an individual read |
-| `POST /api/batteries/<id>/rename` | Update the name and optional suffix |
-| `POST /api/batteries/<id>/remove` | Remove a battery if it has no pending job |
-| `POST /api/settings` | Set `interval_minutes` to 1–60, or 0 for Off |
-| `POST /api/restart` | Send `{"confirm":true}` to simulate a restart. An active read or scan returns HTTP 409. |
+The simulator implements the [dashboard routes](API.md#requests). Try the [registration example](API.md#register-a-battery) on a fresh server. An active read or scan blocks a simulated restart with HTTP 409. An accepted restart takes effect immediately.
 
-POST requests use `Content-Type: application/json` and `X-Batdog-Request: 1` with a maximum body of 512 bytes. Keep the simulator aligned with the [HTTP handlers](../main/web_server.cpp), [monitor service](../main/monitor_service.cpp) and [scheduling policy](../main/monitor_core.cpp). Treat battery names as text and preserve the distinction between zero and missing readings.
+When changing the UI, keep the simulator aligned with the [firmware](ARCHITECTURE.md#follow-a-refresh). Treat battery names as text and preserve the distinction between zero and missing readings.
 
 ## Check a change
 
