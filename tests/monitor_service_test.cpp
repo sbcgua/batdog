@@ -97,11 +97,11 @@ void storage_failures() {
 
     disk = original;
     nvs.capacity = ESP_ERR_NVS_NOT_FOUND;
-    assert(monitor_service::initialize() && store.nominal_ah[0] == 100);
+    assert(monitor_service::initialize() && store.runtime[0].nominal_ah == 100);
     nvs.capacity = ESP_FAIL;
     disk["interval_min"] = {1}; // Unreadable, not a valid one-minute setting.
     assert(monitor_service::initialize() && store.interval_minutes == 5 && monitor_service::interval_error);
-    assert(store.nominal_ah[0] == monitor::kUnavailableAh);
+    assert(store.runtime[0].nominal_ah == monitor::kUnavailableAh);
     nvs.registry = ESP_FAIL;
     assert(store.rename(0, "Changed", "") == Error::StorageFailed);
     assert(monitor_service::set_interval(5) == Error::SettingsStorageFailed);
@@ -118,7 +118,7 @@ void storage_failures() {
     assert(store.interval_minutes == 5 && monitor_service::interval_error);
     assert(store.pending(store.config.entries[0].address));
     assert(monitor_service::set_capacity(0, 100) == Error::CapacityStorageFailed);
-    assert(store.nominal_ah[0] == monitor::kUnavailableAh);
+    assert(store.runtime[0].nominal_ah == monitor::kUnavailableAh);
     assert(writes == 3 && commits == 3);
     nvs.commit = ESP_OK;
 
@@ -142,7 +142,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     const auto before = disk;
     const unsigned saved_writes = writes;
     assert(monitor_service::initialize() && store.interval_minutes == 5);
-    assert(store.nominal_ah[1] == 50); // A valid override after the bad entry still loads.
+    assert(store.runtime[1].nominal_ah == 50); // A valid override after the bad entry still loads.
     auto reading = good;
     reading.sample.remaining_ah = 40;
     run_next(reading);
@@ -173,13 +173,13 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     writable = false;
     assert(monitor_service::set_interval(5) == monitor::Error::SettingsStorageFailed);
     assert(monitor_service::set_capacity(0, 100) == monitor::Error::CapacityStorageFailed);
-    assert(monitor_service::interval_error && store.nominal_ah[0] == monitor::kUnavailableAh);
+    assert(monitor_service::interval_error && store.runtime[0].nominal_ah == monitor::kUnavailableAh);
     writable = true;
     assert(disk == before && writes == saved_writes);
     assert(monitor_service::set_interval(5) == monitor::Error::None && !monitor_service::interval_error);
 
     // Removing/re-adding an identity must neither leak the fault to another pack nor mask it.
-    assert(store.remove(0) == monitor::Error::None && store.nominal_ah[0] == 50);
+    assert(store.remove(0) == monitor::Error::None && store.runtime[0].nominal_ah == 50);
     uint32_t scan_id, add_id;
     assert(store.scan(scan_id) == monitor::Error::None);
     battery::Result scan;
@@ -190,7 +190,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     run_next(scan);
     assert(store.add(scan_id, config.entries[0], add_id) == monitor::Error::None);
     run_next(reading);
-    assert(store.nominal_ah[1] == monitor::kUnavailableAh);
+    assert(store.runtime[1].nominal_ah == monitor::kUnavailableAh);
     assert(disk[key] == before.at(key));
 
     // Time to empty depends only on remaining Ah and measured current.
@@ -213,13 +213,24 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     assert(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")->valuedouble == 5);
     cJSON_Delete(details);
     assert(monitor_service::initialize() && store.interval_minutes == 5 && !monitor_service::interval_error);
-    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == 100);
+    assert(store.runtime[0].nominal_ah == 50 && store.runtime[1].nominal_ah == 100);
 
     // A read error is distinct from an absent key. A valid Off setting still applies.
     assert(monitor_service::set_interval(0) == monitor::Error::None);
     disk[key] = {0, 0, 0, 0, 0}; // Too large for the mock NVS uint32_t read.
     assert(monitor_service::initialize() && !monitor_service::interval_error && store.interval_minutes == 0);
-    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor::kUnavailableAh);
+    assert(store.runtime[0].nominal_ah == 50 && store.runtime[1].nominal_ah == monitor::kUnavailableAh);
+
+    // Re-adding the valid pack must reload its override into the former warning slot.
+    const auto prior_writes = writes;
+    assert(monitor_service::remove("020000000002-0") == monitor::Error::None);
+    assert(monitor_service::scan(scan_id) == monitor::Error::None);
+    scan.devices[0].address = config.entries[1].address;
+    run_next(scan);
+    assert(monitor_service::register_battery(scan_id, config.entries[1], add_id) == monitor::Error::None);
+    run_next(good);
+    assert(store.find(config.entries[1].address) == 1 && store.runtime[1].nominal_ah == 50);
+    assert(store.runtime[0].nominal_ah == monitor::kUnavailableAh && writes == prior_writes + 2);
 }
 void admission_race() {
     using battery_ble::Admission;
@@ -235,7 +246,7 @@ void admission_race() {
     const auto &job = *first;
     const auto id = job.id;
     assert(id && job.scheduled && job.state == monitor::State::Queued && job.attempts == 0);
-    assert(!busy && !callback && !store.cache[0].attempted_ms && !*job.error);
+    assert(!busy && !callback && !store.runtime[0].cache.attempted_ms && !*job.error);
     battery_ble::admission = Admission::Accepted;
     battery::Result good;
     good.has_sample = true;
@@ -253,7 +264,7 @@ void admission_race() {
         assert(refresh && failed != store.jobs.end());
         assert(failed->state == monitor::State::Error && failed->attempts == 1);
         assert(!busy && !*failed->retry_error && !std::strcmp(failed->error, admission_text(rejection)));
-        assert(store.cache[0].valid && !std::strcmp(store.cache[0].error, failed->error));
+        assert(store.runtime[0].cache.valid && !std::strcmp(store.runtime[0].cache.error, failed->error));
     }
     battery_ble::admission = Admission::Accepted;
     callback = nullptr;
@@ -292,6 +303,8 @@ int main() {
     expect_serial("monitor interval 61", "error invalid_interval\n");
     expect_serial("monitor interval 5", "monitor_settings saved\n");
     expect_serial("monitor capacity 020000000001-0 0", "error invalid_capacity\n");
+    expect_serial("monitor capacity 020000000001-0 bad", "error invalid_capacity\n");
+    expect_serial("monitor capacity 0200000000ff-0 bad", "error not_found\n");
     expect_serial("monitor capacity 0200000000ff-0 5", "error not_found\n");
     assert(monitor_service::set_interval(1) == monitor::Error::None && writes == 1);
     assert(monitor_service::set_interval(1) == monitor::Error::None &&
@@ -365,16 +378,17 @@ int main() {
     char capacity_command[80];
     std::snprintf(capacity_command, sizeof(capacity_command), "monitor capacity %s 50", battery_id);
     expect_serial(capacity_command, "monitor_capacity saved\n");
-    assert(monitor_service::store.nominal_ah[1] == 50);
+    assert(monitor_service::store.runtime[1].nominal_ah == 50);
     writable = false;
     std::snprintf(capacity_command, sizeof(capacity_command), "monitor capacity %s 75", battery_id);
     expect_serial(capacity_command, "error capacity_storage_failed\n");
-    assert(monitor_service::store.nominal_ah[1] == 50);
+    assert(monitor_service::store.runtime[1].nominal_ah == 50);
     writable = true;
     const unsigned saved_writes = writes;
-    assert(monitor_service::initialize() && !monitor_service::store.cache[1].valid && writes == saved_writes);
-    assert(monitor_service::store.nominal_ah[1] == 50 &&
-           monitor_service::store.analytics[1].minimum == analytics::kMissing);
+    assert(monitor_service::initialize() && !monitor_service::store.runtime[1].cache.valid &&
+           writes == saved_writes);
+    assert(monitor_service::store.runtime[1].nominal_ah == 50 &&
+           monitor_service::store.runtime[1].analytics.minimum == analytics::kMissing);
     assert(disk["config"] == registry);
     optional_settings(config, good);
     disk["config"] = {1, 2, 3};

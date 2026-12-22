@@ -33,9 +33,10 @@ struct Lock {
     ~Lock() { xSemaphoreGive(mutex); }
 };
 void load_capacity(size_t index) {
-    if (monitor_storage::load_capacity(store.config.entries[index].address, store.nominal_ah[index]))
+    auto &nominal_ah = store.runtime[index].nominal_ah;
+    if (monitor_storage::load_capacity(store.config.entries[index].address, nominal_ah))
         return;
-    store.nominal_ah[index] = monitor::kUnavailableAh;
+    nominal_ah = monitor::kUnavailableAh;
     ESP_LOGE(kTag, "Saved nominal capacity unavailable for battery %u; time to full disabled",
              unsigned(index));
 }
@@ -43,11 +44,12 @@ Error set_capacity(size_t index, double ah) {
     if (!std::isfinite(ah) || ah < 1 || ah > 1000)
         return Error::InvalidCapacity;
     const uint32_t mah = uint32_t(std::lround(ah * 1000));
-    if (store.nominal_ah[index] == mah / 1000.0)
+    auto &nominal_ah = store.runtime[index].nominal_ah;
+    if (nominal_ah == mah / 1000.0)
         return Error::None;
     if (!monitor_storage::save_capacity(store.config.entries[index].address, mah))
         return Error::CapacityStorageFailed;
-    store.nominal_ah[index] = mah / 1000.0;
+    nominal_ah = mah / 1000.0;
     return Error::None;
 }
 void completion(const battery::Result &result, void *context) {
@@ -257,11 +259,17 @@ bool command(const char *line) {
             std::memcpy(id, line + 17, space - (line + 17));
             char *end = nullptr;
             const double ah = std::strtod(space + 1, &end);
-            Lock lock;
-            const int index = store.find_id(id);
-            const auto error = index < 0                  ? Error::NotFound
-                               : end == space + 1 || *end ? Error::InvalidCapacity
-                                                          : set_capacity(size_t(index), ah);
+            Error error;
+            {
+                Lock lock;
+                const int index = store.find_id(id);
+                if (index < 0)
+                    error = Error::NotFound;
+                else if (end == space + 1 || *end)
+                    error = Error::InvalidCapacity;
+                else
+                    error = set_capacity(size_t(index), ah);
+            }
             if (error != Error::None)
                 std::printf("error %s\n", error_name(error));
             else

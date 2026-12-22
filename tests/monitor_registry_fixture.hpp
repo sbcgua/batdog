@@ -25,7 +25,7 @@ void registry_compatibility() {
     assert(monitor_service::initialize() && store.config.count == 2);
     assert(writes == 0 && commits == 0);
     assert(store.find_id("02ab30cd45ef-0") == 0 && store.find_id("02ab30cd45ef-1") == 1);
-    assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == 75);
+    assert(store.runtime[0].nominal_ah == 50 && store.runtime[1].nominal_ah == 75);
     const auto &entry = store.config.entries[1];
     assert(!std::strcmp(entry.advertised_name, "Fixture"));
     assert(!std::strcmp(entry.alias, "Beta") && !std::strcmp(entry.app_suffix, "123"));
@@ -47,7 +47,7 @@ void registry_compatibility() {
     assert(shifted.size() == 1140 && !std::memcmp(shifted.data(), header, 8));
     assert(!std::memcmp(shifted.data() + first, blob.data() + second, advertised + 8));
     assert(monitor_service::initialize() && store.config.count == 1);
-    assert(store.find_id("02ab30cd45ef-1") == 0 && store.nominal_ah[0] == 75);
+    assert(store.find_id("02ab30cd45ef-1") == 0 && store.runtime[0].nominal_ah == 75);
     assert(!std::strcmp(store.config.entries[0].alias, "Workshop"));
     assert(!std::strcmp(store.config.entries[0].app_suffix, "456"));
 

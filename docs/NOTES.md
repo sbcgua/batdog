@@ -690,3 +690,23 @@ Before extracting the [JSON serializer](../main/monitor_json.cpp), the native su
 [Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store stayed at 14,120 bytes in the linker map.
 
 The local 0.6.5 image shrank from 1,318,144 bytes at `2f0aa7e` to 1,318,096 bytes (−48), leaving 33% of the slot free. The OTA client validated the image offline with digest `25236eb7184d599e2e645bca10bd666be0ca1d3d4eef361a829e36a2a4d4686d`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
+
+## 2026-12-22 - Phase 3.4.4 per-battery runtime state
+
+The native suites passed before and after grouping [runtime data](ARCHITECTURE.md#what-survives-a-restart). The [core tests](../tests/monitor_core_test.cpp) exercised failed and successful removal at the first, middle and last positions, slot reuse in a later history bucket and a shift during a scheduled batch with a running read, a queued read and a retry. The [service tests](../tests/monitor_service_test.cpp) restored a saved capacity on re-registration beside a pack with a capacity warning. The version 1 registry layout and byte fixtures passed unchanged apart from runtime field access.
+
+An ESP32 compiler probe measured a 200-byte cache, 232 bytes of analytics and an 8-byte capacity. The 440-byte record added no padding. The linker map still showed a 14,120-byte store. A standalone compile with `-Os -fstack-usage` estimated 1,184 bytes for initialization in both versions, 1,424 then 1,184 for removal and 1,232 then 1,216 for completion. These are individual function frames. Device stack headroom was not measured.
+
+[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. Clang-tidy passed. The core, service and HTTP suites passed with AddressSanitizer and UndefinedBehaviorSanitizer. The 42 synthetic HTTP and USB outputs matched the 3.4.3 digest. The virtual 72-hour run completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes.
+
+The local 0.6.5 image shrank from 1,318,096 bytes at `34ed9a5` to 1,318,000 bytes (−96), leaving 33% of the slot free. The OTA client validated the image offline with digest `b1e030dc69cf9d11ad36dd39c615cd78054703f7f4056783fcee7c70dcca0641`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
+
+## 2026-12-22 - Phase 3.4.5 monitor lock scope
+
+The [earlier T8 recording](#transport-and-resource-measurements) reported no failed state builds and a maximum build time of 42,098 µs. The [timer](../main/web_server.cpp) includes mutex acquisition and JSON construction. It cannot isolate lock contention. Serialization still runs under the monitor mutex to keep readings, analytics expiration and job status coherent without copying the store. Registry and settings writes still share the lock with publication in RAM.
+
+A temporary host probe wrapped the USB capacity command's output calls. All four replies printed under the mock lock before the change and all four printed after release with the change. The replies matched for a successful save, an invalid value, an unknown identity with malformed input and a failed save. The [serial regression tests](../tests/monitor_service_test.cpp) also check validation precedence. This verifies lock scope in a single-threaded fixture. It does not measure device latency.
+
+The [full local checks](DEVELOPMENT.md#local-development-checks) passed again, including 86 Python tests, the simulator, Edge, ten native suites and the T8 build. Clang-tidy and both sanitizers passed on the monitor service. The virtual 72-hour counts, HTTP memory measurements and 14,120-byte store matched 3.4.4.
+
+The local 0.6.5 image remained 1,318,000 bytes with 33% of the application slot free. The OTA client validated it offline with digest `486d994aff39f1805247571b820d68280fead4b1a1713854a481638e44828804`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.

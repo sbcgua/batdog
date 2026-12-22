@@ -25,10 +25,19 @@ passed with unchanged HTTP memory use and a 1,318,144-byte T8 image.
 confirmed matching synthetic responses, unchanged memory measurements
 and a 1,318,096-byte T8 image.
 
-Hosted CI and hardware checks remain unverified for 3.3 through 3.4.3.
-Next is [3.4.4, per-battery runtime state](#34-monitor-service). Test
-removal, shifting, re-registration and pending jobs before grouping the
-runtime fields. Keep the persisted registry separate.
+3.4.4 grouped the cache, analytics and nominal capacity in one
+[runtime record](main/monitor_core.hpp) per battery. The
+[regression checks](docs/NOTES.md#2026-12-22---phase-344-per-battery-runtime-state)
+cover removal during scheduled work, failed saves and re-registration.
+The store remains 14,120 bytes and the saved registry remains 1,140 bytes.
+
+3.4.5 moved USB capacity replies outside the mutex. The
+[lock review and local checks](docs/NOTES.md#2026-12-22---phase-345-monitor-lock-scope)
+support keeping serialization and persistence under the existing lock.
+Both increments produced 1,318,000-byte T8 images with unchanged HTTP memory use.
+
+Phase 3.4 is complete locally. Hosted CI and hardware checks remain unverified
+for 3.3 through 3.4.5. Next is [3.5, browser consistency](#35-browser-consistency).
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

@@ -287,7 +287,9 @@ void mixed_checks() {
     // callbacks and HTTP polling with three unavailable packs, then recover.
     auto &store = monitor_service::store;
     const auto start = now;
-    const auto last_good = store.cache;
+    std::array<uint64_t, monitor::kMaxBatteries> last_good_ms{};
+    for (size_t i = 0; i < store.runtime.size(); ++i)
+        last_good_ms[i] = store.runtime[i].cache.sampled_ms;
     const unsigned saved_writes = writes;
     unsigned attempts = 0, failures = 0, polls = 0;
     constexpr int hour = 3600;
@@ -313,7 +315,7 @@ void mixed_checks() {
                     assert(!std::strcmp(field(pack, "last_error")->valuestring, "connect_failed"));
                     assert(cJSON_IsTrue(field(pack, "stale")) && cJSON_IsNull(field(pack, "estimate_hours")));
                     assert(field(pack, "soc_pct")->valueint == 73);
-                    assert(field(pack, "age_ms")->valuedouble == now - last_good[i].sampled_ms);
+                    assert(field(pack, "age_ms")->valuedouble == now - last_good_ms[i]);
                 } else if (second >= 71 * hour + 600 || i >= 3) {
                     assert(!std::strcmp(field(pack, "last_check_result")->valuestring, "ok"));
                     assert(field(pack, "soc_pct")->valueint == 65);
@@ -343,8 +345,8 @@ void mixed_checks() {
         callback(result, callback_context);
     }
     assert(writes == saved_writes && failures > 2400);
-    for (const auto &sample : store.cache)
-        assert(sample.valid && !*sample.error);
+    for (const auto &pack : store.runtime)
+        assert(pack.cache.valid && !*pack.cache.error);
     std::printf("HTTP virtual 72h polls=%u attempts=%u terminal_failures=%u\n", polls, attempts, failures);
 }
 
@@ -376,16 +378,17 @@ void check_read_expiration() {
     ++now;
     JsonResponse serial;
     monitor_service::snapshot(serial, true);
-    assert(serial.first() && !store.analytics[0].paused());
+    assert(serial.first() && !store.runtime[0].analytics.paused());
     check_detail(true);
-    assert(store.analytics[0].paused() && !store.analytics[1].paused());
+    assert(store.runtime[0].analytics.paused() && !store.runtime[1].analytics.paused());
     // A failed response still updates expiration for the battery it visited.
     assert(get("/api/batteries/020000000002-0", 1).status == "503 Service Unavailable");
-    assert(store.analytics[1].paused() && !store.analytics[2].paused());
+    assert(store.runtime[1].analytics.paused() && !store.runtime[2].analytics.paused());
     const auto state = get("/api/state");
     auto *root = cJSON_Parse(state.response.c_str());
     const auto *third = cJSON_GetArrayItem(field(root, "batteries"), 2);
-    assert(store.analytics[2].paused() && !std::strcmp(field(third, "estimate_target")->valuestring, "none"));
+    assert(store.runtime[2].analytics.paused() &&
+           !std::strcmp(field(third, "estimate_target")->valuestring, "none"));
     assert(cJSON_IsTrue(field(third, "has_sample")) && cJSON_IsNull(field(third, "estimate_hours")));
     cJSON_Delete(root);
 }

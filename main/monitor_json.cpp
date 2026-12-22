@@ -33,17 +33,19 @@ void add_identity(JsonResponse &json, const monitor::Entry &entry) {
     json.string("app_suffix", entry.app_suffix);
 }
 void add_estimate(JsonResponse &json, const monitor::Store &store, size_t index, uint64_t now) {
-    const auto &stats = store.analytics[index];
-    const auto &cache = store.cache[index];
+    const auto &pack = store.runtime[index];
+    const auto &stats = pack.analytics;
+    const auto &cache = pack.cache;
     json.string("estimate_target", stats.direction() > 0 ? "full" : stats.direction() < 0 ? "empty" : "none");
-    const double hours = cache.valid ? stats.estimate_hours(cache.sample, store.nominal_ah[index]) : -1;
+    const double hours = cache.valid ? stats.estimate_hours(cache.sample, pack.nominal_ah) : -1;
     if (hours >= 0 && std::isfinite(hours) && !*cache.error && now - cache.sampled_ms <= store.stale_ms())
         json.number("estimate_hours", hours);
     else
         json.null("estimate_hours");
 }
 void add_analytics(JsonResponse &json, const monitor::Store &store, size_t index, uint64_t now) {
-    const auto &stats = store.analytics[index];
+    const auto &pack = store.runtime[index];
+    const auto &stats = pack.analytics;
     json.object("analytics");
     if (stats.minimum != analytics::kMissing) {
         json.number("minimum_soc_pct", stats.minimum);
@@ -63,11 +65,11 @@ void add_analytics(JsonResponse &json, const monitor::Store &store, size_t index
     json.boolean("discharge_paused", stats.paused());
     json.boolean("discharge_interrupted", stats.interrupted);
     json.number("missed_checks", stats.failures);
-    if (store.nominal_ah[index] == monitor::kUnavailableAh) {
+    if (pack.nominal_ah == monitor::kUnavailableAh) {
         json.null("nominal_capacity_ah");
         json.string("capacity_source", "unavailable");
     } else {
-        json.number("nominal_capacity_ah", store.nominal_ah[index]);
+        json.number("nominal_capacity_ah", pack.nominal_ah);
         json.string("capacity_source", "nominal_unverified_bms");
     }
     json.number("estimate_observations", stats.observations());
@@ -91,15 +93,16 @@ void add_analytics(JsonResponse &json, const monitor::Store &store, size_t index
 enum class View { Card, Detail, Serial };
 void battery_json(JsonResponse &json, monitor::Store &store, size_t index, View view) {
     const auto &entry = store.config.entries[index];
-    const auto &cache = store.cache[index];
+    auto &pack = store.runtime[index];
+    const auto &cache = pack.cache;
     const uint64_t now = now_ms();
     if (view != View::Serial)
         add_identity(json, entry);
-    if (store.nominal_ah[index] == monitor::kUnavailableAh)
+    if (pack.nominal_ah == monitor::kUnavailableAh)
         json.string("capacity_error", kCapacityError);
     if (view != View::Serial) {
         // A read can precede the next scheduler tick. Keep the update even if JSON allocation failed.
-        store.analytics[index].expire(now, store.analytics_gap_ms());
+        pack.analytics.expire(now, store.analytics_gap_ms());
         if (view == View::Detail)
             add_analytics(json, store, index, now);
         else
@@ -253,11 +256,12 @@ void capacities(JsonResponse &json, const monitor::Store &store) {
         json.object();
         json.string("id", id);
         json.string("name", store.config.entries[i].alias);
-        if (store.nominal_ah[i] == monitor::kUnavailableAh) {
+        const auto nominal_ah = store.runtime[i].nominal_ah;
+        if (nominal_ah == monitor::kUnavailableAh) {
             json.null("nominal_capacity_ah");
             json.string("capacity_error", kCapacityError);
         } else
-            json.number("nominal_capacity_ah", store.nominal_ah[i]);
+            json.number("nominal_capacity_ah", nominal_ah);
         json.end_object();
     }
     json.end_array();

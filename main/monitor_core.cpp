@@ -129,13 +129,11 @@ const char *kind_name(Kind kind) {
 }
 void Store::initialize(const Config &value, Save save, void *context) {
     config = valid_config(value) ? value : Config{};
-    cache = {};
+    runtime.fill({});
     jobs = {};
     discovered_count = 0;
     scan_generation = 0;
     sequence_ = 0;
-    analytics = {};
-    nominal_ah.fill(100);
     interval_minutes = 5;
     periodic_jobs_ = {};
     save_ = save;
@@ -240,7 +238,7 @@ Error Store::refresh(size_t index, uint64_t now, bool only_stale, uint32_t &id) 
             id = job.id;
             return Error::None;
         }
-    const auto &sample = cache[index];
+    const auto &sample = runtime[index].cache;
     if (only_stale &&
         (interval_minutes ? sample.attempted_ms && now - sample.attempted_ms < freshness_ms()
                           : sample.valid && !*sample.error && now - sample.sampled_ms < kFreshMs))
@@ -265,7 +263,8 @@ bool Store::set_interval(unsigned minutes) {
 uint64_t Store::next_check_ms(size_t index) const {
     if (!interval_minutes || index >= config.count)
         return 0;
-    return cache[index].attempted_ms ? cache[index].attempted_ms + freshness_ms() : 5000;
+    const auto attempted = runtime[index].cache.attempted_ms;
+    return attempted ? attempted + freshness_ms() : 5000;
 }
 void Store::schedule(uint64_t now) {
     if (!interval_minutes)
@@ -291,7 +290,7 @@ void Store::schedule(uint64_t now) {
 }
 void Store::analytics_tick(uint64_t now) {
     for (size_t i = 0; i < config.count; ++i)
-        analytics[i].expire(now, analytics_gap_ms());
+        runtime[i].analytics.expire(now, analytics_gap_ms());
 }
 Error Store::rename(size_t index, const char *alias, const char *suffix) {
     if (index >= config.count)
@@ -317,14 +316,9 @@ Error Store::remove(size_t index) {
     next.entries[--next.count] = {};
     if (!save_ || !save_(next, context_))
         return Error::StorageFailed;
-    for (size_t i = index; i + 1 < config.count; ++i) {
-        cache[i] = cache[i + 1];
-        analytics[i] = analytics[i + 1];
-        nominal_ah[i] = nominal_ah[i + 1];
-    }
-    analytics[config.count - 1] = {};
-    nominal_ah[config.count - 1] = 100;
-    cache[config.count - 1] = {};
+    for (size_t i = index; i < next.count; ++i)
+        runtime[i] = runtime[i + 1];
+    runtime[next.count] = {};
     config = next;
     return Error::None;
 }
@@ -383,17 +377,20 @@ void Store::complete(uint32_t id, const battery::Result &result, uint64_t now) {
                 }
             }
         }
-        if (!error && job.kind != Kind::Scan && index >= 0) {
-            auto &sample = cache[index];
-            sample.valid = true;
-            sample.sample = result.sample;
-            sample.sampled_ms = sample.attempted_ms = now;
-            *sample.error = 0;
-            analytics[index].record(result.sample, now, analytics_gap_ms());
-        } else if (error && index >= 0 && job.kind != Kind::Scan) {
-            cache[index].attempted_ms = now;
-            copy(cache[index].error, sizeof(cache[index].error), error);
-            analytics[index].failed();
+        if (job.kind != Kind::Scan && index >= 0) {
+            auto &pack = runtime[index];
+            auto &cache = pack.cache;
+            cache.attempted_ms = now;
+            if (error) {
+                copy(cache.error, sizeof(cache.error), error);
+                pack.analytics.failed();
+            } else {
+                cache.valid = true;
+                cache.sample = result.sample;
+                cache.sampled_ms = now;
+                *cache.error = 0;
+                pack.analytics.record(result.sample, now, analytics_gap_ms());
+            }
         }
         copy(job.error, sizeof(job.error), error);
         job.state = error ? State::Error : State::Done;

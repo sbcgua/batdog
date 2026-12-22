@@ -29,6 +29,11 @@ struct Cache {
     uint64_t attempted_ms = 0;
     char error[64]{};
 };
+struct BatteryRuntime {
+    Cache cache;
+    analytics::Battery analytics;
+    double nominal_ah = 100;
+};
 enum class Kind { Scan, Register, Refresh };
 enum class State { Empty, Queued, Running, Done, Error, Cancelled };
 struct Job {
@@ -56,9 +61,8 @@ const char *kind_name(Kind kind);
 class Store {
   public:
     Config config;
-    std::array<Cache, kMaxBatteries> cache{};
-    std::array<analytics::Battery, kMaxBatteries> analytics{};
-    std::array<double, kMaxBatteries> nominal_ah{};
+    // Matches config.entries by index. Jobs keep the address and type across removals.
+    std::array<BatteryRuntime, kMaxBatteries> runtime{};
     std::array<Job, kMaxJobs> jobs{};
     std::array<battery::Discovery, battery::kMaxDiscovered> discovered{};
     size_t discovered_count = 0;
@@ -89,7 +93,7 @@ class Store {
     Save save_ = nullptr;
     void *context_ = nullptr;
     uint32_t sequence_ = 0;
-    std::array<uint32_t, kMaxBatteries> periodic_jobs_{};
+    std::array<uint32_t, kMaxBatteries> periodic_jobs_{}; // IDs in the current batch, independent of shifts.
     Job *allocate(Kind kind);
 };
 } // namespace monitor

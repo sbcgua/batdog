@@ -93,6 +93,12 @@ details and the two USB reports in [1 KiB blocks](../main/json_response.hpp).
 Only the serialized bytes leave the lock. A failed allocation discards all
 blocks before the caller reports an error.
 
+USB settings commands parse their arguments before acquiring the mutex.
+For a capacity change, the service keeps identity lookup, the NVS write and
+the live update together. It releases the lock before printing the reply.
+The [state build timer](../main/web_server.cpp) includes waiting for the
+mutex and constructing the response. It ends before the first socket send.
+
 Two distinctions matter during debugging.
 
 - **Worker busy and job pending are separate.** The worker clears its busy
@@ -133,8 +139,14 @@ See [USB diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware).
 The [monitor core](../main/monitor_core.hpp) has no SDK dependency. The service
 passes it a save callback from [monitor storage](../main/monitor_storage.cpp).
 The core publishes a registry change only after the write and commit succeed.
-Registration also requires a successful verification read. Removal shifts the
-corresponding cache, analytics and capacity together.
+Registration also requires a successful verification read.
+
+Each saved entry has a matching `BatteryRuntime` slot in RAM for its cached
+reading, last error, analytics and nominal capacity. After a removal succeeds,
+the store shifts the remaining slots and resets the vacated slot. Jobs keep
+the address and type captured when queued. Completion looks up the current
+slot by that identity, so removing an earlier entry cannot redirect a pending
+read. The scheduler tracks the batch by job ID.
 
 Monitor storage owns NVS access for the registry, interval and capacity. It
 uses the BLE address and type to look up capacity. The service owns locking,

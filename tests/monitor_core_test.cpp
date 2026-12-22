@@ -61,12 +61,12 @@ void fleet(unsigned size) {
         job = store.next(20);
         assert(job && job->id == id);
         store.complete(id, reading(), 1000);
-        assert(store.config.count == i + 1 && store.cache[i].valid);
+        assert(store.config.count == i + 1 && store.runtime[i].cache.valid);
     }
     assert(disk.writes == size);
     monitor::Store rebooted;
     rebooted.initialize(disk.config, persist, &disk);
-    assert(rebooted.config.count == size && !rebooted.cache[0].valid);
+    assert(rebooted.config.count == size && !rebooted.runtime[0].cache.valid);
     for (unsigned i = 0; i < size; ++i) {
         uint32_t id;
         assert(store.refresh(i, 1001, true, id) == monitor::Error::None && id == 0);
@@ -84,9 +84,9 @@ void fleet(unsigned size) {
             result.has_sample = false;
         }
         store.complete(id, result, 61000 + i);
-        assert(store.cache[i].valid);
-        assert(store.cache[i].sample.soc_pct == (i % 3 == 0 ? 70 : 80));
-        assert(bool(*store.cache[i].error) == (i % 3 == 0));
+        assert(store.runtime[i].cache.valid);
+        assert(store.runtime[i].cache.sample.soc_pct == (i % 3 == 0 ? 70 : 80));
+        assert(bool(*store.runtime[i].cache.error) == (i % 3 == 0));
     }
     assert(!store.next(99999));
     const unsigned before = disk.writes;
@@ -98,7 +98,115 @@ void fleet(unsigned size) {
     disk.writable = true;
     assert(store.rename(0, "Changed", "ABC") == monitor::Error::None);
     assert(store.remove(0) == monitor::Error::None && store.config.count == size - 1);
-    assert(store.cache[0].sample.soc_pct == 80); // Cache follows shifted identity.
+    assert(store.runtime[0].cache.sample.soc_pct == 80); // Cache follows shifted identity.
+}
+void removal(unsigned removed) {
+    Disk disk;
+    monitor::Store store;
+    store.initialize({}, persist, &disk);
+    uint32_t scan, id;
+    assert(store.scan(scan) == monitor::Error::None && store.next(0));
+    store.complete(scan, scan_result(3), 1);
+    for (unsigned i = 0; i < 3; ++i) {
+        monitor::Entry entry;
+        entry.address = store.discovered[i].address;
+        std::snprintf(entry.alias, sizeof(entry.alias), "Pack %u", i);
+        assert(store.add(scan, entry, id) == monitor::Error::None && store.next(10 + i));
+        store.complete(id, reading(40 + i), 11 + i);
+        store.runtime[i].nominal_ah = 50 + i;
+    }
+    battery::Result failed;
+    failed.error = battery::Error::diagnostic("timeout");
+    assert(store.refresh(2, 20, false, id) == monitor::Error::None && store.next(20));
+    store.complete(id, failed, 21);
+
+    const auto original = store.config;
+    auto check = [&](unsigned slot, unsigned pack) {
+        assert(store.config.entries[slot].address == original.entries[pack].address);
+        const auto &cache = store.runtime[slot].cache;
+        const auto &stats = store.runtime[slot].analytics;
+        assert(cache.valid && cache.sample.soc_pct == 40 + pack && cache.sampled_ms == 11 + pack);
+        assert(cache.attempted_ms == (pack == 2 ? 21 : 11 + pack));
+        assert(!std::strcmp(cache.error, pack == 2 ? "timeout" : ""));
+        assert(stats.failures == (pack == 2 ? 1U : 0U) && stats.minimum == 40 + pack);
+        assert(stats.history(21, analytics::kSlots - 1) == 40 + pack);
+        assert(store.runtime[slot].nominal_ah == 50 + pack);
+    };
+    disk.writable = false;
+    assert(store.remove(removed) == monitor::Error::StorageFailed);
+    assert(store.config.count == 3 && disk.writes == 3);
+    for (unsigned i = 0; i < 3; ++i)
+        check(i, i);
+    disk.writable = true;
+    assert(store.remove(removed) == monitor::Error::None && store.config.count == 2 && disk.writes == 4);
+    for (unsigned i = 0; i < 2; ++i)
+        check(i, i < removed ? i : i + 1);
+
+    // Reuse the vacated slot in a later bucket. No previous minimum, history or error may survive.
+    const auto later = analytics::kSlotMs + 100;
+    assert(store.add(scan, original.entries[removed], id) == monitor::Error::None && store.next(later));
+    store.complete(id, reading(90), later);
+    assert(store.find(original.entries[removed].address) == 2 && disk.writes == 5);
+    assert(store.runtime[2].cache.sample.soc_pct == 90 && !*store.runtime[2].cache.error &&
+           store.runtime[2].nominal_ah == 100);
+    const auto &stats = store.runtime[2].analytics;
+    assert(stats.minimum == 90 && stats.observations() == 1 && !stats.failures);
+    assert(stats.history(later, analytics::kSlots - 2) == analytics::kMissing);
+}
+void shift_during_batch() {
+    Disk disk;
+    monitor::Config config;
+    config.count = 5;
+    for (unsigned i = 0; i < config.count; ++i) {
+        auto &entry = config.entries[i];
+        entry.address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
+        std::snprintf(entry.alias, sizeof(entry.alias), "Pack %u", i);
+    }
+    monitor::Store store;
+    store.initialize(config, persist, &disk);
+    store.schedule(5000);
+    auto *first = store.next(5000);
+    assert(first && first->scheduled);
+    const auto first_id = first->id;
+    store.complete(first_id, reading(50), 5100);
+    auto *second = store.next(5100);
+    assert(second);
+    store.complete(second->id, reading(51), 5200);
+    auto *retry = store.next(5200);
+    assert(retry);
+    battery::Result failed;
+    failed.error = battery::Error::connect_failed();
+    failed.duration_ms = 100;
+    store.complete(retry->id, failed, 5300);
+    auto *running = store.next(5300);
+    assert(running);
+    uint32_t queued_id;
+    assert(store.refresh(4, 5300, true, queued_id) == monitor::Error::None && queued_id);
+
+    assert(store.remove(0) == monitor::Error::None);
+    assert(first->id == first_id && first->state == monitor::State::Done &&
+           !std::strcmp(first->entry.alias, "Pack 0"));
+    for (unsigned i = 1; i < 4; ++i)
+        assert(store.remove(i) == monitor::Error::BatteryBusy);
+    assert(disk.writes == 1 && store.next_check_ms(0) == 305200);
+    store.complete(running->id, reading(53), 5400);
+    auto *queued = store.next(5400);
+    assert(queued && queued->id == queued_id && queued->scheduled);
+    store.complete(queued_id, reading(54), 5500);
+    assert(!store.next(6299) && store.next(6300) == retry);
+    store.schedule(305200); // The second pack is due, but the retry still owns this batch.
+    assert(!store.pending(config.entries[1].address));
+    store.complete(retry->id, reading(52), 305201);
+    assert(retry->state == monitor::State::Done && retry->attempts == 2 && retry->duration_ms == 1600);
+    assert(!std::strcmp(retry->retry_error, "connect_failed") && !*retry->error);
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(store.config.entries[i].address == config.entries[i + 1].address);
+        assert(store.runtime[i].cache.sample.soc_pct == 51 + i &&
+               store.runtime[i].analytics.minimum == 51 + i);
+    }
+    store.schedule(305201);
+    auto *next = store.next(305201);
+    assert(next && next->scheduled && next->entry.address == config.entries[1].address);
 }
 void periodic() {
     Disk disk;
@@ -129,7 +237,8 @@ void periodic() {
         assert(job && job->scheduled);
         store.complete(job->id, reading(), 8000 + i);
     }
-    assert(!store.cache[0].valid && !std::strcmp(store.cache[0].error, "response_timeout_or_disconnect"));
+    assert(!store.runtime[0].cache.valid &&
+           !std::strcmp(store.runtime[0].cache.error, "response_timeout_or_disconnect"));
     store.schedule(305999);
     assert(!store.next(305999));
     assert(store.refresh(0, 10000, true, manual) == monitor::Error::None &&
@@ -153,7 +262,8 @@ void periodic() {
             ++cancelled;
     assert(cancelled == 7); // One running and one manual read remain.
     store.complete(job->id, failed, 401000);
-    assert(store.cache[1].valid && store.cache[1].sample.soc_pct == 70 && *store.cache[1].error);
+    assert(store.runtime[1].cache.valid && store.runtime[1].cache.sample.soc_pct == 70 &&
+           *store.runtime[1].cache.error);
     job = store.next(401000);
     assert(job && job->id == keep);
     store.complete(keep, reading(), 402000);
@@ -171,7 +281,7 @@ void periodic() {
     rebooted.initialize(config, persist, &disk);
     rebooted.set_interval(0);
     rebooted.schedule(5000);
-    assert(!rebooted.next(5000) && !rebooted.cache[0].valid);
+    assert(!rebooted.next(5000) && !rebooted.runtime[0].cache.valid);
 }
 void refresh_retries() {
     monitor::Config config;
@@ -181,8 +291,8 @@ void refresh_retries() {
     std::strcpy(config.entries[0].alias, "Retry fixture");
     monitor::Store store;
     store.initialize(config, nullptr, nullptr);
-    const auto &cache = store.cache[0];
-    const auto &analytics = store.analytics[0];
+    const auto &cache = store.runtime[0].cache;
+    const auto &analytics = store.runtime[0].analytics;
     battery::Result failed;
     failed.error = battery::Error::connect_failed();
     failed.duration_ms = 500;
@@ -237,6 +347,9 @@ void refresh_retries() {
 int main() {
     fleet(5);
     fleet(10);
+    for (unsigned i = 0; i < 3; ++i)
+        removal(i);
+    shift_during_batch();
     periodic();
     refresh_retries();
     assert(std::strcmp(monitor::activity(-0.051), "Discharging") == 0);
