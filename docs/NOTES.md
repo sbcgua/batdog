@@ -662,3 +662,13 @@ The [local checks](DEVELOPMENT.md#local-development-checks) passed before and af
 The fixtures checked busy deferral and attempt counts, retry timing and history, cleanup overriding connection failure, failed registry and settings writes, serial output and all 24 [dashboard error identifiers](API.md#failures-and-recovery). The simulated 72-hour run completed 4,320 polls and 11,170 attempts. The full state fixture stayed at 21,504 peak tracked bytes with a largest allocation of 1,024 bytes.
 
 The local 0.6.5 image grew from 1,317,184 bytes at `bb4aa31` to 1,317,696 bytes (+512), leaving 33% of the slot free. The client validated the local image with digest `3cd38f882894f88a4a09035a0224d1c97c7479ef6b81ad423587adaf7f45bee6`. All four embedded dashboard assets matched the checkout. No hosted CI run, upload, flash, device restart or hardware test was performed for this increment.
+
+## 2026-12-22 - Phase 3.4.1 monitor persistence
+
+Before moving NVS access out of the service, the ten native suites passed with [synthetic version 1 bytes](../tests/monitor_registry_fixture.hpp) and simulated storage failures. Both the host compiler and the ESP32 compiler accepted the 1,140-byte registry layout and field offsets. The pre-extraction T8 build matched the 1,317,696-byte image size at `706a9fd`.
+
+After extraction, [local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 build. Clang-tidy also passed on the portable core, decoder and [storage adapter](../main/monitor_storage.cpp) with simulated SDK declarations. The NVS fixture checks namespaces, keys, access modes, blob versus integer storage, repair writes and failure handling. A simulated commit failure left the live registry, warnings and queued checks intact. This verifies publication in RAM only. Physical flash behavior after a failed commit remains untested.
+
+The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The linker map still reports 14,120 bytes for the monitor store.
+
+The local 0.6.5 application grew by 144 bytes to 1,317,840 bytes, leaving 33% of the slot free. The OTA client validated the image offline with digest `2bf2d2809dc2b3feee26e360211c3fd795806fbfb222f0246f5ac3fa7246b49a`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.

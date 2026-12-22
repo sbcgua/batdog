@@ -1,5 +1,4 @@
 #pragma once
-#define BATDOG_MONITOR_HOST_TEST
 #include "../main/monitor_service.cpp"
 #include <cassert>
 #include <map>
@@ -9,7 +8,13 @@ namespace {
 std::map<std::string, std::vector<uint8_t>> disk;
 bool writable = true, busy = false, locked = false;
 const char *cleanup_error = nullptr;
-unsigned writes = 0;
+unsigned writes = 0, commits = 0;
+struct {
+    esp_err_t init = ESP_OK, registry = ESP_OK, capacity = ESP_OK, commit = ESP_OK;
+    nvs_handle_t handle = 0;
+    int mode = NVS_READONLY;
+} nvs;
+constexpr nvs_handle_t registry_handle = 1, capacity_handle = 2;
 int64_t now = 1000;
 battery::Completion callback = nullptr;
 void *callback_context = nullptr;
@@ -41,13 +46,29 @@ const char *esp_err_to_name(int) {
     return "mock_error";
 }
 esp_err_t nvs_flash_init() {
+    return nvs.init;
+}
+esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *h) {
+    assert(!nvs.handle);
+    bool registry = !std::strcmp(name, "batdog_registry");
+    assert(registry || !std::strcmp(name, "batdog_capacity"));
+    const auto error = registry ? nvs.registry : nvs.capacity;
+    if (error != ESP_OK)
+        return error;
+    nvs.mode = mode;
+    *h = nvs.handle = registry ? registry_handle : capacity_handle;
     return ESP_OK;
 }
-esp_err_t nvs_open(const char *, int, nvs_handle_t *h) {
-    *h = 1;
-    return ESP_OK;
+namespace {
+void check_key(nvs_handle_t h, const char *key, int mode) {
+    assert(h == nvs.handle && nvs.mode == mode);
+    if (h == registry_handle)
+        assert(!std::strcmp(key, "config") || !std::strcmp(key, "interval_min"));
+    else
+        assert(h == capacity_handle && key[0] == 'c' && std::strlen(key) == 15);
 }
-esp_err_t nvs_get_blob(nvs_handle_t, const char *key, void *value, size_t *size) {
+esp_err_t read_bytes(nvs_handle_t h, const char *key, void *value, size_t *size) {
+    check_key(h, key, NVS_READONLY);
     auto it = disk.find(key);
     if (it == disk.end())
         return ESP_ERR_NVS_NOT_FOUND;
@@ -57,7 +78,8 @@ esp_err_t nvs_get_blob(nvs_handle_t, const char *key, void *value, size_t *size)
     std::memcpy(value, it->second.data(), *size);
     return ESP_OK;
 }
-esp_err_t nvs_set_blob(nvs_handle_t, const char *key, const void *value, size_t n) {
+esp_err_t write_bytes(nvs_handle_t h, const char *key, const void *value, size_t n) {
+    check_key(h, key, NVS_READWRITE);
     if (!writable)
         return ESP_FAIL;
     const auto *bytes = static_cast<const uint8_t *>(value);
@@ -65,17 +87,33 @@ esp_err_t nvs_set_blob(nvs_handle_t, const char *key, const void *value, size_t 
     ++writes;
     return ESP_OK;
 }
+} // namespace
+esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *value, size_t *size) {
+    assert(!std::strcmp(key, "config"));
+    return read_bytes(h, key, value, size);
+}
+esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *value, size_t n) {
+    assert(!std::strcmp(key, "config"));
+    return write_bytes(h, key, value, n);
+}
 esp_err_t nvs_get_u32(nvs_handle_t h, const char *key, uint32_t *value) {
-    size_t n = 4;
-    return nvs_get_blob(h, key, value, &n);
+    assert(std::strcmp(key, "config"));
+    size_t n = sizeof(*value);
+    const auto error = read_bytes(h, key, value, &n);
+    return error == ESP_OK && n != sizeof(*value) ? ESP_FAIL : error;
 }
 esp_err_t nvs_set_u32(nvs_handle_t h, const char *key, uint32_t value) {
-    return nvs_set_blob(h, key, &value, 4);
+    assert(std::strcmp(key, "config"));
+    return write_bytes(h, key, &value, sizeof(value));
 }
-esp_err_t nvs_commit(nvs_handle_t) {
-    return writable ? ESP_OK : ESP_FAIL;
+esp_err_t nvs_commit(nvs_handle_t h) {
+    assert(h == nvs.handle && nvs.mode == NVS_READWRITE);
+    ++commits;
+    return nvs.commit;
 }
-void nvs_close(nvs_handle_t) {
+void nvs_close(nvs_handle_t h) {
+    assert(h == nvs.handle);
+    nvs.handle = 0;
 }
 namespace battery_ble {
 bool is_busy() {

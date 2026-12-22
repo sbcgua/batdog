@@ -115,10 +115,17 @@ See [USB diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware).
 
 ## What survives a restart
 
-The [monitor core](../main/monitor_core.hpp) has no SDK dependency. It calls
-the service's save function before publishing a changed registry. Registration
-also requires a successful verification read. Removal shifts the corresponding
-cache, analytics and capacity together.
+The [monitor core](../main/monitor_core.hpp) has no SDK dependency. The service
+passes it a save callback from [monitor storage](../main/monitor_storage.cpp).
+The core publishes a registry change only after the write and commit succeed.
+Registration also requires a successful verification read. Removal shifts the
+corresponding cache, analytics and capacity together.
+
+Monitor storage owns NVS access for the registry, interval and capacity. It
+uses the BLE address and type to look up capacity. The service owns locking,
+defaults and repair warnings. It skips writes for unchanged intervals and
+capacities unless repairing a warning. It compares capacities after rounding
+to mAh.
 
 | NVS namespace | Key and contents |
 | --- | --- |
@@ -128,9 +135,12 @@ cache, analytics and capacity together.
 | `batdog_network` | `settings` holds the versioned hostname and NTP choice. |
 | `batdog_ota` | `identity` holds the [OTA identity](../main/ota_policy.hpp), including private key material. |
 
-Registry, Wi-Fi and network settings blobs use C++ structure layouts. Preserve
-field order, sizes and version checks when changing RAM structures. Jobs, scan
-results, samples, error history and analytics live only in RAM.
+Registry, Wi-Fi and network settings blobs use C++ structure layouts. The
+1,140-byte registry has two little-endian 32-bit fields (version and count),
+ten 113-byte entries and two bytes of trailing padding. Compile-time checks
+guard the layout on host and target. The [compatibility fixture](../tests/monitor_registry_fixture.hpp)
+constructs synthetic bytes independently of the C++ types. Jobs, scan results,
+samples, error history and analytics live only in RAM.
 
 An invalid saved registry disables scheduling and monitor mutations while
 preserving the data. A bad interval falls back to five minutes. A bad capacity

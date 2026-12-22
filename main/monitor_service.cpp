@@ -1,5 +1,6 @@
 #include "monitor_service.hpp"
 #include "monitor_core.hpp"
+#include "monitor_storage.hpp"
 #include "battery_ble.hpp"
 #include "network_services.hpp"
 #include <cmath>
@@ -16,8 +17,6 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "nvs.h"
-#include "nvs_flash.h"
 #endif
 
 namespace monitor_service {
@@ -38,48 +37,8 @@ struct Lock {
     Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
     ~Lock() { xSemaphoreGive(mutex); }
 };
-bool save(const monitor::Config &value, void *) {
-    if (!monitor::valid_config(value))
-        return false;
-    nvs_handle_t handle;
-    esp_err_t error = nvs_open("batdog_registry", NVS_READWRITE, &handle);
-    if (error != ESP_OK)
-        return false;
-    error = nvs_set_blob(handle, "config", &value, sizeof(value));
-    if (error == ESP_OK)
-        error = nvs_commit(handle);
-    nvs_close(handle);
-    if (error != ESP_OK)
-        ESP_LOGE(kTag, "Registry save failed: %s", esp_err_to_name(error));
-    return error == ESP_OK;
-}
-void capacity_key(size_t index, char (&key)[16]) {
-    char id[18];
-    monitor::identity(store.config.entries[index].address, id, sizeof(id));
-    key[0] = 'c';
-    std::memcpy(key + 1, id, 15); // 14-character identity plus NUL; NVS keys allow 15.
-}
-bool read_saved_capacity(size_t index) {
-    nvs_handle_t handle;
-    const auto open = nvs_open("batdog_capacity", NVS_READONLY, &handle);
-    if (open == ESP_ERR_NVS_NOT_FOUND)
-        return true;
-    if (open != ESP_OK)
-        return false;
-    char key[16];
-    capacity_key(index, key);
-    uint32_t mah = 0;
-    const auto read = nvs_get_u32(handle, key, &mah);
-    nvs_close(handle);
-    if (read == ESP_ERR_NVS_NOT_FOUND)
-        return true;
-    if (read != ESP_OK || mah < 1000 || mah > 1000000)
-        return false;
-    store.nominal_ah[index] = mah / 1000.0;
-    return true;
-}
 void load_capacity(size_t index) {
-    if (read_saved_capacity(index))
+    if (monitor_storage::load_capacity(store.config.entries[index].address, store.nominal_ah[index]))
         return;
     store.nominal_ah[index] = kUnavailableAh;
     ESP_LOGE(kTag, "Saved nominal capacity unavailable for battery %u; time to full disabled",
@@ -91,16 +50,7 @@ Error set_capacity(size_t index, double ah) {
     const uint32_t mah = uint32_t(std::lround(ah * 1000));
     if (store.nominal_ah[index] == mah / 1000.0)
         return Error::None;
-    nvs_handle_t handle;
-    if (nvs_open("batdog_capacity", NVS_READWRITE, &handle) != ESP_OK)
-        return Error::CapacityStorageFailed;
-    char key[16];
-    capacity_key(index, key);
-    auto error = nvs_set_u32(handle, key, mah);
-    if (error == ESP_OK)
-        error = nvs_commit(handle);
-    nvs_close(handle);
-    if (error != ESP_OK)
+    if (!monitor_storage::save_capacity(store.config.entries[index].address, mah))
         return Error::CapacityStorageFailed;
     store.nominal_ah[index] = mah / 1000.0;
     return Error::None;
@@ -110,15 +60,7 @@ Error set_interval(unsigned minutes) {
         return Error::InvalidInterval;
     if (!interval_error && minutes == store.interval_minutes)
         return Error::None;
-    nvs_handle_t handle;
-    esp_err_t error = nvs_open("batdog_registry", NVS_READWRITE, &handle);
-    if (error != ESP_OK)
-        return Error::SettingsStorageFailed;
-    error = nvs_set_u32(handle, "interval_min", minutes);
-    if (error == ESP_OK)
-        error = nvs_commit(handle);
-    nvs_close(handle);
-    if (error != ESP_OK)
+    if (!monitor_storage::save_interval(minutes))
         return Error::SettingsStorageFailed;
     interval_error = false;
     store.set_interval(minutes);
@@ -301,37 +243,27 @@ bool initialize() {
     if (!mutex)
         return false;
     monitor::Config config;
-    store.initialize(config, save, nullptr);
-    if (nvs_flash_init() != ESP_OK) {
-        storage_error = "registry_storage_unavailable";
-        return false;
-    }
-    nvs_handle_t handle;
-    const esp_err_t open = nvs_open("batdog_registry", NVS_READONLY, &handle);
-    if (open == ESP_ERR_NVS_NOT_FOUND) {
-        storage_error = nullptr;
-        return true;
-    }
-    if (open != ESP_OK) {
-        storage_error = "registry_storage_unavailable";
-        return false;
-    }
-    size_t size = sizeof(config);
-    const esp_err_t read = nvs_get_blob(handle, "config", &config, &size);
+    store.initialize(config, monitor_storage::save_registry, nullptr);
     uint32_t interval = store.interval_minutes;
-    const esp_err_t settings = nvs_get_u32(handle, "interval_min", &interval);
-    nvs_close(handle);
-    if (read != ESP_ERR_NVS_NOT_FOUND &&
-        (read != ESP_OK || size != sizeof(config) || !monitor::valid_config(config))) {
-        storage_error = "invalid_saved_registry_not_erased";
-        return false;
+    using monitor_storage::Registry;
+    switch (monitor_storage::load_registry(config, interval, interval_error)) {
+        case Registry::Unavailable:
+            storage_error = "registry_storage_unavailable";
+            return false;
+        case Registry::Invalid:
+            storage_error = "invalid_saved_registry_not_erased";
+            return false;
+        case Registry::MissingNamespace:
+            storage_error = nullptr;
+            return true;
+        case Registry::Loaded:
+            store.initialize(config, monitor_storage::save_registry, nullptr);
+            break;
+        case Registry::MissingConfig:
+            break;
     }
-    if (read == ESP_OK)
-        store.initialize(config, save, nullptr);
-    if (settings == ESP_OK)
+    if (!interval_error && interval != store.interval_minutes)
         interval_error = !store.set_interval(interval);
-    else
-        interval_error = settings != ESP_ERR_NVS_NOT_FOUND;
     if (interval_error) {
         ESP_LOGE(kTag, "Saved interval unavailable; using default of %u minutes", store.interval_minutes);
     }

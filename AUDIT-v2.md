@@ -11,8 +11,13 @@ for dated evidence.
 3.3 introduced [typed results](docs/ARCHITECTURE.md#where-errors-are-handled)
 for BLE admission, retry decisions and monitor actions. The
 [local checks and T8 build](docs/NOTES.md#2026-12-22---phase-33-typed-internal-results)
-passed. Hosted CI and hardware checks remain unverified for these changes.
-Next is [3.4, monitor service](#34-monitor-service), starting with storage fixtures.
+passed. 3.4.1 moved registry, interval and capacity persistence into
+[monitor storage](main/monitor_storage.cpp) after testing independent version 1
+fixtures against the original implementation. [Local verification](docs/NOTES.md#2026-12-22---phase-341-monitor-persistence)
+passed with unchanged HTTP memory use and a 1,317,840-byte T8 image.
+Hosted CI and hardware checks remain unverified for 3.3 and 3.4.1.
+Next is [3.4.2, application operations](#34-monitor-service), beginning with
+tests for error precedence and acknowledgement allocation before mutation.
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

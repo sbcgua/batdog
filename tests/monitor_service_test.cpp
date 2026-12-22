@@ -1,4 +1,5 @@
 #include "monitor_fixture.hpp"
+#include "monitor_registry_fixture.hpp"
 #include <algorithm>
 #include <unistd.h>
 
@@ -37,13 +38,68 @@ monitor::Error settings(const char *json) {
     cJSON_Delete(body);
     return error;
 }
+void storage_failures() {
+    using monitor::Error;
+    auto &store = monitor_service::store;
+    const auto original = disk;
+    disk.clear();
+    for (auto *failure : {&nvs.init, &nvs.registry}) {
+        *failure = ESP_FAIL;
+        assert(!monitor_service::initialize());
+        assert(!std::strcmp(monitor_service::storage_error, "registry_storage_unavailable"));
+        assert(settings(R"({"interval_minutes":1})") == Error::RegistryUnavailable);
+        *failure = ESP_OK;
+    }
+    nvs.registry = ESP_ERR_NVS_NOT_FOUND;
+    assert(monitor_service::initialize() && store.config.count == 0 && store.interval_minutes == 5);
+    nvs.registry = ESP_OK;
+    disk["interval_min"] = {12, 0, 0, 0}; // Settings can exist before the first registration.
+    assert(monitor_service::initialize() && store.config.count == 0 && store.interval_minutes == 12);
+
+    disk = original;
+    nvs.capacity = ESP_ERR_NVS_NOT_FOUND;
+    assert(monitor_service::initialize() && store.nominal_ah[0] == 100);
+    nvs.capacity = ESP_FAIL;
+    disk["interval_min"] = {1}; // Unreadable, not a valid one-minute setting.
+    assert(monitor_service::initialize() && store.interval_minutes == 5 && monitor_service::interval_error);
+    assert(store.nominal_ah[0] == monitor_service::kUnavailableAh);
+    nvs.registry = ESP_FAIL;
+    assert(store.rename(0, "Changed", "") == Error::StorageFailed);
+    assert(settings(R"({"interval_minutes":5})") == Error::SettingsStorageFailed);
+    assert(monitor_service::set_capacity(0, 100) == Error::CapacityStorageFailed);
+    nvs.registry = nvs.capacity = ESP_OK;
+    assert(writes == 0 && commits == 0);
+
+    // The mock applies sets immediately. A commit error must still prevent publication in RAM.
+    store.schedule(5000);
+    nvs.commit = ESP_FAIL;
+    assert(store.rename(0, "Changed", "") == Error::StorageFailed);
+    assert(!std::strcmp(store.config.entries[0].alias, "Fixture"));
+    assert(settings(R"({"interval_minutes":0})") == Error::SettingsStorageFailed);
+    assert(store.interval_minutes == 5 && monitor_service::interval_error);
+    assert(store.pending(store.config.entries[0].address));
+    assert(monitor_service::set_capacity(0, 100) == Error::CapacityStorageFailed);
+    assert(store.nominal_ah[0] == monitor_service::kUnavailableAh);
+    assert(writes == 3 && commits == 3);
+    nvs.commit = ESP_OK;
+
+    // A repair must write even the fallback value. Subsequent equal settings skip the write.
+    assert(settings(R"({"interval_minutes":5})") == Error::None && !monitor_service::interval_error);
+    assert(settings(R"({"interval_minutes":5})") == Error::None);
+    assert(disk.at("interval_min") == std::vector<uint8_t>({5, 0, 0, 0}));
+    assert(monitor_service::set_capacity(0, 50.0006) == Error::None);
+    assert(monitor_service::set_capacity(0, 50.0014) == Error::None);
+    assert(disk.at("c020000000001-0") == std::vector<uint8_t>({0x51, 0xc3, 0, 0}));
+    assert(writes == 5 && commits == 5 && !nvs.handle);
+    disk = original;
+}
 void optional_settings(const monitor::Config &config, const battery::Result &good) {
     auto &store = monitor_service::store;
-    char key[16], id[18];
-    monitor_service::capacity_key(0, key);
+    constexpr auto key = "c020000000001-0";
+    char id[18];
     monitor::identity(config.entries[0].address, id, sizeof(id));
-    assert(nvs_set_u32(1, key, 999) == ESP_OK);
-    assert(nvs_set_u32(1, "interval_min", 61) == ESP_OK);
+    disk[key] = {0xe7, 0x03, 0, 0}; // 999 mAh
+    disk["interval_min"] = {61, 0, 0, 0};
     const auto before = disk;
     const unsigned saved_writes = writes;
     assert(monitor_service::initialize() && store.interval_minutes == 5);
@@ -164,6 +220,8 @@ void admission_race() {
     now = 1000;
 }
 int main() {
+    registry_compatibility();
+    writes = commits = 0;
     monitor::Config config;
     config.count = 2;
     for (unsigned i = 0; i < 2; ++i) {
@@ -173,6 +231,8 @@ int main() {
     const auto *bytes = reinterpret_cast<const uint8_t *>(&config);
     disk["config"] = {bytes, bytes + sizeof(config)};
     const auto registry = disk["config"];
+    storage_failures();
+    writes = commits = 0;
     assert(monitor_service::initialize());
     admission_race();
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 5);
@@ -284,6 +344,7 @@ int main() {
     disk["config"] = {1, 2, 3};
     assert(!monitor_service::initialize()); // A corrupt registry must still fail closed.
     assert(disk["config"].size() == 3);
+    assert(writes == commits && !nvs.handle);
     std::puts(
         "PASS monitor service: settings validation, persistence and repair, registry isolation, Off, OTA reservation, background failures and diagnostics");
 }

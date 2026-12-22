@@ -16,6 +16,8 @@ def run_native_tests(root: Path, sdk: Path, build: Path):
     stubs = tests / "http_stubs"
     cjson = sdk / "components/json/cJSON"
     cjson_object = build / "http_test_cjson.o"
+    monitor_sources = ("monitor_core.cpp", "monitor_storage.cpp")
+    monitor_flags = ("-DBATDOG_MONITOR_HOST_TEST",)
 
     # Suite name, include paths in search order, extra production sources, extra flags.
     # Some fixtures include the implementation directly to substitute SDK calls.
@@ -26,8 +28,13 @@ def run_native_tests(root: Path, sdk: Path, build: Path):
         ("network_services", (main, tests), (), ()),
         ("battery_ble", (main, tests, cjson), ("redodo_protocol.cpp",), ()),
         ("web_server", (stubs, cjson, main), ("web_server.cpp",), ()),
-        ("monitor_service", (main, tests, cjson), ("monitor_core.cpp",), ()),
-        ("http_resources", (stubs, cjson, main, tests), ("monitor_core.cpp", "web_server.cpp"), ("-O2",)),
+        ("monitor_service", (main, tests, cjson), monitor_sources, monitor_flags),
+        (
+            "http_resources",
+            (stubs, cjson, main, tests),
+            (*monitor_sources, "web_server.cpp"),
+            (*monitor_flags, "-O2"),
+        ),
         ("ota_policy", (main,), (), ()),
         ("ota_service", (main, tests), (), ()),
     )

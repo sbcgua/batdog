@@ -93,7 +93,8 @@ void fill() {
         std::memset(entry.advertised_name, '"', sizeof(entry.advertised_name) - 1);
     }
     assert(monitor::valid_config(config));
-    assert(nvs_set_blob(1, "config", &config, sizeof(config)) == ESP_OK);
+    const auto *bytes = reinterpret_cast<const uint8_t *>(&config);
+    disk["config"] = {bytes, bytes + sizeof(config)};
     assert(monitor_service::initialize());
     uint32_t id;
     assert(store.scan(id) == monitor::Error::None);
