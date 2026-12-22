@@ -33,7 +33,8 @@ class FlashPlanTests(unittest.TestCase):
 
     def test_generated_metadata_becomes_absolute_native_path(self):
         args = self.arguments()
-        self.assertEqual(args[-2:], ["0x20000", str(self.build / "app.bin")])
+        # A Windows temp directory can use an 8.3 alias for the same absolute path.
+        self.assertEqual(args[-2:], ["0x20000", str((self.build / "app.bin").resolve())])
         self.assertIn("write-flash", args)
 
     def test_missing_image_fails_before_esptool_runs(self):

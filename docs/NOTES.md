@@ -645,4 +645,10 @@ The [local checks](DEVELOPMENT.md#local-development-checks) passed with Python 3
 
 The full HTTP fixture still used 21,504 peak tracked bytes, with a largest allocation of 1,024 bytes. The 72-hour native exercise used a virtual clock. The local T8 build kept version 0.6.5 and produced a 1,317,184-byte image, 1,072 bytes larger than the [deployed dashboard build](#2026-12-18---dashboard-changes-before-deploying-065). All four embedded assets matched the checkout. The local image digest was `0582c11fc346d7f369aa6f930f07322461a6f38cf160b2edf6dcbd883deb30e2`. No upload, flash or hardware test was performed.
 
-The portable monitor and decoder passed clang-tidy in a disposable Linux container. The [workflow](../.github/workflows/ci.yml) passed local actionlint validation. A hosted GitHub Actions run remains unverified.
+The portable monitor and decoder passed clang-tidy in a disposable Linux container. The [workflow](../.github/workflows/ci.yml) passed local actionlint validation.
+
+### Hosted Windows path failure and CI split
+
+The first hosted Windows job failed one of 84 Python tests before reaching the simulator. The flash argument test expected a short Windows directory alias while the tool returned the resolved path. Running the six flash argument tests locally with a real 8.3 temporary directory alias reproduced that failure. All six passed after resolving the expected path. Production path validation was unchanged.
+
+The [revised workflow](DEVELOPMENT.md#continuous-integration) passed actionlint. In a clean temporary Linux copy with Python 3.14.11 and Node.js 24.21.0, formatting, lint, the simulator and clang-tidy passed. Python passed 80 tests and skipped four Windows-specific cases. On Windows, all 26 compatibility tests passed with third-party Python packages disabled. The full local host checks also passed with all 84 Python tests and the simulator. The revised jobs still need a hosted run.

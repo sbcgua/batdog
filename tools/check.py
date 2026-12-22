@@ -1,4 +1,4 @@
-"""Run the Batdog development checks from Windows. No device access is required."""
+"""Run the full Windows development checks or host-only checks on Windows or Linux."""
 
 import argparse
 from pathlib import Path

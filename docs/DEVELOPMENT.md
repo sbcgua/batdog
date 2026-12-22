@@ -31,13 +31,25 @@ This checks formatting and lint, runs the Python, simulator and Edge suites, the
 
 ### Continuous integration
 
-The [GitHub Actions workflow](../.github/workflows/ci.yml) runs on pushes, pull requests and manual dispatch. Windows runs `tools/check.py --host-only` with Python 3.14 and Node.js 24. Linux runs clang-tidy on the portable monitor core and protocol decoder, then runs the same native tests and firmware build as the SSH builder in the [locked image](../tools/idf-image.lock.json). The workflow needs no SSH credentials or device access. Edge remains a local check.
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs three independent jobs on pushes, pull requests and manual dispatch. Edge and the live SSH connection remain local checks. CI needs no device or SSH credentials.
 
-To reproduce the analysis on Linux with a C++ standard library and a Python virtual environment active, run from the repository root.
+- **Linux host** checks formatting, lint, Python tools and the Node simulator. It also runs clang-tidy on the portable monitor core and protocol decoder.
+- **Linux firmware** runs the same native tests and T8 build as the local SSH builder, using Docker with the [locked image](../tools/idf-image.lock.json).
+- **Windows compatibility** checks flash paths, the PowerShell wrapper and the SSH builder, including Git Bash command handling. The tests simulate `wslc` and use only the Python standard library and local command-line tools.
+
+To reproduce the Linux host job with Node.js 24, a C++ standard library and an active Python 3.14 virtual environment, run from the repository root.
 
 ```sh
-python -m pip install -r tools/dev-requirements.txt
+python -m pip install -r tools/host-requirements.lock.txt -r tools/dev-requirements.txt
+npm ci --ignore-scripts
+python tools/check.py --host-only
 clang-tidy main/monitor_core.cpp main/redodo_protocol.cpp -- -std=c++17 -Imain
+```
+
+To run just the Windows compatibility tests in PowerShell, use
+
+```powershell
+python -m unittest -v tests.test_host_tools.FlashPlanTests tests.test_build_script tests.test_ssh_builder
 ```
 
 ### Individual suites

@@ -6,7 +6,9 @@ Use the [roadmap](ROADMAP.md) for priorities and the [verification log](docs/NOT
 for dated evidence.
 
 **Checkpoint · 2026-12-22.** [3.1 passed locally](docs/NOTES.md#2026-12-22---phase-31-development-checks).
-The first hosted run is pending. Next is [3.2](#32-architecture-and-api-documentation).
+The first hosted run exposed a Windows path assertion. Verify the revised
+[CI jobs](docs/DEVELOPMENT.md#continuous-integration) on GitHub. Next is
+[3.2](#32-architecture-and-api-documentation).
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

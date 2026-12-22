@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   host:
-    name: Windows host and simulator
-    runs-on: windows-latest
+    name: Linux host, simulator and static analysis
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -25,23 +25,35 @@ jobs:
           node-version: '24'
       - name: Install host and development tools
         run: python -m pip install -r tools/host-requirements.lock.txt -r tools/dev-requirements.txt
-      - run: npm.cmd ci --ignore-scripts
+      - run: npm ci --ignore-scripts
       - run: python tools/check.py --host-only
+      - name: Analyze portable C++
+        run: clang-tidy main/monitor_core.cpp main/redodo_protocol.cpp -- -std=c++17 -Imain
+
+  windows:
+    name: Windows compatibility
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+      - name: Check flash paths, PowerShell wrapper and SSH builder
+        run: >-
+          python -m unittest -v tests.test_host_tools.FlashPlanTests
+          tests.test_build_script tests.test_ssh_builder
 
   firmware:
-    name: Portable C++ analysis, native tests and T8 build
+    name: Native tests and T8 build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Analyze portable C++
-        run: |
-          python3 -m venv "$RUNNER_TEMP/quality"
-          source "$RUNNER_TEMP/quality/bin/activate"
-          python -m pip install -r tools/dev-requirements.txt
-          clang-tidy main/monitor_core.cpp main/redodo_protocol.cpp -- -std=c++17 -Imain
       - name: Run native tests and compile firmware in the locked SDK
         run: |
           image=$(jq -er '.image' tools/idf-image.lock.json)
