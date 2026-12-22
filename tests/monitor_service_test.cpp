@@ -1,4 +1,22 @@
 #include "monitor_fixture.hpp"
+#include <algorithm>
+#include <unistd.h>
+
+void expect_serial(const char *command, const char *expected) {
+    std::fflush(stdout);
+    const int original = dup(fileno(stdout));
+    auto *log = std::tmpfile();
+    assert(original >= 0 && log && dup2(fileno(log), fileno(stdout)) >= 0);
+    assert(monitor_service::command(command));
+    std::fflush(stdout);
+    assert(dup2(original, fileno(stdout)) >= 0);
+    close(original);
+    std::rewind(log);
+    char line[128];
+    assert(std::fgets(line, sizeof(line), log) && !std::strcmp(line, expected));
+    assert(std::fgetc(log) == EOF);
+    std::fclose(log);
+}
 cJSON *parsed_response(const char *id = nullptr) {
     JsonResponse json;
     if (id)
@@ -12,10 +30,10 @@ cJSON *parsed_response(const char *id = nullptr) {
     assert(result);
     return result;
 }
-const char *settings(const char *json) {
+monitor::Error settings(const char *json) {
     auto *body = cJSON_Parse(json);
     JsonResponse response;
-    const char *error = monitor_service::action("/api/settings", body, response);
+    const auto error = monitor_service::action("/api/settings", body, response);
     cJSON_Delete(body);
     return error;
 }
@@ -57,38 +75,38 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
 
     // A failed repair must leave the warnings and all persisted settings intact.
     writable = false;
-    assert(!std::strcmp(settings("{\"interval_minutes\":5}"), "settings_storage_failed"));
-    assert(!std::strcmp(monitor_service::set_capacity(0, 100), "capacity_storage_failed"));
+    assert(settings("{\"interval_minutes\":5}") == monitor::Error::SettingsStorageFailed);
+    assert(monitor_service::set_capacity(0, 100) == monitor::Error::CapacityStorageFailed);
     assert(monitor_service::interval_error && store.nominal_ah[0] == monitor_service::kUnavailableAh);
     writable = true;
     assert(disk == before && writes == saved_writes);
-    assert(!settings("{\"interval_minutes\":5}") && !monitor_service::interval_error);
+    assert(settings("{\"interval_minutes\":5}") == monitor::Error::None && !monitor_service::interval_error);
 
     // Removing/re-adding an identity must neither leak the fault to another pack nor mask it.
-    assert(!store.remove(0) && store.nominal_ah[0] == 50);
+    assert(store.remove(0) == monitor::Error::None && store.nominal_ah[0] == 50);
     uint32_t scan_id, add_id;
-    assert(!store.scan(scan_id));
+    assert(store.scan(scan_id) == monitor::Error::None);
     battery::Result scan;
     scan.scan = true;
     scan.device_count = 1;
     scan.devices[0].address = config.entries[0].address;
     scan.devices[0].candidate = scan.devices[0].connectable = true;
     run_next(scan);
-    assert(!store.add(scan_id, config.entries[0], add_id));
+    assert(store.add(scan_id, config.entries[0], add_id) == monitor::Error::None);
     run_next(reading);
     assert(store.nominal_ah[1] == monitor_service::kUnavailableAh);
     assert(disk[key] == before.at(key));
 
     // Time to empty depends only on remaining Ah and measured current.
     uint32_t refresh_id;
-    assert(!store.refresh(1, now, false, refresh_id));
+    assert(store.refresh(1, now, false, refresh_id) == monitor::Error::None);
     reading.sample.current_a = -5;
     run_next(reading);
     details = parsed_response(id);
     stats = cJSON_GetObjectItemCaseSensitive(details, "analytics");
     assert(cJSON_GetObjectItemCaseSensitive(stats, "estimate_hours")->valuedouble == 8);
     cJSON_Delete(details);
-    assert(!store.refresh(1, now, false, refresh_id));
+    assert(store.refresh(1, now, false, refresh_id) == monitor::Error::None);
     run_next(good);
     char command[80];
     std::snprintf(command, sizeof(command), "monitor capacity %s 100", id);
@@ -102,10 +120,48 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == 100);
 
     // A read error is distinct from an absent key. A valid Off setting still applies.
-    assert(!settings("{\"interval_minutes\":0}"));
+    assert(settings("{\"interval_minutes\":0}") == monitor::Error::None);
     disk[key] = {0, 0, 0, 0, 0}; // Too large for the mock NVS uint32_t read.
     assert(monitor_service::initialize() && !monitor_service::interval_error && store.interval_minutes == 0);
     assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor_service::kUnavailableAh);
+}
+void admission_race() {
+    using battery_ble::Admission;
+    auto &store = monitor_service::store;
+    // The worker becomes busy after poll's initial check, before submission.
+    battery_ble::admission = Admission::Busy;
+    now = 5000;
+    monitor_service::poll();
+    const auto first = std::find_if(store.jobs.begin(), store.jobs.end(), [&store](const auto &item) {
+        return item.scheduled && item.entry.address == store.config.entries[0].address;
+    });
+    assert(first != store.jobs.end());
+    const auto &job = *first;
+    const auto id = job.id;
+    assert(id && job.scheduled && job.state == monitor::State::Queued && job.attempts == 0);
+    assert(!busy && !callback && !store.cache[0].attempted_ms && !*job.error);
+    battery_ble::admission = Admission::Accepted;
+    battery::Result good;
+    good.has_sample = true;
+    run_next(good);
+    assert(job.id == id && job.attempts == 1 && job.state == monitor::State::Done);
+    run_next(good);
+
+    for (auto rejection : {Admission::Unavailable, Admission::CleanupFault, Admission::QueueFull}) {
+        battery_ble::admission = rejection;
+        uint32_t refresh;
+        assert(store.refresh(0, ++now, false, refresh) == monitor::Error::None);
+        monitor_service::poll();
+        const auto failed = std::find_if(store.jobs.begin(), store.jobs.end(),
+                                         [refresh](const auto &item) { return item.id == refresh; });
+        assert(refresh && failed != store.jobs.end());
+        assert(failed->state == monitor::State::Error && failed->attempts == 1);
+        assert(!busy && !*failed->retry_error && !std::strcmp(failed->error, admission_text(rejection)));
+        assert(store.cache[0].valid && !std::strcmp(store.cache[0].error, failed->error));
+    }
+    battery_ble::admission = Admission::Accepted;
+    callback = nullptr;
+    now = 1000;
 }
 int main() {
     monitor::Config config;
@@ -117,6 +173,8 @@ int main() {
     const auto *bytes = reinterpret_cast<const uint8_t *>(&config);
     disk["config"] = {bytes, bytes + sizeof(config)};
     const auto registry = disk["config"];
+    assert(monitor_service::initialize());
+    admission_race();
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 5);
     auto *initial = parsed_response();
     assert(!cJSON_HasObjectItem(initial, "ble_cleanup_error"));
@@ -132,22 +190,28 @@ int main() {
     for (const char *body :
          {"{}", "{\"interval_minutes\":-1}", "{\"interval_minutes\":61}", "{\"interval_minutes\":1.5}",
           "{\"interval_minutes\":true}", "{\"interval_minutes\":\"5\"}"}) {
-        assert(!std::strcmp(settings(body), "invalid_interval"));
+        assert(settings(body) == monitor::Error::InvalidInterval);
     }
     assert(writes == 0 && disk["config"] == registry);
-    assert(!settings("{\"interval_minutes\":1}") && writes == 1);
-    assert(!settings("{\"interval_minutes\":1}") && writes == 1); // Unchanged settings do not wear flash.
+    expect_serial("monitor interval 61", "error invalid_interval\n");
+    expect_serial("monitor interval 5", "monitor_settings saved\n");
+    expect_serial("monitor capacity 020000000001-0 0", "error invalid_capacity\n");
+    expect_serial("monitor capacity 0200000000ff-0 5", "error not_found\n");
+    assert(settings("{\"interval_minutes\":1}") == monitor::Error::None && writes == 1);
+    assert(settings("{\"interval_minutes\":1}") == monitor::Error::None &&
+           writes == 1); // Unchanged settings do not wear flash.
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 1);
     writable = false;
-    assert(!std::strcmp(settings("{\"interval_minutes\":0}"), "settings_storage_failed"));
+    assert(settings("{\"interval_minutes\":0}") == monitor::Error::SettingsStorageFailed);
+    expect_serial("monitor interval 0", "monitor_settings settings_storage_failed\n");
     assert(monitor_service::store.interval_minutes == 1);
     writable = true;
-    assert(!settings("{\"interval_minutes\":0}"));
+    assert(settings("{\"interval_minutes\":0}") == monitor::Error::None);
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 0);
     now = 5000;
     monitor_service::poll();
     assert(!busy);
-    assert(!settings("{\"interval_minutes\":1}"));
+    assert(settings("{\"interval_minutes\":1}") == monitor::Error::None);
     busy = true;
     monitor_service::poll();
     assert(!callback); // OTA/worker reservation suppresses scheduling.
@@ -155,7 +219,7 @@ int main() {
     monitor_service::poll();
     assert(busy && callback);
     battery::Result failed;
-    failed.error = "response_timeout_or_disconnect";
+    failed.error = battery::Error::diagnostic("response_timeout_or_disconnect");
     now = 6000;
     busy = false;
     callback(failed, callback_context);
@@ -204,11 +268,12 @@ int main() {
     cJSON_Delete(snapshot);
     char capacity_command[80];
     std::snprintf(capacity_command, sizeof(capacity_command), "monitor capacity %s 50", battery_id);
-    assert(monitor_service::command(capacity_command));
+    expect_serial(capacity_command, "monitor_capacity saved\n");
     assert(monitor_service::store.nominal_ah[1] == 50);
     writable = false;
     std::snprintf(capacity_command, sizeof(capacity_command), "monitor capacity %s 75", battery_id);
-    assert(monitor_service::command(capacity_command) && monitor_service::store.nominal_ah[1] == 50);
+    expect_serial(capacity_command, "error capacity_storage_failed\n");
+    assert(monitor_service::store.nominal_ah[1] == 50);
     writable = true;
     const unsigned saved_writes = writes;
     assert(monitor_service::initialize() && !monitor_service::store.cache[1].valid && writes == saved_writes);

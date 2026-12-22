@@ -87,13 +87,17 @@ bool is_faulted() {
 const char *last_cleanup_failure() {
     return cleanup_error;
 }
-const char *scan(battery::Completion cb, void *ctx) {
+Admission admission = Admission::Accepted;
+Admission scan(battery::Completion cb, void *ctx) {
+    assert(!locked);
+    if (admission != Admission::Accepted)
+        return admission;
     callback = cb;
     callback_context = ctx;
     busy = true;
-    return "ble accepted";
+    return Admission::Accepted;
 }
-const char *read_address(const battery::Discovery &, battery::Completion cb, void *ctx) {
+Admission read_address(const battery::Discovery &, battery::Completion cb, void *ctx) {
     return scan(cb, ctx);
 }
 } // namespace battery_ble

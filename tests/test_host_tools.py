@@ -1,10 +1,12 @@
 """Host tests for artifact path validation and fragmented/noisy serial replies."""
 
+from contextlib import nullcontext
 import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -165,6 +167,54 @@ class SerialTests(unittest.TestCase):
         serial = FakeSerial([b'error ble_busy\n'])
         with self.assertRaisesRegex(RuntimeError, "ble_busy"):
             device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble scan", 1)
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_capture_repeats_after_connect_failure_but_stops_on_cleanup_failure(self, _token):
+        serial = FakeSerial(
+            [
+                b"pong sync-testtoken\n",
+                b"ble accepted\npong ble-live-testtoken\n",
+                b'ble_result {"operation":"read","status":"error","error":"connect_failed"}\n',
+                b"ble accepted\npong ble-live-testtoken\n",
+                b'ble_result {"operation":"read","status":"error",'
+                b'"error":"disconnect_cleanup_failed_reboot_required"}\n',
+                b"error unexpected_third_read\n",
+            ]
+        )
+        args = SimpleNamespace(port="fake", command="ble-read", index=1, repeat=3)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            device, "open_serial", return_value=nullcontext(serial)
+        ):
+            path = Path(directory) / "capture.json"
+            self.assertFalse(device.ble_capture(args, MemoryTranscript(), path))
+            attempts = json.loads(path.read_text())["attempts"]
+        self.assertEqual(serial.written.count(b"ble read 1\n"), 2)
+        self.assertEqual(
+            [attempt["result"]["error"] for attempt in attempts],
+            ["connect_failed", "disconnect_cleanup_failed_reboot_required"],
+        )
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_capture_keeps_finished_read_if_next_submission_is_rejected(self, _token):
+        serial = FakeSerial(
+            [
+                b"pong sync-testtoken\n",
+                b"ble accepted\npong ble-live-testtoken\n",
+                b'battery_sample {"soc_pct":75}\nble_result {"operation":"read","status":"ok"}\n',
+                b"error ble_busy\n",
+            ]
+        )
+        args = SimpleNamespace(port="fake", command="ble-read", index=1, repeat=2)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            device, "open_serial", return_value=nullcontext(serial)
+        ):
+            path = Path(directory) / "capture.json"
+            with self.assertRaisesRegex(RuntimeError, "ble_busy"):
+                device.ble_capture(args, MemoryTranscript(), path)
+            attempts = json.loads(path.read_text())["attempts"]
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["samples"], [{"soc_pct": 75}])
+        self.assertEqual(attempts[0]["result"]["status"], "ok")
 
 
 if __name__ == "__main__":

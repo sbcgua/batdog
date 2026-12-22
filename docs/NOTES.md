@@ -654,3 +654,11 @@ The first hosted Windows job failed one of 84 Python tests before reaching the s
 The [revised workflow](DEVELOPMENT.md#continuous-integration) passed actionlint. In a clean temporary Linux copy with Python 3.14.11 and Node.js 24.21.0, formatting, lint, the simulator and clang-tidy passed. Python passed 80 tests and skipped four Windows-specific cases. On Windows, all 26 compatibility tests passed with third-party Python packages disabled. The full local host checks also passed with all 84 Python tests and the simulator.
 
 GitHub Actions run `51108704926` on `4486169` passed all three jobs. Linux ran the host checks, simulator and static analysis, plus the native suites and T8 build. Windows ran the compatibility checks. No device was involved.
+
+## 2026-12-22 - Phase 3.3 typed internal results
+
+The [local checks](DEVELOPMENT.md#local-development-checks) passed before and after the [result handling changes](ARCHITECTURE.md#where-errors-are-handled). Python coverage increased from 84 to 86 tests. Formatting, lint, the Node simulator, headless Edge, all ten native suites and the ESP-IDF 5.5.6 T8 build passed. The portable monitor core and decoder also passed clang-tidy in a disposable Linux container.
+
+The fixtures checked busy deferral and attempt counts, retry timing and history, cleanup overriding connection failure, failed registry and settings writes, serial output and all 24 [dashboard error identifiers](API.md#failures-and-recovery). The simulated 72-hour run completed 4,320 polls and 11,170 attempts. The full state fixture stayed at 21,504 peak tracked bytes with a largest allocation of 1,024 bytes.
+
+The local 0.6.5 image grew from 1,317,184 bytes at `bb4aa31` to 1,317,696 bytes (+512), leaving 33% of the slot free. The client validated the local image with digest `3cd38f882894f88a4a09035a0224d1c97c7479ef6b81ad423587adaf7f45bee6`. All four embedded dashboard assets matched the checkout. No hosted CI run, upload, flash, device restart or hardware test was performed for this increment.

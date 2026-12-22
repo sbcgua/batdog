@@ -1,6 +1,7 @@
 #pragma once
 #include "battery_types.hpp"
 #include "battery_analytics.hpp"
+#include "monitor_error.hpp"
 
 // SDK-independent policy/store; the adapter serializes access with one mutex.
 namespace monitor {
@@ -62,11 +63,11 @@ class Store {
     uint32_t scan_generation = 0;
     unsigned interval_minutes = 5;
     void initialize(const Config &value, Save save, void *context);
-    const char *scan(uint32_t &id);
-    const char *add(uint32_t scan_id, const Entry &entry, uint32_t &id);
-    const char *refresh(size_t index, uint64_t now, bool only_stale, uint32_t &id);
-    const char *rename(size_t index, const char *alias, const char *suffix);
-    const char *remove(size_t index);
+    Error scan(uint32_t &id);
+    Error add(uint32_t scan_id, const Entry &entry, uint32_t &id);
+    Error refresh(size_t index, uint64_t now, bool only_stale, uint32_t &id);
+    Error rename(size_t index, const char *alias, const char *suffix);
+    Error remove(size_t index);
     int find(const battery::Address &address) const;
     int find_id(const char *id) const;
     Job *next(uint64_t now);

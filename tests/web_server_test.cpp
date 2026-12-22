@@ -14,12 +14,12 @@ void snapshot(JsonResponse &json, bool) {
 bool detail(const char *, JsonResponse &) {
     return false;
 }
-const char *action(const char *, const cJSON *, JsonResponse &response) {
+monitor::Error action(const char *, const cJSON *, JsonResponse &response) {
     ++actions;
     response.object();
     response.number("operation", 1);
     response.end_object();
-    return nullptr;
+    return monitor::Error::None;
 }
 } // namespace monitor_service
 esp_err_t post(Request &value, size_t declared = 0) {
@@ -63,15 +63,18 @@ void test_restart() {
     cJSON_InitHooks(&hooks);
     restart(no_memory, "503");
     cJSON_InitHooks(nullptr);
+    assert(no_memory.response == R"({"error":"out_of_memory"})");
     assert(ota_service::restart_requests == 0);
-    ota_service::restart_error = "ble_busy";
-    Request busy = valid;
-    restart(busy, "409");
-    assert(busy.response == R"({"error":"ble_busy"})");
+    for (const char *reason : {"ble_busy", "boot_unconfirmed", "restart_pending"}) {
+        ota_service::restart_error = reason;
+        Request conflict = valid;
+        restart(conflict, "409");
+        assert(conflict.response == std::string(R"({"error":")") + reason + R"("})");
+    }
     ota_service::restart_error = nullptr;
     restart(valid, "202");
     assert(valid.response == R"({"rebooting":true})");
-    assert(ota_service::restart_requests == 2 && actions == 0);
+    assert(ota_service::restart_requests == 4 && actions == 0);
 }
 int main() {
     assert(web_server::initialize());
@@ -91,6 +94,7 @@ int main() {
     oversized.body.assign(513, 'x');
     assert(post(oversized) == ESP_OK);
     assert_status(oversized, "413");
+    assert(oversized.response == R"({"error":"body_too_large"})");
     assert(oversized.consumed == 513 && actions == 0);
     assert(!oversized.response_headers.count("Connection")); // Normal cleanup, not forced TCP close.
     Request boundary;
@@ -104,18 +108,26 @@ int main() {
     missing.headers.erase("X-Batdog-Request");
     assert(post(missing) == ESP_OK);
     assert_status(missing, "403");
+    assert(missing.response == R"({"error":"same_origin_request_required"})");
     assert(missing.consumed == 513);
     Request wrong;
     wrong.body.assign(513, 'x');
     wrong.headers["Content-Type"] = "text/plain";
     assert(post(wrong) == ESP_OK);
     assert_status(wrong, "415");
+    assert(wrong.response == R"({"error":"json_required"})");
     assert(wrong.consumed == 513);
     Request malformed;
     malformed.body = "{} trailing";
     assert(post(malformed) == ESP_OK);
     assert_status(malformed, "400");
+    assert(malformed.response == R"({"error":"invalid_json"})");
     assert(malformed.consumed == malformed.body.size());
+    Request nul;
+    nul.body = R"({"name":"\u0000"})";
+    assert(post(nul) == ESP_OK);
+    assert_status(nul, "400");
+    assert(nul.response == R"({"error":"invalid_json_string"})");
     Request unknown;
     unknown.body.assign(513, 'x');
     httpd_req_t get{"/api/unknown", unknown.body.size(), &unknown};
@@ -131,6 +143,7 @@ int main() {
     incomplete.body = "{\"a\":1}";
     assert(post(incomplete, 50) == ESP_FAIL);
     assert_status(incomplete, "400");
+    assert(incomplete.response == R"({"error":"incomplete_body"})");
     Request slow;
     slow.body.assign(513, 'x');
     slow.receive_time_us = 1100000;

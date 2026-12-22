@@ -44,8 +44,8 @@ void fleet(unsigned size) {
     store.initialize({}, persist, &disk);
     store.set_interval(0); // Preserve explicit coverage of legacy freshness requests.
     uint32_t scan_id, duplicate;
-    assert(!store.scan(scan_id));
-    assert(!store.scan(duplicate) && duplicate == scan_id);
+    assert(store.scan(scan_id) == monitor::Error::None);
+    assert(store.scan(duplicate) == monitor::Error::None && duplicate == scan_id);
     auto *job = store.next(0);
     assert(job && job->id == scan_id && !store.next(0));
     const auto discovered = scan_result(size);
@@ -55,9 +55,9 @@ void fleet(unsigned size) {
         entry.address = discovered.devices[i].address;
         std::snprintf(entry.alias, sizeof(entry.alias), "Battery %u", i);
         uint32_t id;
-        assert(!store.add(scan_id, entry, id));
+        assert(store.add(scan_id, entry, id) == monitor::Error::None);
         assert(store.config.count == i); // Not registered before protocol verification.
-        assert(!store.add(scan_id, entry, duplicate) && duplicate == id);
+        assert(store.add(scan_id, entry, duplicate) == monitor::Error::None && duplicate == id);
         job = store.next(20);
         assert(job && job->id == id);
         store.complete(id, reading(), 1000);
@@ -69,9 +69,9 @@ void fleet(unsigned size) {
     assert(rebooted.config.count == size && !rebooted.cache[0].valid);
     for (unsigned i = 0; i < size; ++i) {
         uint32_t id;
-        assert(!store.refresh(i, 1001, true, id) && id == 0);
-        assert(!store.refresh(i, 60000, true, id) && id);
-        assert(!store.refresh(i, 60000, false, duplicate) && duplicate == id);
+        assert(store.refresh(i, 1001, true, id) == monitor::Error::None && id == 0);
+        assert(store.refresh(i, 60000, true, id) == monitor::Error::None && id);
+        assert(store.refresh(i, 60000, false, duplicate) == monitor::Error::None && duplicate == id);
     }
     for (unsigned i = 0; i < size; ++i) {
         job = store.next(60000);
@@ -80,7 +80,7 @@ void fleet(unsigned size) {
         assert(!store.next(60000));
         auto result = reading(80);
         if (i % 3 == 0) {
-            result.error = "response_timeout_or_disconnect";
+            result.error = battery::Error::diagnostic("response_timeout_or_disconnect");
             result.has_sample = false;
         }
         store.complete(id, result, 61000 + i);
@@ -91,12 +91,13 @@ void fleet(unsigned size) {
     assert(!store.next(99999));
     const unsigned before = disk.writes;
     disk.writable = false;
-    assert(store.rename(0, "Changed", "ABC"));
+    assert(store.rename(0, "Changed", "ABC") == monitor::Error::StorageFailed);
     assert(std::strcmp(store.config.entries[0].alias, "Battery 0") == 0);
-    assert(store.remove(0) && store.config.count == size && disk.writes == before);
+    assert(store.remove(0) == monitor::Error::StorageFailed && store.config.count == size &&
+           disk.writes == before);
     disk.writable = true;
-    assert(!store.rename(0, "Changed", "ABC"));
-    assert(!store.remove(0) && store.config.count == size - 1);
+    assert(store.rename(0, "Changed", "ABC") == monitor::Error::None);
+    assert(store.remove(0) == monitor::Error::None && store.config.count == size - 1);
     assert(store.cache[0].sample.soc_pct == 80); // Cache follows shifted identity.
 }
 void periodic() {
@@ -118,20 +119,20 @@ void periodic() {
     auto *job = store.next(5000);
     assert(job && job->scheduled);
     uint32_t first = job->id, manual = 0;
-    assert(!store.refresh(0, 5001, false, manual) && manual == first);
+    assert(store.refresh(0, 5001, false, manual) == monitor::Error::None && manual == first);
     assert(!job->scheduled); // Manual requests share the read but survive Off.
     battery::Result failed;
-    failed.error = "response_timeout_or_disconnect";
+    failed.error = battery::Error::diagnostic("response_timeout_or_disconnect");
     store.complete(first, failed, 6000);
     for (unsigned i = 1; i < 10; ++i) {
         job = store.next(7000 + i);
         assert(job && job->scheduled);
         store.complete(job->id, reading(), 8000 + i);
     }
-    assert(!store.cache[0].valid && !std::strcmp(store.cache[0].error, failed.error));
+    assert(!store.cache[0].valid && !std::strcmp(store.cache[0].error, "response_timeout_or_disconnect"));
     store.schedule(305999);
     assert(!store.next(305999));
-    assert(!store.refresh(0, 10000, true, manual) &&
+    assert(store.refresh(0, 10000, true, manual) == monitor::Error::None &&
            !manual); // Error does not cause tab-driven retry storms.
     store.schedule(306000);
     job = store.next(306000);
@@ -143,7 +144,7 @@ void periodic() {
     job = store.next(400000);
     assert(job);
     uint32_t keep = 0;
-    assert(!store.refresh(2, 400000, false, keep));
+    assert(store.refresh(2, 400000, false, keep) == monitor::Error::None);
     assert(store.set_interval(0));
     assert(store.next_check_ms(0) == 0);
     unsigned cancelled = 0;
@@ -183,7 +184,7 @@ void refresh_retries() {
     const auto &cache = store.cache[0];
     const auto &analytics = store.analytics[0];
     battery::Result failed;
-    failed.error = "connect_failed";
+    failed.error = battery::Error::connect_failed();
     failed.duration_ms = 500;
 
     // The first scheduled check stays unreported throughout backoff.
@@ -192,17 +193,18 @@ void refresh_retries() {
     assert(job && job->scheduled);
     store.complete(job->id, failed, 5500);
     assert(job->state == monitor::State::Queued && store.pending(address));
-    assert(job->attempts == 1 && !*job->error && !std::strcmp(job->retry_error, failed.error));
+    assert(job->attempts == 1 && !*job->error && !std::strcmp(job->retry_error, "connect_failed"));
     assert(!cache.attempted_ms && !*cache.error && !analytics.failures);
     assert(!store.next(6499) && store.next(6500) == job);
     store.complete(job->id, reading(75), 8000);
     assert(job->state == monitor::State::Done && job->attempts == 2 && job->duration_ms == 2000);
+    assert(!*job->error && !std::strcmp(job->retry_error, "connect_failed"));
     assert(!store.pending(address) && cache.valid && cache.attempted_ms == 8000 && !*cache.error);
     assert(store.next_check_ms(0) == 308000 && !analytics.failures);
 
     // A manual refresh must keep the previous good result until both attempts fail.
     uint32_t id;
-    assert(!store.refresh(0, 9000, false, id));
+    assert(store.refresh(0, 9000, false, id) == monitor::Error::None);
     job = store.next(9000);
     assert(job && job->id == id);
     store.complete(id, failed, 9500);
@@ -211,7 +213,7 @@ void refresh_retries() {
     assert(store.next(10500) == job);
     store.complete(id, failed, 11000);
     assert(job->state == monitor::State::Error && !store.pending(address));
-    assert(cache.attempted_ms == 11000 && !std::strcmp(cache.error, failed.error));
+    assert(cache.attempted_ms == 11000 && !std::strcmp(cache.error, "connect_failed"));
     assert(cache.valid && cache.sampled_ms == 8000 && cache.sample.soc_pct == 75);
     assert(analytics.failures == 1 && store.next_check_ms(0) == 311000);
 
@@ -222,6 +224,15 @@ void refresh_retries() {
     store.complete(job->id, failed, 311500);
     assert(store.set_interval(0) && job->state == monitor::State::Cancelled);
     assert(!store.pending(address) && cache.attempted_ms == 11000 && analytics.failures == 1);
+
+    // An identical diagnostic from a different stage must not trigger a retry.
+    assert(store.refresh(0, 312000, false, id) == monitor::Error::None);
+    job = store.next(312000);
+    assert(job && job->id == id);
+    failed.error = battery::Error::diagnostic("connect_failed");
+    store.complete(id, failed, 312500);
+    assert(job->state == monitor::State::Error && job->attempts == 1 && !*job->retry_error);
+    assert(!std::strcmp(job->error, "connect_failed") && !store.pending(address));
 }
 int main() {
     fleet(5);
@@ -244,7 +255,7 @@ int main() {
     monitor::Store store;
     store.initialize({}, persist, &disk);
     uint32_t id;
-    assert(!store.scan(id));
+    assert(store.scan(id) == monitor::Error::None);
     store.next(0);
     store.complete(id, scan_result(11), 1);
     const uint32_t generation = id;
@@ -252,17 +263,17 @@ int main() {
         monitor::Entry entry;
         entry.address = store.discovered[i].address;
         std::strcpy(entry.alias, "Fixture");
-        assert(!store.add(generation, entry, id));
+        assert(store.add(generation, entry, id) == monitor::Error::None);
     }
     monitor::Entry extra;
     extra.address = store.discovered[10].address;
     std::strcpy(extra.alias, "Extra");
-    assert(std::strcmp(store.add(generation, extra, id), "registry_full") == 0);
+    assert(store.add(generation, extra, id) == monitor::Error::RegistryFull);
     auto *job = store.next(10);
     assert(job);
     const uint32_t retry_id = job->id;
     battery::Result failed;
-    failed.error = "connect_failed";
+    failed.error = battery::Error::connect_failed();
     store.complete(retry_id, failed, 20);
     job = store.next(20);
     assert(job && job->id != retry_id); // Others proceed during retry backoff.
@@ -274,6 +285,12 @@ int main() {
         if (item.id == retry_id)
             assert(item.state == monitor::State::Error);
     assert(store.config.count == 1); // Failed registration was not persisted.
+    disk.writable = false;
+    job = store.next(1200);
+    assert(job && job->kind == monitor::Kind::Register);
+    store.complete(job->id, reading(), 1300);
+    assert(job->state == monitor::State::Error && !std::strcmp(job->error, "storage_failed"));
+    assert(store.config.count == 1 && disk.config.count == 1 && disk.writes == 1);
     monitor::Config corrupt = disk.config;
     corrupt.version = 99;
     assert(!monitor::valid_config(corrupt));

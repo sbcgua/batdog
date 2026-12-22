@@ -21,6 +21,7 @@
 #endif
 
 namespace monitor_service {
+using monitor::Error;
 namespace {
 monitor::Store store;
 SemaphoreHandle_t mutex = nullptr;
@@ -84,15 +85,15 @@ void load_capacity(size_t index) {
     ESP_LOGE(kTag, "Saved nominal capacity unavailable for battery %u; time to full disabled",
              unsigned(index));
 }
-const char *set_capacity(size_t index, double ah) {
+Error set_capacity(size_t index, double ah) {
     if (!std::isfinite(ah) || ah < 1 || ah > 1000)
-        return "invalid_capacity";
+        return Error::InvalidCapacity;
     const uint32_t mah = uint32_t(std::lround(ah * 1000));
     if (store.nominal_ah[index] == mah / 1000.0)
-        return nullptr;
+        return Error::None;
     nvs_handle_t handle;
     if (nvs_open("batdog_capacity", NVS_READWRITE, &handle) != ESP_OK)
-        return "capacity_storage_failed";
+        return Error::CapacityStorageFailed;
     char key[16];
     capacity_key(index, key);
     auto error = nvs_set_u32(handle, key, mah);
@@ -100,29 +101,29 @@ const char *set_capacity(size_t index, double ah) {
         error = nvs_commit(handle);
     nvs_close(handle);
     if (error != ESP_OK)
-        return "capacity_storage_failed";
+        return Error::CapacityStorageFailed;
     store.nominal_ah[index] = mah / 1000.0;
-    return nullptr;
+    return Error::None;
 }
-const char *set_interval(unsigned minutes) {
+Error set_interval(unsigned minutes) {
     if (minutes > 60)
-        return "invalid_interval";
+        return Error::InvalidInterval;
     if (!interval_error && minutes == store.interval_minutes)
-        return nullptr;
+        return Error::None;
     nvs_handle_t handle;
     esp_err_t error = nvs_open("batdog_registry", NVS_READWRITE, &handle);
     if (error != ESP_OK)
-        return "settings_storage_failed";
+        return Error::SettingsStorageFailed;
     error = nvs_set_u32(handle, "interval_min", minutes);
     if (error == ESP_OK)
         error = nvs_commit(handle);
     nvs_close(handle);
     if (error != ESP_OK)
-        return "settings_storage_failed";
+        return Error::SettingsStorageFailed;
     interval_error = false;
     store.set_interval(minutes);
     ESP_LOGI(kTag, "Monitoring interval saved: %u minutes (0=off)", minutes);
-    return nullptr;
+    return Error::None;
 }
 void completion(const battery::Result &result, void *context) {
     const uint32_t id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(context));
@@ -136,7 +137,7 @@ void completion(const battery::Result &result, void *context) {
                 load_capacity(index);
         }
     ESP_LOGI(kTag, "Operation %" PRIu32 " result=%s duration_ms=%" PRIu32, id,
-             result.error ? result.error : "ok", result.duration_ms);
+             result.error ? result.error.text() : "ok", result.duration_ms);
 }
 void add_identity(JsonResponse &json, const monitor::Entry &entry) {
     char id[18], address[18];
@@ -363,16 +364,16 @@ void poll() {
     device.address = operation.entry.address;
     std::memcpy(device.name, operation.entry.advertised_name, sizeof(device.name));
     void *context = reinterpret_cast<void *>(static_cast<uintptr_t>(operation.id));
-    const char *accepted = operation.kind == monitor::Kind::Scan
+    const auto admission = operation.kind == monitor::Kind::Scan
                                ? battery_ble::scan(completion, context)
                                : battery_ble::read_address(device, completion, context);
-    if (std::strcmp(accepted, "ble accepted") != 0) {
+    if (admission != battery_ble::Admission::Accepted) {
         Lock lock;
-        if (std::strcmp(accepted, "error ble_busy") == 0)
+        if (admission == battery_ble::Admission::Busy)
             store.defer(operation.id);
         else {
             battery::Result result;
-            result.error = accepted;
+            result.error = battery::Error::diagnostic(battery_ble::admission_text(admission));
             store.complete(operation.id, result, now_ms());
         }
     } else
@@ -464,22 +465,22 @@ bool detail(const char *id, JsonResponse &json) {
     json.end_object();
     return true;
 }
-const char *action(const char *path, const cJSON *body, JsonResponse &response) {
+Error action(const char *path, const cJSON *body, JsonResponse &response) {
     if (!mutex || storage_error)
-        return "registry_unavailable";
+        return Error::RegistryUnavailable;
     Lock lock;
     uint32_t job_id = 0;
-    const char *error = nullptr;
+    Error error = Error::None;
     // Acknowledgements fit in the first block. Reserve it before changing state.
     response.object();
     if (!response.first())
-        return "out_of_memory";
+        return Error::OutOfMemory;
     bool multiple = false;
     if (std::strcmp(path, "/api/settings") == 0) {
         const auto *interval = cJSON_GetObjectItemCaseSensitive(body, "interval_minutes");
         if (!cJSON_IsNumber(interval) || interval->valuedouble < 0 || interval->valuedouble > 60 ||
             interval->valuedouble != interval->valueint)
-            error = "invalid_interval";
+            error = Error::InvalidInterval;
         else
             error = set_interval(unsigned(interval->valueint));
     } else if (std::strcmp(path, "/api/scan") == 0)
@@ -495,14 +496,14 @@ const char *action(const char *path, const cJSON *body, JsonResponse &response) 
             generation->valuedouble != static_cast<uint32_t>(generation->valuedouble) ||
             !label(body, "name", entry.alias, sizeof(entry.alias)) ||
             !label(body, "app_suffix", entry.app_suffix, sizeof(entry.app_suffix), true))
-            error = "invalid_registration";
+            error = Error::InvalidRegistration;
         else
             error = store.add(static_cast<uint32_t>(generation->valuedouble), entry, job_id);
     } else if (std::strcmp(path, "/api/refresh") == 0) {
         const bool only_stale = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "only_stale"));
         multiple = true;
         response.array("operations");
-        for (size_t i = 0; i < store.config.count && !error; ++i) {
+        for (size_t i = 0; i < store.config.count && error == Error::None; ++i) {
             uint32_t id = 0;
             error = store.refresh(i, now_ms(), only_stale, id);
             if (id)
@@ -514,11 +515,11 @@ const char *action(const char *path, const cJSON *body, JsonResponse &response) 
         const char *slash = std::strchr(tail, '/');
         char id[18]{};
         if (!slash || slash - tail >= static_cast<int>(sizeof(id)))
-            return "not_found";
+            return Error::NotFound;
         std::memcpy(id, tail, slash - tail);
         const int index = store.find_id(id);
         if (index < 0)
-            return "not_found";
+            return Error::NotFound;
         if (std::strcmp(slash, "/refresh") == 0)
             error = store.refresh(index, now_ms(), false, job_id);
         else if (std::strcmp(slash, "/remove") == 0)
@@ -527,16 +528,16 @@ const char *action(const char *path, const cJSON *body, JsonResponse &response) 
             char name[49], suffix[17];
             if (!label(body, "name", name, sizeof(name)) ||
                 !label(body, "app_suffix", suffix, sizeof(suffix), true))
-                error = "invalid_name";
+                error = Error::InvalidName;
             else
                 error = store.rename(index, name, suffix);
         } else
-            error = "not_found";
+            error = Error::NotFound;
     } else
-        error = "not_found";
-    if (!error && job_id)
+        error = Error::NotFound;
+    if (error == Error::None && job_id)
         response.number("operation", job_id);
-    if (!error && !job_id && !multiple)
+    if (error == Error::None && !job_id && !multiple)
         response.boolean("saved", true);
     response.end_object();
     return error;
@@ -593,11 +594,11 @@ bool command(const char *line) {
             const double ah = std::strtod(space + 1, &end);
             Lock lock;
             const int index = store.find_id(id);
-            const char *error = index < 0                  ? "not_found"
-                                : end == space + 1 || *end ? "invalid_capacity"
-                                                           : set_capacity(size_t(index), ah);
-            if (error)
-                std::printf("error %s\n", error);
+            const auto error = index < 0                  ? Error::NotFound
+                               : end == space + 1 || *end ? Error::InvalidCapacity
+                                                          : set_capacity(size_t(index), ah);
+            if (error != Error::None)
+                std::printf("error %s\n", error_name(error));
             else
                 std::puts("monitor_capacity saved");
         }
@@ -612,8 +613,8 @@ bool command(const char *line) {
             std::printf("error invalid_interval\n");
         else {
             Lock lock;
-            const char *error = set_interval(unsigned(minutes));
-            std::printf("monitor_settings %s\n", error ? error : "saved");
+            const auto error = set_interval(unsigned(minutes));
+            std::printf("monitor_settings %s\n", error == Error::None ? "saved" : error_name(error));
         }
     } else
         return false;

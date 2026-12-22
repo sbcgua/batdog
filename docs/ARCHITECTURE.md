@@ -50,6 +50,24 @@ attempt. A scheduled batch finishes before another starts. Turning checks off
 cancels queued automatic jobs. Running jobs and queued jobs shared with an
 explicit manual refresh survive.
 
+## Where errors are handled
+
+An HTTP acknowledgement, admission to the BLE worker and operation completion
+are separate decisions. Each has its own result.
+
+- The store and service return [`monitor::Error`](../main/monitor_error.hpp)
+  for synchronous actions. The HTTP handler maps the code to a status and
+  uses `error_name()` for the public identifier. A failed rename or removal
+  returns HTTP 503. A failed registry save after an accepted registration
+  appears later in the operation's `error` field.
+- [`battery_ble::Admission`](../main/battery_ble.hpp) records whether the
+  worker accepted a submission. Only `Busy` defers it. Other rejections
+  finish the job with the same text USB receives, including the `error ` prefix.
+- The worker reports [`battery::Error`](../main/battery_types.hpp) with a
+  completion code and diagnostic text. The store retries only the first
+  `ConnectFailed`. Failed disconnect cleanup replaces both the code and
+  the diagnostic, so that attempt ends without a retry.
+
 ## Ownership and synchronization
 
 | Execution context | Responsibility and boundary |

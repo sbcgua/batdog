@@ -633,7 +633,7 @@ const char *request_status() {
     return (flags & kFrame) ? nullptr : "response_timeout_or_disconnect";
 }
 
-const char *query(const Device &device, redodo::Sample &sample, bool diagnostics) {
+battery::Error query(const Device &device, redodo::Sample &sample, bool diagnostics) {
     service_start = service_end = rx_handle = rx_end = tx_handle = cccd_handle = 0;
     rx_properties = tx_properties = 0;
     begin_stage();
@@ -643,32 +643,32 @@ const char *query(const Device &device, redodo::Sample &sample, bool diagnostics
     auto starting = ConnectState::Starting;
     connect_state.compare_exchange_strong(starting, rc == 0 ? ConnectState::Waiting : ConnectState::Idle);
     if (!stage_result(rc, "connect", 12000))
-        return "connect_failed";
+        return battery::Error::connect_failed();
     begin_stage();
     rc = ble_gattc_disc_all_svcs(connection.load(), services_cb, cookie());
     if (!stage_result(rc, "services"))
-        return "service_discovery_failed";
+        return battery::Error::diagnostic("service_discovery_failed");
     if (!service_start)
-        return "ffe0_service_missing";
+        return battery::Error::diagnostic("ffe0_service_missing");
     begin_stage();
     rc = ble_gattc_disc_all_chrs(connection.load(), service_start, service_end, characteristics_cb, cookie());
     if (!stage_result(rc, "characteristics"))
-        return "characteristic_discovery_failed";
+        return battery::Error::diagnostic("characteristic_discovery_failed");
     if (!rx_handle || !tx_handle || !(rx_properties & BLE_GATT_CHR_PROP_NOTIFY) ||
         !(tx_properties & (BLE_GATT_CHR_PROP_WRITE | BLE_GATT_CHR_PROP_WRITE_NO_RSP)))
-        return "required_characteristics_missing";
+        return battery::Error::diagnostic("required_characteristics_missing");
     begin_stage();
     rc = ble_gattc_disc_all_dscs(connection.load(), rx_handle, rx_end, descriptors_cb, cookie());
     if (!stage_result(rc, "descriptors"))
-        return "descriptor_discovery_failed";
+        return battery::Error::diagnostic("descriptor_discovery_failed");
     if (!cccd_handle)
-        return "rx_cccd_missing";
+        return battery::Error::diagnostic("rx_cccd_missing");
     const uint8_t subscribe[2] = {1, 0};
     begin_stage();
     rc = ble_gattc_write_flat(connection.load(), cccd_handle, subscribe, sizeof(subscribe), write_cb,
                               cookie());
     if (!stage_result(rc, "subscribe"))
-        return "notification_subscribe_failed";
+        return battery::Error::diagnostic("notification_subscribe_failed");
 
     if (diagnostics) {
         ESP_LOGI(kTag, "Status request: RX=%u TX=%u CCCD=%u MTU=%u", rx_handle, tx_handle, cccd_handle,
@@ -700,7 +700,7 @@ const char *query(const Device &device, redodo::Sample &sample, bool diagnostics
         if (!error)
             print_sample(address, sample);
     }
-    return error;
+    return battery::Error::diagnostic(error);
 }
 
 void worker(void *) {
@@ -719,11 +719,11 @@ void worker(void *) {
             generation.fetch_add(1);
             xEventGroupClearBits(events, kDone | kDisconnected | kFrame);
         }
-        const char *error = nullptr;
+        auto &error = completion.error;
         if (!(xEventGroupWaitBits(events, kSynced, pdFALSE, pdTRUE, pdMS_TO_TICKS(5000)) & kSynced)) {
-            error = "ble_not_synced";
+            error = battery::Error::diagnostic("ble_not_synced");
         } else if (operation.kind == Kind::Scan) {
-            error = run_scan(!operation.callback);
+            error = battery::Error::diagnostic(run_scan(!operation.callback));
             if (!error) {
                 serial_scan_valid = !operation.callback;
                 completion.device_count = device_count;
@@ -749,17 +749,16 @@ void worker(void *) {
             error = query(target, completion.sample, false);
             completion.has_sample = !error;
         } else if (!serial_scan_valid || operation.index == 0 || operation.index > device_count) {
-            error = "scan_index_not_found";
+            error = battery::Error::diagnostic("scan_index_not_found");
         } else if (!devices[operation.index - 1].candidate || !devices[operation.index - 1].connectable) {
-            error = "not_a_connectable_battery_candidate";
+            error = battery::Error::diagnostic("not_a_connectable_battery_candidate");
         } else {
             error = query(devices[operation.index - 1], completion.sample, true);
             completion.has_sample = !error;
         }
         if (!disconnect()) {
-            error = "disconnect_cleanup_failed_reboot_required";
+            error = battery::Error::diagnostic("disconnect_cleanup_failed_reboot_required");
         }
-        completion.error = error;
         completion.duration_ms = (esp_timer_get_time() - started) / 1000;
         if (!operation.callback) {
             // Operation names and error codes are firmware constants. Report
@@ -768,7 +767,7 @@ void worker(void *) {
                         "\"index\":%u,\"devices\":%u,\"duration_ms\":%" PRIu32 "%s%s%s}\n",
                         completion.scan ? "scan" : "read", error ? "error" : "ok", operation.index,
                         unsigned(device_count), completion.duration_ms, error ? ",\"error\":\"" : "",
-                        error ? error : "", error ? "\"" : "");
+                        error ? error.text() : "", error ? "\"" : "");
             std::fflush(stdout);
         }
         busy = false;
@@ -778,20 +777,20 @@ void worker(void *) {
     }
 }
 
-const char *submit(Kind kind, unsigned index, battery::Completion callback = nullptr, void *context = nullptr,
-                   const battery::Discovery *device = nullptr) {
+Admission submit(Kind kind, unsigned index, battery::Completion callback = nullptr, void *context = nullptr,
+                 const battery::Discovery *device = nullptr) {
     if (!initialized.load())
-        return "error ble_unavailable";
+        return Admission::Unavailable;
     bool expected = false;
     if (!busy.compare_exchange_strong(expected, true))
-        return "error ble_busy";
+        return Admission::Busy;
     // No polling task or forced reset. A later request can resume only after
     // the previous procedure and any link have verifiably ended.
     if (faulted.load()) {
         if (!is_synced() || connect_pending() || ble_gap_conn_active() || ble_gap_disc_active() ||
             !link_gone()) {
             busy = false;
-            return "error ble_cleanup_fault_reboot_required";
+            return Admission::CleanupFault;
         }
         faulted = false;
         ESP_LOGI(kTag, "BLE cleanup confirmed; monitoring can resume");
@@ -803,9 +802,9 @@ const char *submit(Kind kind, unsigned index, battery::Completion callback = nul
         operation.device = *device;
     if (xQueueSend(operations, &operation, 0) != pdTRUE) {
         busy = false;
-        return "error ble_queue_full";
+        return Admission::QueueFull;
     }
-    return "ble accepted";
+    return Admission::Accepted;
 }
 } // namespace
 
@@ -839,16 +838,16 @@ bool initialize() {
     return true;
 }
 
-const char *scan() {
+Admission scan() {
     return submit(Kind::Scan, 0);
 }
-const char *read(unsigned index) {
+Admission read(unsigned index) {
     return submit(Kind::Read, index);
 }
-const char *scan(battery::Completion callback, void *context) {
+Admission scan(battery::Completion callback, void *context) {
     return submit(Kind::Scan, 0, callback, context);
 }
-const char *read_address(const battery::Discovery &device, battery::Completion callback, void *context) {
+Admission read_address(const battery::Discovery &device, battery::Completion callback, void *context) {
     return submit(Kind::AddressRead, 0, callback, context, &device);
 }
 bool is_busy() {

@@ -8,7 +8,11 @@ for dated evidence.
 **Checkpoint · 2026-12-22.** 3.1 passed [locally and on GitHub](docs/NOTES.md#hosted-windows-path-failure-and-ci-split).
 3.2 documented the [firmware architecture](docs/ARCHITECTURE.md),
 [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md).
-Next is [3.3, typed internal results](#33-typed-internal-results).
+3.3 introduced [typed results](docs/ARCHITECTURE.md#where-errors-are-handled)
+for BLE admission, retry decisions and monitor actions. The
+[local checks and T8 build](docs/NOTES.md#2026-12-22---phase-33-typed-internal-results)
+passed. Hosted CI and hardware checks remain unverified for these changes.
+Next is [3.4, monitor service](#34-monitor-service), starting with storage fixtures.
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

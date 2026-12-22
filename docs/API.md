@@ -112,6 +112,8 @@ The `analytics` object groups four more sets of fields.
 
 HTTP errors have the form `{"error":"invalid_interval"}`. These are separate from operation failures reported later in state.
 
+For example, a failed rename can return HTTP 503 with `storage_failed`. Registration verifies the battery before saving it, so the same storage error can appear in a later state poll after HTTP 202. A rejected BLE submission can include a literal `error ` prefix in the operation, as in `error ble_cleanup_fault_reboot_required`.
+
 | HTTP | Error identifiers |
 | --- | --- |
 | 400 | `incomplete_body`, `invalid_json_string`, `invalid_json`, `invalid_interval`, `invalid_registration`, `invalid_name`, `invalid_confirmation` |

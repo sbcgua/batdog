@@ -116,15 +116,52 @@ esp_err_t api_get(httpd_req_t *request) {
         return send_json(request, json);
     return reject(request, "not_found", "404 Not Found");
 }
-const char *restart(const cJSON *body, JsonResponse &response) {
-    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "confirm")) || body->child->next)
-        return "invalid_confirmation";
+// Consumes the parsed body and releases it before sending the reply.
+esp_err_t restart(httpd_req_t *request, cJSON *body) {
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "confirm")) || body->child->next) {
+        cJSON_Delete(body);
+        return error(request, "invalid_confirmation", "400 Bad Request");
+    }
+    JsonResponse response;
     response.object();
     response.boolean("rebooting", true);
     response.end_object();
-    if (!response.first())
-        return "out_of_memory";
-    return ota_service::request_restart();
+    // With no acknowledgement block, send_json emits the fixed 503 instead.
+    const char *reason = response.first() ? ota_service::request_restart() : nullptr;
+    cJSON_Delete(body);
+    if (reason) {
+        response.clear();
+        return error(request, reason, "409 Conflict");
+    }
+    return send_json(request, response, "202 Accepted");
+}
+const char *monitor_status(monitor::Error result) {
+    using monitor::Error;
+    switch (result) {
+        case Error::None:
+            return "202 Accepted";
+        case Error::InvalidInterval:
+        case Error::InvalidRegistration:
+        case Error::InvalidName:
+        case Error::InvalidCapacity:
+            return "400 Bad Request";
+        case Error::NotFound:
+            return "404 Not Found";
+        case Error::QueueFull:
+        case Error::RegistryFull:
+        case Error::AlreadyRegistered:
+        case Error::ScanExpired:
+        case Error::NotDiscovered:
+        case Error::BatteryBusy:
+            return "409 Conflict";
+        case Error::RegistryUnavailable:
+        case Error::StorageFailed:
+        case Error::SettingsStorageFailed:
+        case Error::CapacityStorageFailed:
+        case Error::OutOfMemory:
+            return "503 Service Unavailable";
+    }
+    return "500 Internal Server Error";
 }
 esp_err_t api_post(httpd_req_t *request) {
     // No CORS support. This custom header prevents cross-origin form submissions
@@ -152,23 +189,16 @@ esp_err_t api_post(httpd_req_t *request) {
         cJSON_Delete(body);
         return error(request, "invalid_json", "400 Bad Request");
     }
+    if (std::strcmp(request->uri, "/api/restart") == 0)
+        return restart(request, body);
     JsonResponse response;
-    const char *failure = std::strcmp(request->uri, "/api/restart") == 0
-                              ? restart(body, response)
-                              : monitor_service::action(request->uri, body, response);
+    const auto result = monitor_service::action(request->uri, body, response);
     cJSON_Delete(body);
-    if (failure) {
-        if (!std::strcmp(failure, "out_of_memory"))
-            return send_json(request, response);
-        response.clear();
-        const char *status = std::strcmp(failure, "not_found") == 0      ? "404 Not Found"
-                             : std::strncmp(failure, "invalid_", 8) == 0 ? "400 Bad Request"
-                             : (std::strstr(failure, "storage") || std::strstr(failure, "unavailable"))
-                                 ? "503 Service Unavailable"
-                                 : "409 Conflict";
-        return error(request, failure, status);
-    }
-    return send_json(request, response, "202 Accepted");
+    const char *status = monitor_status(result);
+    if (result == monitor::Error::None || result == monitor::Error::OutOfMemory)
+        return send_json(request, response, status);
+    response.clear();
+    return error(request, monitor::error_name(result), status);
 }
 bool route(const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *)) {
     httpd_uri_t definition{};

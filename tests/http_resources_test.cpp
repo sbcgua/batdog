@@ -96,7 +96,7 @@ void fill() {
     assert(nvs_set_blob(1, "config", &config, sizeof(config)) == ESP_OK);
     assert(monitor_service::initialize());
     uint32_t id;
-    assert(!store.scan(id));
+    assert(store.scan(id) == monitor::Error::None);
     battery::Result scan;
     scan.scan = true;
     scan.device_count = scan.devices.size();
@@ -115,11 +115,11 @@ void fill() {
     battery::Result failure;
     failure.duration_ms = 10000;
     for (int i = 0; i < 24; ++i) {
-        assert(!store.refresh(i % 10, now, false, id));
-        failure.error = "connect_failed";
+        assert(store.refresh(i % 10, now, false, id) == monitor::Error::None);
+        failure.error = battery::Error::connect_failed();
         run_next(failure);
         now += 1000;
-        failure.error = "response_timeout_or_disconnect";
+        failure.error = battery::Error::diagnostic("response_timeout_or_disconnect");
         run_next(failure);
     }
 }
@@ -190,6 +190,7 @@ void check_refresh() {
     // An empty POST allocates its body first, then reserves the acknowledgement.
     const auto failed = request_api("/api/refresh", HTTP_POST, 2);
     assert(failed.status == "503 Service Unavailable");
+    assert(failed.response == R"({"error":"out_of_memory"})");
     auto &store = monitor_service::store;
     for (const auto &entry : store.config.entries)
         assert(!store.pending(entry.address));
@@ -255,7 +256,7 @@ void mixed_checks() {
         result.sample.soc_pct = 65;
         if (index < 3 && second < 71 * hour) {
             result.has_sample = false;
-            result.error = "connect_failed";
+            result.error = battery::Error::connect_failed();
             if (running->attempts == 2)
                 ++failures;
         }
@@ -266,6 +267,63 @@ void mixed_checks() {
     for (const auto &sample : store.cache)
         assert(sample.valid && !*sample.error);
     std::printf("HTTP virtual 72h polls=%u attempts=%u terminal_failures=%u\n", polls, attempts, failures);
+}
+
+void check_post_errors() {
+    // Reload the persisted fixture without the virtual run's jobs or discovery results.
+    now = 1000; // Before the first automatic checks become due.
+    assert(monitor_service::initialize());
+    auto expect = [](const char *path, const char *body, const char *status, const char *error) {
+        Request request;
+        request.body = body;
+        httpd_req_t raw{path, request.body.size(), &request};
+        assert(get_handler(HTTP_POST)(&raw) == ESP_OK);
+        assert(request.status == status);
+        assert(request.response == std::string(R"({"error":")") + error + R"("})");
+    };
+    constexpr auto rename = "/api/batteries/020000000001-0/rename";
+    constexpr auto remove = "/api/batteries/020000000001-0/remove";
+    expect("/api/settings", R"({"interval_minutes":61})", "400 Bad Request", "invalid_interval");
+    expect("/api/register", "{}", "400 Bad Request", "invalid_registration");
+    expect(rename, R"({"name":""})", "400 Bad Request", "invalid_name");
+    expect("/api/batteries/missing/refresh", "{}", "404 Not Found", "not_found");
+    expect("/api/register",
+           R"({"address":"02:00:00:00:00:01","address_type":0,"scan_generation":1,"name":"Pack"})",
+           "409 Conflict", "already_registered");
+    constexpr auto extra =
+        R"({"address":"02:00:00:00:00:0B","address_type":0,"scan_generation":1,"name":"Pack"})";
+    expect("/api/register", extra, "409 Conflict", "scan_expired_scan_again");
+    assert(request_api("/api/scan", HTTP_POST, 0).response == R"({"operation":1})");
+    battery::Result scan;
+    scan.scan = true;
+    scan.device_count = 1;
+    scan.devices[0].address.bytes = {2, 0, 0, 0, 0, 11};
+    scan.devices[0].candidate = scan.devices[0].connectable = true;
+    run_next(scan);
+    expect("/api/register", extra, "409 Conflict", "registry_full");
+    expect("/api/register",
+           R"({"address":"02:00:00:00:00:0C","address_type":0,"scan_generation":1,"name":"Pack"})",
+           "409 Conflict", "not_a_discovered_battery");
+
+    writable = false;
+    expect(rename, R"({"name":"Pack"})", "503 Service Unavailable", "storage_failed");
+    expect(remove, "{}", "503 Service Unavailable", "storage_failed");
+    expect("/api/settings", R"({"interval_minutes":0})", "503 Service Unavailable",
+           "settings_storage_failed");
+    writable = true;
+    assert(request_api("/api/refresh", HTTP_POST, 0).status == "202 Accepted");
+    expect(remove, "{}", "409 Conflict", "battery_busy");
+
+    // Force exhaustion beyond what ordinary deduplication allows.
+    for (auto &job : monitor_service::store.jobs) {
+        job.kind = monitor::Kind::Refresh;
+        job.state = monitor::State::Queued;
+    }
+    expect("/api/scan", "{}", "409 Conflict", "queue_full");
+
+    disk["config"] = {1, 2, 3};
+    assert(!monitor_service::initialize());
+    expect("/api/scan", "{}", "503 Service Unavailable", "registry_unavailable");
 }
 } // namespace
 int main() {
@@ -285,5 +343,6 @@ int main() {
     assert(get("/api/batteries/missing").status == "404 Not Found");
     check_refresh();
     mixed_checks();
+    check_post_errors();
     std::puts("PASS HTTP resources: 10 batteries, 24 operations, 32 candidates, OOM and send recovery");
 }

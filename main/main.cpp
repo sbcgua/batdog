@@ -111,7 +111,7 @@ void command(const char *line) {
         vTaskDelay(pdMS_TO_TICKS(100));
         esp_restart();
     } else if (std::strcmp(line, "ble scan") == 0) {
-        reply(battery_ble::scan());
+        reply(battery_ble::admission_text(battery_ble::scan()));
     } else if (std::strcmp(line, "ble status") == 0) {
         battery_ble::status();
     } else if (std::strncmp(line, "ble read ", 9) == 0) {
@@ -120,7 +120,7 @@ void command(const char *line) {
         if (end == line + 9 || *end != '\0' || index == 0 || index > 32) {
             reply("error invalid_scan_index");
         } else {
-            reply(battery_ble::read(static_cast<unsigned>(index)));
+            reply(battery_ble::admission_text(battery_ble::read(static_cast<unsigned>(index))));
         }
     } else if (std::strcmp(line, "help") == 0) {
         reply(

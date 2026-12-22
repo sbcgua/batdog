@@ -19,9 +19,26 @@ struct Discovery {
     bool connectable = false;
     uint16_t manufacturer = 0;
 };
+// Only a connection failure is eligible for a monitor retry. Keep the code
+// and its diagnostic together so a later cleanup failure replaces both.
+class Error {
+  public:
+    enum class Code : uint8_t { None, ConnectFailed, Other };
+    constexpr Error() = default;
+    static constexpr Error connect_failed() { return {Code::ConnectFailed, "connect_failed"}; }
+    static constexpr Error diagnostic(const char *text) { return {text ? Code::Other : Code::None, text}; }
+    constexpr Code code() const { return code_; }
+    constexpr const char *text() const { return text_; }
+    constexpr explicit operator bool() const { return code_ != Code::None; }
+
+  private:
+    constexpr Error(Code code, const char *text) : code_(code), text_(text) {}
+    Code code_ = Code::None;
+    const char *text_ = nullptr;
+};
 struct Result {
     bool scan = false;
-    const char *error = nullptr;
+    Error error;
     std::array<Discovery, kMaxDiscovered> devices{};
     size_t device_count = 0;
     bool has_sample = false;

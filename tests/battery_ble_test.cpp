@@ -15,6 +15,7 @@ GapCallback scan_callback;
 struct QueueEmpty {};
 Operation queued{};
 bool queued_work = false;
+bool reject_queue = false;
 enum class Link {
     Normal,
     AlreadyGone,
@@ -56,8 +57,9 @@ void disconnect_event(void *arg) {
     link_callback(&e, arg);
 }
 
-std::string execute(const char *accepted) {
-    assert(!std::strcmp(accepted, "ble accepted"));
+std::string execute(Admission accepted) {
+    assert(accepted == Admission::Accepted);
+    assert(!std::strcmp(admission_text(accepted), "ble accepted"));
     std::fflush(stdout);
     const int original = dup(fileno(stdout));
     auto *log = std::tmpfile();
@@ -186,19 +188,25 @@ void link_read(Link mode, const char *expected = nullptr) {
         out.received = true;
     };
     assert(execute(read_address({}, complete, &context)).empty() && received);
-    if (expected && (!result.error || std::strcmp(result.error, expected)))
+    const auto expected_code = !expected ? battery::Error::Code::None
+                               : !std::strcmp(expected, "connect_failed")
+                                   ? battery::Error::Code::ConnectFailed
+                                   : battery::Error::Code::Other;
+    assert(result.error.code() == expected_code);
+    if (expected && (!result.error || std::strcmp(result.error.text(), expected)))
         std::fprintf(stderr, "link case %d expected %s, got %s\n", int(mode), expected,
-                     result.error ? result.error : "success");
+                     result.error ? result.error.text() : "success");
     if (expected)
-        assert(result.error && !std::strcmp(result.error, expected));
+        assert(result.error && !std::strcmp(result.error.text(), expected));
     else
         assert(!result.error && result.has_sample && result.sample.soc_pct == 75);
 }
 
 void blocked(const char *reason) {
     assert(is_faulted() && !std::strcmp(last_cleanup_failure(), reason));
-    assert(!std::strcmp(scan(), "error ble_cleanup_fault_reboot_required"));
-    assert(!std::strcmp(read_address({}, nullptr, nullptr), "error ble_cleanup_fault_reboot_required"));
+    assert(scan() == Admission::CleanupFault);
+    assert(read_address({}, nullptr, nullptr) == Admission::CleanupFault);
+    assert(!std::strcmp(admission_text(Admission::CleanupFault), "error ble_cleanup_fault_reboot_required"));
     assert(!is_busy() && !queued_work);
 }
 
@@ -273,6 +281,8 @@ void cleanup_cases() {
 
 int xQueueSend(QueueHandle_t, void *item, int) {
     assert(!queued_work);
+    if (reject_queue)
+        return 0;
     queued = *static_cast<Operation *>(item);
     queued_work = true;
     return pdTRUE;
@@ -450,7 +460,17 @@ int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t 
 }
 
 int main() {
+    assert(scan() == Admission::Unavailable);
+    assert(!std::strcmp(admission_text(Admission::Unavailable), "error ble_unavailable"));
     assert(!is_synced() && initialize() && !is_synced());
+    assert(reserve_maintenance());
+    assert(battery_ble::read(1) == Admission::Busy && is_busy() && !queued_work);
+    assert(!std::strcmp(admission_text(Admission::Busy), "error ble_busy"));
+    release_maintenance();
+    reject_queue = true;
+    assert(scan() == Admission::QueueFull && !is_busy() && !queued_work);
+    assert(!std::strcmp(admission_text(Admission::QueueFull), "error ble_queue_full"));
+    reject_queue = false;
     identity_error = 1;
     ble_hs_cfg.sync_cb();
     assert(!is_synced());

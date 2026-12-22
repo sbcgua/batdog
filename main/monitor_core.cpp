@@ -183,74 +183,74 @@ Job *Store::allocate(Kind kind) {
     slot->state = State::Queued;
     return slot;
 }
-const char *Store::scan(uint32_t &id) {
+Error Store::scan(uint32_t &id) {
     for (const auto &job : jobs)
         if (active(job) && job.kind == Kind::Scan) {
             id = job.id;
-            return nullptr;
+            return Error::None;
         }
     auto *job = allocate(Kind::Scan);
     if (!job)
-        return "queue_full";
+        return Error::QueueFull;
     id = job->id;
-    return nullptr;
+    return Error::None;
 }
-const char *Store::add(uint32_t scan_id, const Entry &entry, uint32_t &id) {
+Error Store::add(uint32_t scan_id, const Entry &entry, uint32_t &id) {
     if (!valid_label(entry.alias, sizeof(entry.alias)) ||
         !valid_label(entry.app_suffix, sizeof(entry.app_suffix), true))
-        return "invalid_name";
+        return Error::InvalidName;
     if (find(entry.address) >= 0)
-        return "already_registered";
+        return Error::AlreadyRegistered;
     for (const auto &job : jobs)
         if (active(job) && job.kind == Kind::Register && job.entry.address == entry.address) {
             id = job.id;
-            return nullptr;
+            return Error::None;
         }
     if (!scan_id || scan_id != scan_generation || scan_pending())
-        return "scan_expired_scan_again";
+        return Error::ScanExpired;
     const battery::Discovery *device = nullptr;
     for (size_t i = 0; i < discovered_count; ++i)
         if (discovered[i].address == entry.address)
             device = &discovered[i];
     if (!device || !device->candidate || !device->connectable)
-        return "not_a_discovered_battery";
+        return Error::NotDiscovered;
     unsigned reserved = config.count;
     for (const auto &job : jobs)
         if (active(job) && job.kind == Kind::Register)
             ++reserved;
     if (reserved >= kMaxBatteries)
-        return "registry_full";
+        return Error::RegistryFull;
     auto *job = allocate(Kind::Register);
     if (!job)
-        return "queue_full";
+        return Error::QueueFull;
     job->entry = entry;
     copy(job->entry.advertised_name, sizeof(job->entry.advertised_name), device->name);
     id = job->id;
-    return nullptr;
+    return Error::None;
 }
-const char *Store::refresh(size_t index, uint64_t now, bool only_stale, uint32_t &id) {
+Error Store::refresh(size_t index, uint64_t now, bool only_stale, uint32_t &id) {
     id = 0;
     if (index >= config.count)
-        return "not_found";
+        return Error::NotFound;
     const auto &entry = config.entries[index];
     for (auto &job : jobs)
         if (active(job) && job.kind != Kind::Scan && job.entry.address == entry.address) {
             if (!only_stale)
                 job.scheduled = false; // A manual request keeps its shared job if monitoring is turned off.
             id = job.id;
-            return nullptr;
+            return Error::None;
         }
     const auto &sample = cache[index];
     if (only_stale &&
         (interval_minutes ? sample.attempted_ms && now - sample.attempted_ms < freshness_ms()
                           : sample.valid && !*sample.error && now - sample.sampled_ms < kFreshMs))
-        return nullptr;
+        return Error::None;
     auto *job = allocate(Kind::Refresh);
     if (!job)
-        return "queue_full";
+        return Error::QueueFull;
     job->entry = entry;
     id = job->id;
-    return nullptr;
+    return Error::None;
 }
 bool Store::set_interval(unsigned minutes) {
     if (minutes > 60)
@@ -281,7 +281,7 @@ void Store::schedule(uint64_t now) {
         if (pending(config.entries[i].address) || now < next_check_ms(i))
             continue;
         uint32_t id = 0;
-        if (refresh(i, now, false, id))
+        if (refresh(i, now, false, id) != Error::None)
             break; // Retry queue pressure on the next poll.
         periodic_jobs_[i] = id;
         for (auto &job : jobs)
@@ -293,30 +293,30 @@ void Store::analytics_tick(uint64_t now) {
     for (size_t i = 0; i < config.count; ++i)
         analytics[i].expire(now, analytics_gap_ms());
 }
-const char *Store::rename(size_t index, const char *alias, const char *suffix) {
+Error Store::rename(size_t index, const char *alias, const char *suffix) {
     if (index >= config.count)
-        return "not_found";
+        return Error::NotFound;
     if (!valid_label(alias, sizeof(Entry::alias)) || !valid_label(suffix, sizeof(Entry::app_suffix), true))
-        return "invalid_name";
+        return Error::InvalidName;
     Config next = config;
     copy(next.entries[index].alias, sizeof(next.entries[index].alias), alias);
     copy(next.entries[index].app_suffix, sizeof(next.entries[index].app_suffix), suffix);
     if (!save_ || !save_(next, context_))
-        return "storage_failed";
+        return Error::StorageFailed;
     config = next;
-    return nullptr;
+    return Error::None;
 }
-const char *Store::remove(size_t index) {
+Error Store::remove(size_t index) {
     if (index >= config.count)
-        return "not_found";
+        return Error::NotFound;
     if (pending(config.entries[index].address))
-        return "battery_busy";
+        return Error::BatteryBusy;
     Config next = config;
     for (size_t i = index; i + 1 < next.count; ++i)
         next.entries[i] = next.entries[i + 1];
     next.entries[--next.count] = {};
     if (!save_ || !save_(next, context_))
-        return "storage_failed";
+        return Error::StorageFailed;
     for (size_t i = index; i + 1 < config.count; ++i) {
         cache[i] = cache[i + 1];
         analytics[i] = analytics[i + 1];
@@ -326,7 +326,7 @@ const char *Store::remove(size_t index) {
     nominal_ah[config.count - 1] = 100;
     cache[config.count - 1] = {};
     config = next;
-    return nullptr;
+    return Error::None;
 }
 Job *Store::next(uint64_t now) {
     for (const auto &job : jobs)
@@ -353,10 +353,10 @@ void Store::complete(uint32_t id, const battery::Result &result, uint64_t now) {
     for (auto &job : jobs) {
         if (job.id != id || job.state != State::Running)
             continue;
-        const char *error = result.error;
+        const char *error = result.error.text();
         job.duration_ms += result.duration_ms;
         // Only a completed check updates the battery's last result and schedule.
-        if (error && std::strcmp(error, "connect_failed") == 0 && job.attempts < 2) {
+        if (result.error.code() == battery::Error::Code::ConnectFailed && job.attempts < 2) {
             copy(job.retry_error, sizeof(job.retry_error), error);
             job.state = State::Queued;
             job.eligible_ms = now + 1000;
@@ -372,11 +372,11 @@ void Store::complete(uint32_t id, const battery::Result &result, uint64_t now) {
         else if (!error && job.kind == Kind::Register) {
             Config next = config;
             if (next.count >= kMaxBatteries)
-                error = "registry_full";
+                error = error_name(Error::RegistryFull);
             else {
                 next.entries[next.count++] = job.entry;
                 if (!save_ || !save_(next, context_))
-                    error = "storage_failed";
+                    error = error_name(Error::StorageFailed);
                 else {
                     config = next;
                     index = config.count - 1;
