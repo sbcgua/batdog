@@ -20,10 +20,11 @@ USB diagnostics ◄──────────► BLE worker ◄──► Nim
                                  └──► Redodo decoder
 ```
 
-1. The [HTTP server](../main/web_server.cpp) validates the request. The
-   [monitor service](../main/monitor_service.cpp) reserves space for the
-   acknowledgement before changing state. A refresh returns an operation ID.
-   Two requests for the same battery can share the same job.
+1. The [HTTP server](../main/web_server.cpp) parses the request and reserves
+   space for the acknowledgement before calling a
+   [monitor operation](../main/monitor_service.hpp). The service looks up the
+   battery and queues or shares a job under the same lock. The HTTP server
+   formats the returned job ID after the service releases the lock.
 2. The main loop calls `monitor_service::poll()`. With the worker free, the
    [store](../main/monitor_core.cpp) schedules due checks and selects the
    eligible queued job with the lowest ID. The service marks it running via
@@ -57,8 +58,8 @@ are separate decisions. Each has its own result.
 
 - The store and service return [`monitor::Error`](../main/monitor_error.hpp)
   for synchronous actions. The HTTP handler maps the code to a status and
-  uses `error_name()` for the public identifier. A failed rename or removal
-  returns HTTP 503. A failed registry save after an accepted registration
+  uses `error_name()` for the public identifier. A failed registry save during
+  rename or removal returns HTTP 503. A failed save after an accepted registration
   appears later in the operation's `error` field.
 - [`battery_ble::Admission`](../main/battery_ble.hpp) records whether the
   worker accepted a submission. Only `Busy` defers it. Other rejections
@@ -73,12 +74,18 @@ are separate decisions. Each has its own result.
 | Execution context | Responsibility and boundary |
 | --- | --- |
 | [Main task](../main/main.cpp) | Services the watchdog, polls startup and restart decisions, schedules monitor work, manages naming and time services, and dispatches UART commands. |
-| HTTP server task | Serves embedded assets and the dashboard API. The monitor mutex protects the store, registry writes and JSON construction. Only serialized bytes survive unlocking. Socket sends happen after release. |
+| HTTP server task | Serves embedded assets and the dashboard API. The monitor mutex protects store access, registry writes and construction of state and detail responses. POST parsing, acknowledgement formatting and socket sends happen outside the mutex. |
 | BLE worker | Accepts one operation at a time via a one-entry FreeRTOS queue. USB scans and indexed reads use this same worker directly and bypass the monitor job history. |
 | NimBLE host | Delivers scan, connection, discovery and notification callbacks. A generation value rejects callbacks from retired operations. The callback mutex protects retirement and shared receive state. The worker waits for events outside this mutex. |
 | [Wi-Fi event loop](../main/wifi_network.cpp) | Applies or restores credentials and processes station and IP events. A timer posts retries to the loop. A separate mutex protects pending configuration and the status snapshot. |
 | [Network services](../main/network_services.cpp) in the main task | Polling manages mDNS and SNTP. The time callback publishes a clock offset under a short critical section. Wall time labels observations and never drives scheduling. |
 | [HTTPS server task](../main/ota_service.cpp) | Handles authenticated OTA status and uploads. Uploads and dashboard restarts reserve the worker's atomic busy flag, excluding new BLE work. A failed upload releases the reservation. A scheduled reboot retains it. |
+
+The [monitor service](../main/monitor_service.cpp) accepts typed arguments.
+The HTTP server owns route matching and JSON request fields. A refresh-all request
+holds the lock for the whole batch and returns up to ten copied job IDs.
+They fit in the first 1 KiB response block. If the server cannot reserve that
+block, it returns HTTP 503 before the operation can change state.
 
 Two distinctions matter during debugging.
 

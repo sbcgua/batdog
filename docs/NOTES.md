@@ -672,3 +672,11 @@ After extraction, [local verification](DEVELOPMENT.md#local-development-checks) 
 The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The linker map still reports 14,120 bytes for the monitor store.
 
 The local 0.6.5 application grew by 144 bytes to 1,317,840 bytes, leaving 33% of the slot free. The OTA client validated the image offline with digest `2bf2d2809dc2b3feee26e360211c3fd795806fbfb222f0246f5ac3fa7246b49a`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
+
+## 2026-12-22 - Phase 3.4.2 monitor operations
+
+The [HTTP fixtures](../tests/http_resources_test.cpp) exercised error precedence and acknowledgement allocation before and after moving POST handling into the [HTTP server](../main/web_server.cpp). Simulated allocation failures on all seven monitor actions returned HTTP 503 with unchanged state and no storage writes. The fixtures also checked deferred registration, label limits, suffix clearing, settings validation, filtered batches and shared refresh IDs. The HTTP resource suite passed with AddressSanitizer and UndefinedBehaviorSanitizer in the disposable Linux builder.
+
+[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. Clang-tidy passed on the portable core and decoder, plus the service and HTTP server with SDK stubs. The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store stayed at 14,120 bytes in the linker map.
+
+The local 0.6.5 image grew from 1,317,840 bytes at `3528882` to 1,318,144 bytes (+304), leaving 33% of the slot free. The OTA client validated the image offline with digest `a68233eab920254ff63408a6ecc475d292d56591f4ea142b6f3ef834e44cdcd4`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.

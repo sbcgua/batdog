@@ -1,6 +1,7 @@
 // Exercise the actual firmware handlers with SDK I/O seams and real cJSON.
 // These assertions verify request consumption/lifecycle, not physical TCP timing.
 #include "http_fixture.hpp"
+#include "json_response.hpp"
 #include <cstdlib>
 int actions = 0;
 int64_t esp_timer_get_time() {
@@ -14,12 +15,32 @@ void snapshot(JsonResponse &json, bool) {
 bool detail(const char *, JsonResponse &) {
     return false;
 }
-monitor::Error action(const char *, const cJSON *, JsonResponse &response) {
+bool registry_available() {
+    return true;
+}
+monitor::Error scan(uint32_t &id) {
     ++actions;
-    response.object();
-    response.number("operation", 1);
-    response.end_object();
+    id = 1;
     return monitor::Error::None;
+}
+// This transport fixture uses only scan. The resource suite exercises all real operations.
+monitor::Error set_interval(unsigned) {
+    std::abort();
+}
+monitor::Error register_battery(uint32_t, const monitor::Entry &, uint32_t &) {
+    std::abort();
+}
+monitor::Error refresh(const char *, uint32_t &) {
+    std::abort();
+}
+monitor::Error refresh_all(bool, RefreshJobs &) {
+    std::abort();
+}
+monitor::Error rename(const char *, const char *, const char *) {
+    std::abort();
+}
+monitor::Error remove(const char *) {
+    std::abort();
 }
 } // namespace monitor_service
 esp_err_t post(Request &value, size_t declared = 0) {

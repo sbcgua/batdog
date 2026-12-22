@@ -112,6 +112,8 @@ The `analytics` object groups four more sets of fields.
 
 HTTP errors have the form `{"error":"invalid_interval"}`. These are separate from operation failures reported later in state.
 
+For monitor POSTs, the server checks the headers, request size and JSON object before checking registry availability. An unavailable registry takes precedence over route-specific validation. A rename of an unknown battery returns `not_found` even if the new label is invalid. Restart has its own confirmation and availability checks.
+
 For example, a failed rename can return HTTP 503 with `storage_failed`. Registration verifies the battery before saving it, so the same storage error can appear in a later state poll after HTTP 202. A rejected BLE submission can include a literal `error ` prefix in the operation, as in `error ble_cleanup_fault_reboot_required`.
 
 | HTTP | Error identifiers |

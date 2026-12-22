@@ -81,6 +81,84 @@ battery::Result good() {
     read.duration_ms = 2500;
     return read;
 }
+std::string post(const char *path, const char *body, const char *status = "202 Accepted") {
+    Request request;
+    request.body = body;
+    request.before_send = [](const Request &) { assert(!locked); };
+    httpd_req_t raw{path, request.body.size(), &request};
+    assert(get_handler(HTTP_POST)(&raw) == ESP_OK);
+    assert(request.status == status);
+    return request.response;
+}
+void check_acknowledgement_failures() {
+    const auto before = get("/api/state").response;
+    const auto saved_writes = writes;
+    auto fail_ack = [&](const char *path, const char *body = "{}") {
+        Request request;
+        request.body = body;
+        request.before_send = [](const Request &) { assert(!locked && !costs.live); };
+        httpd_req_t raw{path, request.body.size(), &request};
+        // Allow parsing to succeed, then fail the first response block.
+        cJSON_Hooks hooks{[](size_t n) -> void * {
+                              assert(!locked);
+                              return n == sizeof(JsonResponse::Block) ? nullptr : allocate(n);
+                          },
+                          release};
+        cJSON_InitHooks(&hooks);
+        assert(get_handler(HTTP_POST)(&raw) == ESP_OK);
+        cJSON_InitHooks(nullptr);
+        assert(request.status == "503 Service Unavailable");
+        assert(request.response == R"({"error":"out_of_memory"})");
+        assert(writes == saved_writes && get("/api/state").response == before);
+    };
+    fail_ack("/api/scan");
+    fail_ack("/api/register",
+             R"({"address":"02:00:00:00:00:02","address_type":0,"scan_generation":1,"name":"New"})");
+    fail_ack("/api/settings", R"({"interval_minutes":0})");
+    fail_ack("/api/refresh");
+    fail_ack("/api/batteries/020000000001-0/refresh");
+    fail_ack("/api/batteries/020000000001-0/rename", R"({"name":"Changed"})");
+    fail_ack("/api/batteries/020000000001-0/remove");
+}
+
+void check_post_operations() {
+    auto &store = monitor_service::store;
+    assert(post("/api/scan", "{}") == R"({"operation":1})");
+    battery::Result scan;
+    scan.scan = true;
+    scan.device_count = 2;
+    for (size_t i = 0; i < scan.device_count; ++i) {
+        auto &device = scan.devices[i];
+        device.address.bytes = {2, 0, 0, 0, 0, uint8_t(i + 1)};
+        device.candidate = device.connectable = true;
+    }
+    run_next(scan);
+    constexpr auto first =
+        R"({"address":"02:00:00:00:00:01","address_type":0,"scan_generation":1,"name":"Original"})";
+    assert(post("/api/register", first) == R"({"operation":2})");
+    assert(store.config.count == 0);
+    run_next(good());
+    assert(store.config.count == 1);
+    // One registered pack and a second candidate make all seven requests actionable.
+    check_acknowledgement_failures();
+    constexpr auto rename_new = "/api/batteries/020000000001-0/rename";
+    assert(post(rename_new, R"({"name":"Pack","app_suffix":"123"})") == R"({"saved":true})");
+    const auto &entry = store.config.entries[0];
+    assert(!std::strcmp(entry.app_suffix, "123"));
+    assert(post(rename_new, R"({"name":"Workshop"})") == R"({"saved":true})");
+    assert(!std::strcmp(entry.alias, "Workshop") && !*entry.app_suffix);
+    assert(post("/api/settings", R"({"interval_minutes":0})") == R"({"saved":true})");
+    assert(store.interval_minutes == 0);
+    assert(post("/api/refresh", R"({"only_stale":true})") == R"({"operations":[]})");
+    assert(post("/api/refresh", R"({"only_stale":"true"})") == R"({"operations":[3]})");
+    assert(post("/api/batteries/020000000001-0/refresh", "{}") == R"({"operation":3})");
+    assert(post("/api/refresh", R"({"only_stale":true})") == R"({"operations":[3]})");
+    run_next(good());
+    assert(post("/api/batteries/020000000001-0/remove", "{}") == R"({"saved":true})");
+    assert(store.config.count == 0);
+    disk.clear();
+}
+
 void fill() {
     auto &store = monitor_service::store;
     monitor::Config config;
@@ -196,7 +274,7 @@ void check_refresh() {
     for (const auto &entry : store.config.entries)
         assert(!store.pending(entry.address));
     const auto accepted = request_api("/api/refresh", HTTP_POST, 0);
-    assert(accepted.status == "202 Accepted");
+    assert(accepted.status == "202 Accepted" && costs.calls == 2);
     auto *root = cJSON_ParseWithOpts(accepted.response.c_str(), nullptr, true);
     assert(cJSON_GetArraySize(field(root, "operations")) == 10);
     cJSON_Delete(root);
@@ -274,20 +352,32 @@ void check_post_errors() {
     // Reload the persisted fixture without the virtual run's jobs or discovery results.
     now = 1000; // Before the first automatic checks become due.
     assert(monitor_service::initialize());
-    auto expect = [](const char *path, const char *body, const char *status, const char *error) {
-        Request request;
-        request.body = body;
-        httpd_req_t raw{path, request.body.size(), &request};
-        assert(get_handler(HTTP_POST)(&raw) == ESP_OK);
-        assert(request.status == status);
-        assert(request.response == std::string(R"({"error":")") + error + R"("})");
+    auto expect = [&](const char *path, const char *body, const char *status, const char *error) {
+        assert(post(path, body, status) == std::string(R"({"error":")") + error + R"("})");
     };
     constexpr auto rename = "/api/batteries/020000000001-0/rename";
     constexpr auto remove = "/api/batteries/020000000001-0/remove";
-    expect("/api/settings", R"({"interval_minutes":61})", "400 Bad Request", "invalid_interval");
+    const unsigned before = writes;
+    for (const char *body :
+         {"{}", R"({"interval_minutes":-1})", R"({"interval_minutes":61})", R"({"interval_minutes":1.5})",
+          R"({"interval_minutes":true})", R"({"interval_minutes":"5"})"})
+        expect("/api/settings", body, "400 Bad Request", "invalid_interval");
     expect("/api/register", "{}", "400 Bad Request", "invalid_registration");
-    expect(rename, R"({"name":""})", "400 Bad Request", "invalid_name");
+    expect("/api/register",
+           R"({"address":"02:00:00:00:00:01","address_type":0,"scan_generation":4294967296,"name":"Pack"})",
+           "400 Bad Request", "invalid_registration");
+    expect("/api/register",
+           R"({"address":"02:00:00:00:00:01","address_type":0,"scan_generation":1,"name":""})",
+           "400 Bad Request", "invalid_registration");
+    for (const char *body :
+         {R"({"name":""})", R"({"name":"bad\nname"})", R"({"name":"Pack","app_suffix":null})",
+          R"({"name":"Pack","app_suffix":"12345678901234567"})"})
+        expect(rename, body, "400 Bad Request", "invalid_name");
+    const auto long_name = R"({"name":")" + std::string(49, 'a') + R"("})";
+    expect(rename, long_name.c_str(), "400 Bad Request", "invalid_name");
+    expect("/api/batteries/missing/rename", R"({"name":""})", "404 Not Found", "not_found");
     expect("/api/batteries/missing/refresh", "{}", "404 Not Found", "not_found");
+    assert(writes == before);
     expect("/api/register",
            R"({"address":"02:00:00:00:00:01","address_type":0,"scan_generation":1,"name":"Pack"})",
            "409 Conflict", "already_registered");
@@ -325,6 +415,9 @@ void check_post_errors() {
     disk["config"] = {1, 2, 3};
     assert(!monitor_service::initialize());
     expect("/api/scan", "{}", "503 Service Unavailable", "registry_unavailable");
+    expect("/api/settings", "{}", "503 Service Unavailable", "registry_unavailable");
+    expect("/api/unknown", "{}", "503 Service Unavailable", "registry_unavailable");
+    expect("/api/settings", "[]", "400 Bad Request", "invalid_json");
 }
 } // namespace
 int main() {
@@ -332,6 +425,7 @@ int main() {
     assert(monitor_service::initialize());
     measure("/api/state");
     assert(resource_metrics::state_build_us.value == 0);
+    check_post_operations();
     fill();
     check_full();
     measure("/api/state");

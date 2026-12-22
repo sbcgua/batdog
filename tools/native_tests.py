@@ -27,7 +27,7 @@ def run_native_tests(root: Path, sdk: Path, build: Path):
         ("battery_analytics", (main,), (), ()),
         ("network_services", (main, tests), (), ()),
         ("battery_ble", (main, tests, cjson), ("redodo_protocol.cpp",), ()),
-        ("web_server", (stubs, cjson, main), ("web_server.cpp",), ()),
+        ("web_server", (stubs, cjson, main), ("web_server.cpp", "monitor_core.cpp"), ()),
         ("monitor_service", (main, tests, cjson), monitor_sources, monitor_flags),
         (
             "http_resources",

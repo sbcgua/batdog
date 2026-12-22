@@ -31,13 +31,6 @@ cJSON *parsed_response(const char *id = nullptr) {
     assert(result);
     return result;
 }
-monitor::Error settings(const char *json) {
-    auto *body = cJSON_Parse(json);
-    JsonResponse response;
-    const auto error = monitor_service::action("/api/settings", body, response);
-    cJSON_Delete(body);
-    return error;
-}
 void storage_failures() {
     using monitor::Error;
     auto &store = monitor_service::store;
@@ -47,7 +40,7 @@ void storage_failures() {
         *failure = ESP_FAIL;
         assert(!monitor_service::initialize());
         assert(!std::strcmp(monitor_service::storage_error, "registry_storage_unavailable"));
-        assert(settings(R"({"interval_minutes":1})") == Error::RegistryUnavailable);
+        assert(monitor_service::set_interval(1) == Error::RegistryUnavailable);
         *failure = ESP_OK;
     }
     nvs.registry = ESP_ERR_NVS_NOT_FOUND;
@@ -65,7 +58,7 @@ void storage_failures() {
     assert(store.nominal_ah[0] == monitor_service::kUnavailableAh);
     nvs.registry = ESP_FAIL;
     assert(store.rename(0, "Changed", "") == Error::StorageFailed);
-    assert(settings(R"({"interval_minutes":5})") == Error::SettingsStorageFailed);
+    assert(monitor_service::set_interval(5) == Error::SettingsStorageFailed);
     assert(monitor_service::set_capacity(0, 100) == Error::CapacityStorageFailed);
     nvs.registry = nvs.capacity = ESP_OK;
     assert(writes == 0 && commits == 0);
@@ -75,7 +68,7 @@ void storage_failures() {
     nvs.commit = ESP_FAIL;
     assert(store.rename(0, "Changed", "") == Error::StorageFailed);
     assert(!std::strcmp(store.config.entries[0].alias, "Fixture"));
-    assert(settings(R"({"interval_minutes":0})") == Error::SettingsStorageFailed);
+    assert(monitor_service::set_interval(0) == Error::SettingsStorageFailed);
     assert(store.interval_minutes == 5 && monitor_service::interval_error);
     assert(store.pending(store.config.entries[0].address));
     assert(monitor_service::set_capacity(0, 100) == Error::CapacityStorageFailed);
@@ -84,8 +77,8 @@ void storage_failures() {
     nvs.commit = ESP_OK;
 
     // A repair must write even the fallback value. Subsequent equal settings skip the write.
-    assert(settings(R"({"interval_minutes":5})") == Error::None && !monitor_service::interval_error);
-    assert(settings(R"({"interval_minutes":5})") == Error::None);
+    assert(monitor_service::set_interval(5) == Error::None && !monitor_service::interval_error);
+    assert(monitor_service::set_interval(5) == Error::None);
     assert(disk.at("interval_min") == std::vector<uint8_t>({5, 0, 0, 0}));
     assert(monitor_service::set_capacity(0, 50.0006) == Error::None);
     assert(monitor_service::set_capacity(0, 50.0014) == Error::None);
@@ -131,12 +124,12 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
 
     // A failed repair must leave the warnings and all persisted settings intact.
     writable = false;
-    assert(settings("{\"interval_minutes\":5}") == monitor::Error::SettingsStorageFailed);
+    assert(monitor_service::set_interval(5) == monitor::Error::SettingsStorageFailed);
     assert(monitor_service::set_capacity(0, 100) == monitor::Error::CapacityStorageFailed);
     assert(monitor_service::interval_error && store.nominal_ah[0] == monitor_service::kUnavailableAh);
     writable = true;
     assert(disk == before && writes == saved_writes);
-    assert(settings("{\"interval_minutes\":5}") == monitor::Error::None && !monitor_service::interval_error);
+    assert(monitor_service::set_interval(5) == monitor::Error::None && !monitor_service::interval_error);
 
     // Removing/re-adding an identity must neither leak the fault to another pack nor mask it.
     assert(store.remove(0) == monitor::Error::None && store.nominal_ah[0] == 50);
@@ -176,7 +169,7 @@ void optional_settings(const monitor::Config &config, const battery::Result &goo
     assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == 100);
 
     // A read error is distinct from an absent key. A valid Off setting still applies.
-    assert(settings("{\"interval_minutes\":0}") == monitor::Error::None);
+    assert(monitor_service::set_interval(0) == monitor::Error::None);
     disk[key] = {0, 0, 0, 0, 0}; // Too large for the mock NVS uint32_t read.
     assert(monitor_service::initialize() && !monitor_service::interval_error && store.interval_minutes == 0);
     assert(store.nominal_ah[0] == 50 && store.nominal_ah[1] == monitor_service::kUnavailableAh);
@@ -247,31 +240,27 @@ int main() {
                      "disconnect_timeout"));
     cJSON_Delete(recovered);
     cleanup_error = nullptr;
-    for (const char *body :
-         {"{}", "{\"interval_minutes\":-1}", "{\"interval_minutes\":61}", "{\"interval_minutes\":1.5}",
-          "{\"interval_minutes\":true}", "{\"interval_minutes\":\"5\"}"}) {
-        assert(settings(body) == monitor::Error::InvalidInterval);
-    }
+    assert(monitor_service::set_interval(61) == monitor::Error::InvalidInterval);
     assert(writes == 0 && disk["config"] == registry);
     expect_serial("monitor interval 61", "error invalid_interval\n");
     expect_serial("monitor interval 5", "monitor_settings saved\n");
     expect_serial("monitor capacity 020000000001-0 0", "error invalid_capacity\n");
     expect_serial("monitor capacity 0200000000ff-0 5", "error not_found\n");
-    assert(settings("{\"interval_minutes\":1}") == monitor::Error::None && writes == 1);
-    assert(settings("{\"interval_minutes\":1}") == monitor::Error::None &&
+    assert(monitor_service::set_interval(1) == monitor::Error::None && writes == 1);
+    assert(monitor_service::set_interval(1) == monitor::Error::None &&
            writes == 1); // Unchanged settings do not wear flash.
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 1);
     writable = false;
-    assert(settings("{\"interval_minutes\":0}") == monitor::Error::SettingsStorageFailed);
+    assert(monitor_service::set_interval(0) == monitor::Error::SettingsStorageFailed);
     expect_serial("monitor interval 0", "monitor_settings settings_storage_failed\n");
     assert(monitor_service::store.interval_minutes == 1);
     writable = true;
-    assert(settings("{\"interval_minutes\":0}") == monitor::Error::None);
+    assert(monitor_service::set_interval(0) == monitor::Error::None);
     assert(monitor_service::initialize() && monitor_service::store.interval_minutes == 0);
     now = 5000;
     monitor_service::poll();
     assert(!busy);
-    assert(settings("{\"interval_minutes\":1}") == monitor::Error::None);
+    assert(monitor_service::set_interval(1) == monitor::Error::None);
     busy = true;
     monitor_service::poll();
     assert(!callback); // OTA/worker reservation suppresses scheduling.

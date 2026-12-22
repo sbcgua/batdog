@@ -1,6 +1,7 @@
 #include "resource_metrics.hpp"
 #include "web_server.hpp"
 #include "monitor_service.hpp"
+#include "json_response.hpp"
 #include "ota_service.hpp"
 #include <cstdio>
 #include <cstring>
@@ -135,8 +136,89 @@ esp_err_t restart(httpd_req_t *request, cJSON *body) {
     }
     return send_json(request, response, "202 Accepted");
 }
-const char *monitor_status(monitor::Error result) {
-    using monitor::Error;
+using monitor::Error;
+const char *text(const cJSON *body, const char *key, const char *missing = nullptr) {
+    const auto *value = cJSON_GetObjectItemCaseSensitive(body, key);
+    return value ? cJSON_GetStringValue(value) : missing;
+}
+Error register_battery(const cJSON *body, uint32_t &job_id) {
+    monitor::Entry entry;
+    const auto *type = cJSON_GetObjectItemCaseSensitive(body, "address_type");
+    const auto *generation = cJSON_GetObjectItemCaseSensitive(body, "scan_generation");
+    const char *name = text(body, "name");
+    const char *suffix = text(body, "app_suffix", "");
+    if (!cJSON_IsNumber(type) || type->valuedouble != type->valueint ||
+        !monitor::parse_address(text(body, "address"), type->valueint, entry.address) ||
+        !cJSON_IsNumber(generation) || generation->valuedouble < 1 || generation->valuedouble > UINT32_MAX ||
+        generation->valuedouble != static_cast<uint32_t>(generation->valuedouble) ||
+        !monitor::valid_label(name, sizeof(entry.alias)) ||
+        !monitor::valid_label(suffix, sizeof(entry.app_suffix), true))
+        return Error::InvalidRegistration;
+    std::snprintf(entry.alias, sizeof(entry.alias), "%s", name);
+    std::snprintf(entry.app_suffix, sizeof(entry.app_suffix), "%s", suffix);
+    return monitor_service::register_battery(static_cast<uint32_t>(generation->valuedouble), entry, job_id);
+}
+Error battery_action(const char *tail, const cJSON *body, uint32_t &job_id) {
+    const char *slash = std::strchr(tail, '/');
+    char id[18]{};
+    if (!slash || slash - tail >= static_cast<int>(sizeof(id)))
+        return Error::NotFound;
+    std::memcpy(id, tail, slash - tail);
+    if (std::strcmp(slash, "/refresh") == 0)
+        return monitor_service::refresh(id, job_id);
+    if (std::strcmp(slash, "/remove") == 0)
+        return monitor_service::remove(id);
+    if (std::strcmp(slash, "/rename") == 0) {
+        // Look up the battery before validating labels. Omission clears the suffix, null is invalid.
+        return monitor_service::rename(id, text(body, "name"), text(body, "app_suffix", ""));
+    }
+    return Error::NotFound;
+}
+Error monitor_action(const char *path, const cJSON *body, JsonResponse &response) {
+    if (!monitor_service::registry_available())
+        return Error::RegistryUnavailable;
+    // Even ten uint32_t job IDs fit in the first block. Reserve it before changing state.
+    response.object();
+    if (!response.first())
+        return Error::OutOfMemory;
+    uint32_t job_id = 0;
+    Error result;
+    if (std::strcmp(path, "/api/settings") == 0) {
+        const auto *interval = cJSON_GetObjectItemCaseSensitive(body, "interval_minutes");
+        if (!cJSON_IsNumber(interval) || interval->valuedouble < 0 || interval->valuedouble > 60 ||
+            interval->valuedouble != interval->valueint)
+            return Error::InvalidInterval;
+        result = monitor_service::set_interval(unsigned(interval->valueint));
+    } else if (std::strcmp(path, "/api/scan") == 0)
+        result = monitor_service::scan(job_id);
+    else if (std::strcmp(path, "/api/register") == 0)
+        result = register_battery(body, job_id);
+    else if (std::strcmp(path, "/api/refresh") == 0) {
+        monitor_service::RefreshJobs jobs;
+        const bool only_stale = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "only_stale"));
+        result = monitor_service::refresh_all(only_stale, jobs);
+        if (result != Error::None)
+            return result;
+        response.array("operations");
+        for (size_t i = 0; i < jobs.count; ++i)
+            response.number(nullptr, jobs.ids[i]);
+        response.end_array();
+        response.end_object();
+        return Error::None;
+    } else if (std::strncmp(path, "/api/batteries/", 15) == 0)
+        result = battery_action(path + 15, body, job_id);
+    else
+        return Error::NotFound;
+    if (result != Error::None)
+        return result;
+    if (job_id)
+        response.number("operation", job_id);
+    else
+        response.boolean("saved", true);
+    response.end_object();
+    return Error::None;
+}
+const char *monitor_status(Error result) {
     switch (result) {
         case Error::None:
             return "202 Accepted";
@@ -192,7 +274,7 @@ esp_err_t api_post(httpd_req_t *request) {
     if (std::strcmp(request->uri, "/api/restart") == 0)
         return restart(request, body);
     JsonResponse response;
-    const auto result = monitor_service::action(request->uri, body, response);
+    const auto result = monitor_action(request->uri, body, response);
     cJSON_Delete(body);
     const char *status = monitor_status(result);
     if (result == monitor::Error::None || result == monitor::Error::OutOfMemory)

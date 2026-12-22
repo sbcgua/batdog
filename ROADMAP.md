@@ -28,7 +28,7 @@ The [72-hour T8 run on 0.6.5](docs/NOTES.md#2026-12-21---four-pack-monitoring-on
 
 The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) and [CI jobs](docs/DEVELOPMENT.md#continuous-integration) cover formatting, static analysis and regression tests. The [firmware architecture](docs/ARCHITECTURE.md), [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md) describe the behavior to preserve during refactoring.
 
-- Separate HTTP request handling and serialization from the monitor service. Group per-battery runtime state and review lock scope against measurements. Keep [monitor storage](docs/ARCHITECTURE.md#what-survives-a-restart) compatible with saved registrations.
+- Extract cached state, detail and serial response formatting from the monitor service. Group per-battery runtime state and review lock scope against measurements. Keep [monitor storage](docs/ARCHITECTURE.md#what-survives-a-restart) compatible with saved registrations.
 - Separate BLE discovery and diagnostics from connection lifecycle.
 - Consolidate browser freshness and error state derivation. Correlate serial BLE diagnostics with their operation.
 - Expand coverage for BLE discovery, incomplete GATT profiles and late callbacks. Review portability assumptions before Phase 4.
