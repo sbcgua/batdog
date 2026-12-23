@@ -28,9 +28,9 @@ The [72-hour T8 run on 0.6.5](docs/NOTES.md#2026-12-21---four-pack-monitoring-on
 
 The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) and [CI jobs](docs/DEVELOPMENT.md#continuous-integration) cover formatting, static analysis and regression tests. The [firmware architecture](docs/ARCHITECTURE.md), [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md) describe the behavior to preserve during refactoring.
 
-Phase 3 implementation passed [local integration checks on 0.6.6](docs/NOTES.md#2026-12-23---phase-37-integration-on-066). The T8 still runs 0.6.5.
+Phase 3 implementation passed [local integration checks on 0.6.6](docs/NOTES.md#2026-12-23---phase-37-integration-on-066). The [short T8 run](docs/NOTES.md#2026-12-23---short-t8-run-on-066) confirmed the deployed image and four successful last checks throughout.
 
-- Verify hosted CI for the integrated revision. After an approved update, run the [short T8 acceptance checks](docs/DEVELOPMENT.md#t8-acceptance-after-an-update), including saved settings, dashboard recovery with details open and repeated USB reads.
+- Verify hosted CI for the integrated revision. Record any outstanding [manual acceptance checks](docs/DEVELOPMENT.md#t8-acceptance-after-an-update), including saved settings, dashboard recovery with details open and repeated USB reads.
 - Follow with [extended monitoring](docs/DEVELOPMENT.md#read-only-hardware-run). Check for cleanup faults, lost readings, restarts and resource changes against the previous four-pack run.
 
 ## Phase 4 · Future ports
