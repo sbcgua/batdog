@@ -56,4 +56,8 @@ node tests/web_smoke.mjs
 - The [server tests](../tests/dev_server_test.mjs) exercise the simulator, API, CLI, scheduling and failure handling. Results go to `build/dev-server/result.json`.
 - The [browser tests](../tests/web_smoke.mjs) use a separate fixture server and headless Microsoft Edge on Windows. Set `BATDOG_EDGE_PATH` if Edge is installed elsewhere. Screenshots and results go to `build/web-tests/`.
 
+The request ordering tests drive polling manually on a fresh page and control when individual requests succeed or fail. They check that late replies cannot change the connection indicator or replace newer readings. After an accepted action, recovery from a failed state reload must never repeat the POST.
+
+Both suites use the [four demo readings](../tests/api_fixtures.mjs). The simulator tests compare them with API responses. Edge uses them to check layouts. A separate one-battery fixture advances the browser clock to test when the card and details become stale, including the exact threshold and one millisecond beyond it.
+
 Check the narrow and desktop layouts, light and dark themes, touch controls, keyboard focus, stale readings and offline behavior. For favicon changes, see the [retained designs and packaging steps](design/favicon-options/README.md). To ship a change, [build the firmware](DEVELOPMENT.md) and follow the [update guide](OTA.md).

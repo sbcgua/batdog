@@ -15,6 +15,8 @@ Tap a battery card to see its state of charge (SOC), recent history, discharge s
 
 Dates use the browser's language and time zone. Until the monitor synchronizes its clock, the minimum shows a relative age. Earlier observations can acquire approximate dates after synchronization without another battery read.
 
+The card and the details panel can receive readings at different times. Each tracks the age of its own reading. A pending check keeps the previous estimate visible while that reading is fresh. If details fail to load, the panel keeps the last readings with neutral colors and hides the estimate until it receives fresh data.
+
 ### Why a discharge session can get shorter
 
 After three consecutive failed checks, the monitor pauses the session at the last successful reading. An internal connection retry belongs to the same check. A gap longer than three configured intervals plus one minute also pauses the session. With automatic checks off, that limit is four minutes.

@@ -41,9 +41,18 @@ USB diagnostics ◄──────────► BLE worker ◄──► Nim
    visible. A terminal failure updates the attempt time and error while keeping
    the last good sample and its timestamp. Success replaces both sample and
    timestamp and updates [analytics](ANALYTICS.md).
-5. The [browser](../main/web/app.js) polls for the outcome. It requests the
+5. The [browser](../main/web/app.js) keeps the POST acknowledgement separate
+   from the reload. Polls and reloads share a sequence number so an older
+   success or failure cannot overwrite a newer result. It requests the
    full history only for open details. With automatic checks off, the first
    page load can send a separate refresh for older readings.
+
+Cards and open details use the same freshness and estimate rules. Each
+response has its own browser receipt time. The one-second display timer adds
+elapsed time to reported ages and subtracts it from the next-check countdown.
+It updates text and colors in place, leaving the chart and focused controls
+alone. A failed detail request hides the detail estimate while the card can
+still show a fresh summary.
 
 The scheduler uses monotonic time. An unread pack first becomes due five
 seconds after boot. Later checks are due one interval after the last completed

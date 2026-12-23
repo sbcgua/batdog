@@ -5,7 +5,7 @@ Phase 3 implementation plan. The [original audit](AUDIT.md) describes 0.6.2.
 Use the [roadmap](ROADMAP.md) for priorities and the [verification log](docs/NOTES.md)
 for dated evidence.
 
-**Checkpoint · 2026-12-22.** 3.1 passed [locally and on GitHub](docs/NOTES.md#hosted-windows-path-failure-and-ci-split).
+**Checkpoint · 2026-12-23.** 3.1 passed [locally and on GitHub](docs/NOTES.md#hosted-windows-path-failure-and-ci-split).
 3.2 documented the [firmware architecture](docs/ARCHITECTURE.md),
 [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md).
 3.3 introduced [typed results](docs/ARCHITECTURE.md#where-errors-are-handled)
@@ -37,7 +37,19 @@ support keeping serialization and persistence under the existing lock.
 Both increments produced 1,318,000-byte T8 images with unchanged HTTP memory use.
 
 Phase 3.4 is complete locally. Hosted CI and hardware checks remain unverified
-for 3.3 through 3.4.5. Next is [3.5, browser consistency](#35-browser-consistency).
+for 3.3 through 3.4.5.
+
+3.5.1 [reproduced two dashboard defects](docs/NOTES.md#2026-12-22---phase-351-browser-request-fixtures)
+in Edge with the production dashboard unchanged.
+3.5.2 fixed both defects and replaced their expectations with
+[regression checks](docs/NOTES.md#2026-12-23---phase-352-request-ordering-and-acknowledgements).
+3.5.3 aligned card and detail freshness, estimates and colors using each
+response's receipt time. [Local verification](docs/NOTES.md#2026-12-23---phase-353-card-and-detail-presentation)
+passed with a 1,319,888-byte T8 image and unchanged HTTP memory measurements.
+Hosted CI and hardware validation remain unverified for 3.5.
+
+Next is [3.6, BLE and diagnostics](#36-ble-and-diagnostics). Start with
+discovery regression tests before moving any BLE code.
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point
@@ -113,14 +125,14 @@ HTTP statuses and allocation failures. Preserve every external contract.
 
 ### 3.5 Browser consistency
 
-This increment can run independently. Add delayed and failed request fixtures
-first. A mock request review reproduced an older failed poll overriding a newer
-success and an accepted scan being reported as rejected after a failed reload.
-Separate acknowledgement from synchronization and ignore obsolete responses.
-Derive pending, failed, stale and offline presentation consistently for cards
-and details using their respective receipt times. Test recovery, colors,
-estimates, focus and restart behavior. Share selected API fixtures with the
-simulator without simulating radio timing or adding runtime dependencies.
+1. Add [delayed and failed request fixtures](tests/web_smoke.mjs) for an
+   obsolete failed poll and an accepted scan followed by a failed reload.
+2. Separate acknowledgement from synchronization and ignore obsolete responses.
+   Preserve genuine failures and recovery without repeating accepted actions.
+3. Derive pending, failed, stale and offline presentation consistently for cards
+   and details using their respective receipt times. Test recovery, colors,
+   estimates, focus and restart behavior. Share selected API fixtures with the
+   simulator without simulating radio timing or adding runtime dependencies.
 
 ### 3.6 BLE and diagnostics
 

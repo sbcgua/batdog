@@ -28,8 +28,7 @@ The [72-hour T8 run on 0.6.5](docs/NOTES.md#2026-12-21---four-pack-monitoring-on
 
 The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) and [CI jobs](docs/DEVELOPMENT.md#continuous-integration) cover formatting, static analysis and regression tests. The [firmware architecture](docs/ARCHITECTURE.md), [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md) describe the behavior to preserve during refactoring.
 
-- Test delayed and failed dashboard requests. Keep successful actions visible when a follow-up poll fails and ignore obsolete responses.
-- Consolidate browser freshness and error state derivation for cards and details.
+- After integration, verify the [dashboard changes](docs/NOTES.md#2026-12-23---phase-353-card-and-detail-presentation) on the T8 during a retry, a failed check and recovery with details open.
 - Separate BLE discovery and diagnostics from connection lifecycle.
 - Correlate serial BLE diagnostics with their operation.
 - Expand coverage for BLE discovery, incomplete GATT profiles and late callbacks. Review portability assumptions before Phase 4.

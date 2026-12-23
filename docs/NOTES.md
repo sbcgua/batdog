@@ -710,3 +710,31 @@ A temporary host probe wrapped the USB capacity command's output calls. All four
 The [full local checks](DEVELOPMENT.md#local-development-checks) passed again, including 86 Python tests, the simulator, Edge, ten native suites and the T8 build. Clang-tidy and both sanitizers passed on the monitor service. The virtual 72-hour counts, HTTP memory measurements and 14,120-byte store matched 3.4.4.
 
 The local 0.6.5 image remained 1,318,000 bytes with 33% of the application slot free. The OTA client validated it offline with digest `486d994aff39f1805247571b820d68280fead4b1a1713854a481638e44828804`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
+
+## 2026-12-22 - Phase 3.5.1 browser request fixtures
+
+Two runs of the [Edge suite](UI_DEV.md#check-a-change) reproduced both issues with the unchanged dashboard from `da9f87a`. An older failed poll marked the monitor offline after a newer success, even though the newer reading stayed visible. A scan accepted with HTTP 202 appeared to have failed when its follow-up state request failed. The next poll showed the pending scan with only one scan POST recorded.
+
+The fixtures also confirmed that a late successful response could not replace a newer reading, a current poll failure retained the reading until recovery and an HTTP 409 scan rejection showed the Bluetooth busy message. The two known defects are explicit expectations for this checkpoint. Phase 3.5.2 should replace them with assertions for correct behavior.
+
+The local host checks passed with formatting, lint, 86 Python tests and the Node simulator. Only browser fixtures and documentation changed. No firmware build, hosted CI run or hardware test was performed.
+
+## 2026-12-23 - Phase 3.5.2 request ordering and acknowledgements
+
+The [Edge suite](UI_DEV.md#check-a-change) now requires correct behavior for both [previously reproduced defects](#2026-12-22---phase-351-browser-request-fixtures). A late success or failure could no longer overwrite a newer state result. An accepted scan remained acknowledged when its reload failed, while a simulated HTTP 409 still showed the Bluetooth busy message.
+
+The fixtures also checked a failed poll overtaking an accepted refresh's reload, a saved interval, a rename and a removal. After recovery the dashboard showed the saved state and the fixture recorded no duplicate scan, settings, rename or removal requests.
+
+[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state used 21,504 peak tracked bytes with a largest allocation of 1,024 bytes. The monitor store remained 14,120 bytes.
+
+The 0.6.5 image grew from 1,318,000 to 1,319,184 bytes (+1,184), leaving 33% of the slot free. Offline validation returned digest `060ce4b2fdb352a637673a3c4662b6f17e2c52d697394c31c839f744f7855fe6`. All four embedded assets matched the checkout. No hosted CI run, deployment or hardware test was performed.
+
+## 2026-12-23 - Phase 3.5.3 card and detail presentation
+
+Before the change, the [Edge fixture](../tests/web_smoke.mjs) opened details 1.5 seconds after the summary arrived. A check reported as two seconds old appeared three seconds old, and the next check appeared due in 29 seconds instead of 30. With separate receipt times, the panel showed two seconds and 30 seconds as expected.
+
+The browser tests advanced a controlled clock to the stale limit and one millisecond beyond it. The card and detail estimate expired independently. The panel kept keyboard focus, hid the estimate and returned current and power to neutral colors after a detail failure or delayed reply while offline. A simulated restart with details open cleared the readings and history. The [shared examples](../tests/api_fixtures.mjs) matched simulator names, charge percentages, signed currents and activity. The 320-pixel card layout and 390-pixel details screenshot were also inspected.
+
+[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run again completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a 1,024-byte largest allocation. The monitor store remained 14,120 bytes.
+
+The 0.6.5 image grew by 704 bytes to 1,319,888 bytes (+1,888 since Phase 3.4), leaving 33% of the slot free. Offline validation returned digest `f3f057a76189366c44a4222080c0b17330906f89c88ec16b1f806a234fc990e8`. All four embedded assets matched the checkout. No hosted CI run, deployment or hardware test was performed.

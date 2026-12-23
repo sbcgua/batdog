@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createDeviceServer } from '../tools/dev_server.mjs';
+import { representativeBatteries } from './api_fixtures.mjs';
 
 const script = fileURLToPath(new URL('../tools/dev_server.mjs', import.meta.url));
 const checks = [],
@@ -115,6 +116,16 @@ try {
   }
   assert(duringRegistration.operations.filter((job) => job.state === 'running').length <= 1);
   let value = (await complete(ids.at(-1))).value;
+  assert.deepEqual(
+    value.batteries.map(({ name, soc_pct, current_a, activity }) => ({
+      name,
+      soc_pct,
+      current_a,
+      activity,
+    })),
+    representativeBatteries,
+    'shared browser examples match the simulator API'
+  );
   assert.deepEqual(
     value.batteries.map((b) => [b.soc_pct, b.activity]),
     [

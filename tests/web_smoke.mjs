@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { representativeBatteries } from './api_fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'build', 'web-tests');
@@ -161,7 +162,7 @@ const server = http.createServer(async (req, res) => {
       fixture.stale_after_ms = body.interval_minutes ? fixture.freshness_ms + 60000 : 60000;
       return send({ saved: true }, 202);
     }
-    if (url.pathname === '/api/refresh') return send({ operations: [job('refresh')] });
+    if (url.pathname === '/api/refresh') return send({ operations: [job('refresh')] }, 202);
     if (url.pathname === '/api/scan') {
       fixture.scan_generation = job('scan');
       fixture.discovered = [
@@ -176,7 +177,7 @@ const server = http.createServer(async (req, res) => {
       ];
       fixture.scan_pending = true;
       fixture.operations.at(-1).state = 'running';
-      return send({ operation: fixture.scan_generation });
+      return send({ operation: fixture.scan_generation }, 202);
     }
     if (url.pathname === '/api/register') {
       assert.equal(body.scan_generation, fixture.scan_generation);
@@ -190,16 +191,16 @@ const server = http.createServer(async (req, res) => {
       };
       fixture.batteries.push(added);
       fixture.discovered[0].registered = true;
-      return send({ operation: job('register', added.name) });
+      return send({ operation: job('register', added.name) }, 202);
     }
     const [, , , id, operation] = url.pathname.split('/');
     const entry = fixture.batteries.find((item) => item.id === id);
     if (!entry) return send({ error: 'not_found' }, 404);
     if (operation === 'rename') Object.assign(entry, { name: body.name, app_suffix: body.app_suffix });
     else if (operation === 'remove') fixture.batteries = fixture.batteries.filter((item) => item.id !== id);
-    else if (operation === 'refresh') return send({ operation: job('refresh', entry.name) });
+    else if (operation === 'refresh') return send({ operation: job('refresh', entry.name) }, 202);
     else return send({ error: 'not_found' }, 404);
-    return send({ saved: true });
+    return send({ saved: true }, 202);
   }
   const assets = {
     '/': ['index.html', 'text/html'],
@@ -314,6 +315,247 @@ try {
     await waitFor(
       `!globalThis.__batdog_previous_document && document.readyState === 'complete' && document.querySelectorAll('#batteries .card').length === ${count} && document.getElementById('connection')?.textContent === 'Connected to monitor'`
     );
+  }
+
+  async function checkRequestOrdering() {
+    // Drive poll() explicitly on this page. Leave request timeouts and other timers alone.
+    const script = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+      source: `const schedule = window.setTimeout;
+        window.setTimeout = (fn, ...args) => fn === window.poll ? 0 : schedule(fn, ...args);`,
+    });
+    setFleet(1);
+    await reload(1);
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.identifier });
+    const online = "document.getElementById('monitor-status').classList.contains('online')";
+    const soc = "document.querySelector('#batteries .soc').textContent";
+    const scanStatus = "document.getElementById('scan-status').textContent";
+    await evaluate(`
+      const realFetch = window.fetch;
+      function interceptOnce(path, reply) {
+        window.fetch = (url, options) => {
+          if (url !== path) return realFetch(url, options);
+          window.fetch = realFetch;
+          return reply();
+        };
+      }
+      function failState() {
+        interceptOnce('/api/state', () => Promise.reject(new TypeError('fixture network failure')));
+      }
+      function holdPoll() {
+        const gate = Promise.withResolvers();
+        interceptOnce('/api/state', () => gate.promise);
+        return { ...gate, done: poll() };
+      }
+    `);
+    // A slow success must never overwrite a more recent reading.
+    assert.equal(await evaluate(soc), '80%');
+    await evaluate("fetch('/api/state').then(response => { globalThis.previous = response; })");
+    await evaluate('globalThis.older = holdPoll(); void 0');
+    fixture.batteries[0].soc_pct = 72;
+    await evaluate('load()');
+    assert.equal(await evaluate(soc), '72%');
+    await evaluate('older.resolve(previous); older.done');
+    assert.equal(await evaluate(soc), '72%');
+    assert(await evaluate(online));
+
+    // A current failure still marks the cached reading offline until a successful poll.
+    await evaluate('failState(); poll()');
+    assert.equal(await evaluate(online), false);
+    assert.equal(await evaluate(soc), '72%');
+    await evaluate('poll()');
+    assert(await evaluate(online));
+
+    await evaluate('globalThis.older = holdPoll(); void 0');
+    fixture.batteries[0].soc_pct = 65;
+    await evaluate('load()');
+    assert(await evaluate(online));
+    await evaluate("older.reject(new TypeError('late failure')); older.done");
+    assert.equal(await evaluate(soc), '65%');
+    assert(await evaluate(online), 'An obsolete failure cannot mark a newer snapshot offline');
+
+    await evaluate("fetch('/api/state').then(response => { globalThis.previous = response; })");
+    await evaluate('globalThis.older = holdPoll(); failState(); poll()');
+    await evaluate('older.resolve(previous); older.done');
+    assert.equal(await evaluate(online), false, 'An obsolete success cannot clear a newer failure');
+    await evaluate('poll()');
+    assert(await evaluate(online));
+
+    // A newer failed poll can supersede the refresh reload. The POST is still accepted.
+    await evaluate(`
+      globalThis.reloadGate = Promise.withResolvers();
+      interceptOnce('/api/state', () => reloadGate.promise);
+      document.getElementById('refresh').click();
+    `);
+    await waitFor('window.fetch === realFetch');
+    await evaluate('failState(); poll()');
+    assert.match(await evaluate("document.getElementById('message').textContent"), /Refresh accepted/);
+    await evaluate("reloadGate.reject(new TypeError('late reload failure'))");
+    await evaluate('poll()');
+    assert.equal(await evaluate("document.getElementById('message').textContent"), '');
+
+    // Compare an actual POST rejection with a 202 followed by a failed GET.
+    await evaluate(`
+      interceptOnce('/api/scan', () => Promise.resolve(Response.json({error: 'ble_busy'}, {status: 409})));
+      document.getElementById('discover').click();
+    `);
+    await waitFor(`${scanStatus}.includes('Could not start scan. Bluetooth is busy')`);
+    const before = requests.length;
+    await evaluate("failState(); document.getElementById('scan').click()");
+    await waitFor(`!${online}`);
+    assert.deepEqual(requests.slice(before), [{ path: '/api/scan', body: {} }]);
+    assert(fixture.scan_pending);
+    assert.match(await evaluate(scanStatus), /^Scan accepted/);
+    await evaluate('poll()');
+    assert.match(await evaluate(scanStatus), /Scan queued/);
+    assert.equal(requests.length, before + 1, 'Recovery never repeats the scan POST');
+
+    fixture.scan_pending = false;
+    fixture.operations.at(-1).state = 'done';
+    await evaluate('poll()');
+    await evaluate(`
+      document.getElementById('monitoring').open = true;
+      document.getElementById('interval').value = '12';
+      document.getElementById('interval').dispatchEvent(new Event('change'));
+      failState();
+      document.getElementById('monitoring-form').requestSubmit();
+    `);
+    await waitFor(`!${online}`);
+    assert.match(await evaluate("document.getElementById('monitoring-message').textContent"), /Saved.*12/);
+    assert.equal(await evaluate("document.getElementById('interval').value"), '12');
+    await evaluate('poll()');
+    assert.equal(fixture.monitoring.interval_minutes, 12);
+
+    await evaluate("document.querySelector('#batteries .name').click()");
+    await waitFor("!!document.querySelector('.detail-current')");
+    await evaluate(`
+      document.getElementById('detail-rename').click();
+      document.getElementById('name').value = 'Confirmed name';
+      failState();
+      document.getElementById('edit-form').requestSubmit();
+    `);
+    await waitFor(`!${online}`);
+    assert(
+      await evaluate(
+        "!document.getElementById('editor').open && !document.getElementById('edit-error').textContent"
+      )
+    );
+    assert.match(await evaluate("document.getElementById('detail-status').textContent"), /Battery saved/);
+    await evaluate('poll()');
+    assert.equal(await evaluate("document.getElementById('detail-title').textContent"), 'Confirmed name');
+    await evaluate("failState(); document.getElementById('detail-refresh').click()");
+    await waitFor(`!${online}`);
+    assert.match(await evaluate("document.getElementById('detail-status').textContent"), /Refresh accepted/);
+    await evaluate('poll()');
+    await evaluate(
+      "failState(); globalThis.confirm = () => true; document.getElementById('detail-remove').click()"
+    );
+    await waitFor(`!${online} && !document.getElementById('detail').open`);
+    await evaluate('poll()');
+    assert.equal(await evaluate("document.querySelectorAll('#batteries .card').length"), 0);
+    assert.deepEqual(
+      requests.slice(before).map((item) => item.path),
+      [
+        '/api/scan',
+        '/api/settings',
+        '/api/batteries/020000000001-0/rename',
+        '/api/batteries/020000000001-0/refresh',
+        '/api/batteries/020000000001-0/remove',
+      ]
+    );
+  }
+  // Use the manually polled page from checkRequestOrdering. Advance only the dashboard clock.
+  async function checkReadingPresentation() {
+    setFleet(1);
+    const pack = fixture.batteries[0];
+    Object.assign(pack, { age_ms: 358000, last_attempt_age_ms: 2000, next_check_in_ms: 30000 });
+    const badge = "document.querySelector('#batteries .badge').textContent";
+    const status = "document.getElementById('detail-status').textContent";
+    const estimate = "document.getElementById('analytics-values').lastElementChild.textContent";
+    const neutral =
+      "['.detail-current', '.detail-power'].every(selector => !document.querySelector(selector).matches('.charging,.discharging'))";
+    await evaluate('globalThis.clock = 1000; performance.now = () => clock; poll()');
+    await evaluate("clock = 2500; document.querySelector('#batteries .name').click()");
+    await waitFor("!!document.querySelector('.detail-current')");
+    assert.match(await evaluate(status), /Last check 2s ago.*Next in 30s/);
+    await evaluate("document.getElementById('discharge-session-info').focus(); clock = 3000");
+    await waitFor("document.querySelector('#batteries .age').textContent.includes('Next in 28s')");
+    assert.equal(await evaluate(badge), 'Charging', 'The exact stale limit is still fresh');
+    await evaluate('clock = 3001');
+    await waitFor(`${badge}.includes('last observed')`);
+    assert(await evaluate("document.querySelector('#batteries .card').classList.contains('stale')"));
+    assert.equal(await evaluate("document.querySelector('.card-estimate').textContent"), '');
+    assert.equal(await evaluate(estimate), '12.3 h', 'The later detail has its own receipt time');
+    assert(await evaluate("document.querySelector('.detail-current').classList.contains('charging')"));
+    await evaluate('clock = 4501');
+    await waitFor(`${estimate} === '—'`);
+    assert(await evaluate(neutral));
+    assert.match(await evaluate(status), /Last check 4s ago.*Next in 28s/);
+    assert.equal(await evaluate('document.activeElement.id'), 'discharge-session-info');
+
+    pack.age_ms = 2000;
+    await evaluate('poll()');
+    assert.equal(await evaluate(badge), 'Charging');
+    assert.equal(await evaluate(estimate), '12.3 h');
+    assert.equal(await evaluate('document.activeElement.id'), 'discharge-session-info');
+    // An older detail may complete after a newer state failure. Never restore an offline ETA.
+    await evaluate(`
+      globalThis.detailGate = Promise.withResolvers();
+      interceptOnce('/api/batteries/' + detailId, () => detailGate.promise);
+      globalThis.delayedDetail = loadDetail(detailId);
+      failState(); poll();
+    `);
+    await evaluate("detailGate.resolve(fetch('/api/batteries/' + detailId)); delayedDetail");
+    assert.equal(await evaluate(estimate), '—');
+    assert(await evaluate(neutral));
+    await evaluate('poll()');
+    assert.equal(await evaluate(estimate), '12.3 h');
+    await evaluate(`
+      interceptOnce('/api/batteries/' + detailId, () => Promise.reject(new TypeError('detail failed')));
+      poll();
+    `);
+    assert.match(await evaluate(status), /Could not load details/);
+    assert.equal(await evaluate(estimate), '—');
+    assert(await evaluate(neutral));
+    assert.match(await evaluate("document.querySelector('.card-estimate').textContent"), /12.3 h/);
+    await evaluate('poll()');
+    assert.equal(await evaluate(estimate), '12.3 h');
+    assert.equal(await evaluate(neutral), false);
+
+    // The detail endpoint can already see a new check while the card still has the previous state.
+    pack.pending = true;
+    await evaluate('loadDetail(detailId)');
+    assert.match(await evaluate(status), /Refresh queued/);
+    assert(await evaluate("document.getElementById('detail-remove').disabled"));
+    assert.equal(await evaluate(estimate), '12.3 h');
+
+    // Simulate another client restarting the monitor while this tab has details open.
+    fixture.uptime_ms = 1000;
+    Object.assign(pack, {
+      has_sample: false,
+      pending: false,
+      stale: true,
+      activity: 'Unknown',
+      soc_pct: null,
+      voltage_v: null,
+      current_a: null,
+      last_check_result: 'never',
+      last_attempt_age_ms: null,
+      age_ms: null,
+      next_check_in_ms: 4000,
+    });
+    await evaluate('poll()');
+    assert.match(await evaluate(status), /Not read yet.*Not checked yet/);
+    assert.equal(await evaluate(estimate), '—');
+    assert(await evaluate(neutral));
+    assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), 'Unknown');
+    assert.equal(await evaluate("document.querySelector('#batteries .soc').textContent"), '—');
+    assert(
+      await evaluate(
+        "document.getElementById('soc-chart').getAttribute('aria-label').includes('0 ten-minute slots')"
+      )
+    );
+    assert.equal(await evaluate('document.activeElement.id'), 'discharge-session-info');
+    assert(await evaluate("!document.getElementById('detail-refresh').disabled"));
   }
   async function checkCurrentColor(direction) {
     for (const scheme of ['light', 'dark']) {
@@ -593,12 +835,6 @@ try {
   );
 
   setFleet(4);
-  const demos = [
-    { name: 'Demo Full', soc_pct: 100, current_a: 0, activity: 'Idle' },
-    { name: 'Demo Half', soc_pct: 50, current_a: 0, activity: 'Idle' },
-    { name: 'Demo Load', soc_pct: 80, current_a: -4, activity: 'Discharging' },
-    { name: 'Demo Charge', soc_pct: 30, current_a: 5, activity: 'Charging' },
-  ];
   fixture.batteries.forEach((entry, index) =>
     Object.assign(
       entry,
@@ -609,7 +845,7 @@ try {
         voltage_v: 13.1,
         app_suffix: String(index + 1).padStart(4, '0'),
       },
-      demos[index]
+      representativeBatteries[index]
     )
   );
   for (const [width, height, mobile] of [
@@ -870,13 +1106,18 @@ try {
     ),
     'Offline power is neutral'
   );
+  await checkRequestOrdering();
+  await checkReadingPresentation();
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {
     passed: true,
     browser: 'Microsoft Edge headless',
-    fixture_fleets: [0, 4, 5, 10],
+    fixture_fleets: [0, 1, 4, 5, 10],
     checks: [
       'cached/unknown/stale/error/activity display',
+      'independent card and detail clocks, stale boundary, delayed offline details and detail recovery',
+      'obsolete successes and failures, current poll failure and recovery, genuine scan rejection',
+      'scan, settings, rename and removal acknowledgements survive failed reloads without repeated POSTs',
       'retry, retained sample on failure and recovery across card and open details',
       'distinct activity colors',
       'untrusted names escaped',

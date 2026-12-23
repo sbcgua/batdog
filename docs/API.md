@@ -62,6 +62,8 @@ A response with `operation` or `operations` acknowledges queued or shared work. 
 
 Only 24 operation records fit. Their array order can change as slots are reused, and IDs start over after reboot. If an ID disappears or a request loses its response, reread state before retrying. A failed follow-up GET can leave a successful POST in effect.
 
+The dashboard treats an acknowledgement and the following state reload separately. If the reload fails after a scan was accepted, the dashboard keeps the acknowledgement and polls for the result without repeating the scan. Only the most recently started state request can replace the cached state or change the connection indicator.
+
 ## Read monitor state
 
 | Fields in `/api/state` | Meaning |
