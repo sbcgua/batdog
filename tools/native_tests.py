@@ -56,7 +56,10 @@ def run_native_tests(root: Path, sdk: Path, build: Path):
         if cjson in includes:
             command.append(cjson_object)
         subprocess.run([*command, "-o", executable], check=True)
-        subprocess.run([executable], check=True)
+        args = [executable]
+        if name == "http_resources":
+            args.append(build / "browser-readings.jsonl")
+        subprocess.run(args, check=True)
 
 
 if __name__ == "__main__":

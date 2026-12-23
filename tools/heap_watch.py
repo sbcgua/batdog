@@ -15,7 +15,6 @@ except ImportError:
     from wifi import PrivateTranscript
 
 
-STATUS = re.compile(r'status board=ttgo-t8 uptime_ms=(\d+) heap_free=(\d+) heap_min=(\d+)')
 OPERATION = r'I \((\d+)\) monitor: Operation (\d+) '
 START = re.compile(OPERATION + r'started: (refresh|scan|register) .* attempt=(\d+)')
 RESULT = re.compile(OPERATION + r'result=(\S+) duration_ms=(\d+)')
@@ -28,7 +27,7 @@ def sample(session):
     deadline = time.monotonic() + 2
     while True:
         line = session.line_until(deadline)
-        if match := STATUS.fullmatch(line):
+        if match := device.STATUS.fullmatch(line):
             uptime, free, minimum = map(int, match.groups())
             return dict(uptime_ms=uptime, heap_free=free, heap_min=minimum, events=events)
         if match := START.fullmatch(line):

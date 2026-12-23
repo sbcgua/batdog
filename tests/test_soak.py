@@ -320,7 +320,7 @@ class SoakTests(unittest.TestCase):
 
         client = Mock(host='device', status=Mock(side_effect=sample))
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            soak.ota, 'ROOT', Path(directory)
+            soak.ota, 'DEFAULT_BUILD', Path(directory) / 'build/ttgo-t8'
         ), patch.object(soak.ota, 'validate_trust', return_value={}), patch.object(
             soak.ota, 'Client', return_value=client
         ) as create, patch.object(soak.ota, 'password_prompt', return_value='private-password'), patch.object(

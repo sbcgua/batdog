@@ -1,6 +1,6 @@
 # Firmware architecture
 
-Batdog 0.6.5 runs on the TTGO T8. The ESP32 schedules battery checks, keeps the
+Batdog runs on the TTGO T8. The ESP32 schedules battery checks, keeps the
 latest readings and serves the dashboard. Closing the browser leaves automatic
 checks running. A dashboard GET reads the cache. Only a scheduled check or an
 explicit request starts Bluetooth work.
@@ -219,8 +219,8 @@ fault occurred, so recovery from that fault remains covered by [simulation](../t
 Use the [measurement guide](DEVELOPMENT.md#resource-and-stability-checks) when
 changing these budgets.
 
-For a future board, review the [build target](../tools/toolchain.json),
-[SDK defaults](../sdkconfig.defaults), UART0 console, flash layout and board
-identity together. The [USB helper](../tools/device.py), [OTA client](../tools/ota.py)
-and firmware image policy each check target assumptions. The current build
-targets the original ESP32 and uses no PSRAM.
+The [board name](../main/board.hpp) appears in the boot banner, USB status and
+authenticated OTA status. The [USB helper](../tools/device.py) and OTA client
+share the expected name and build directory. The current build targets the
+original ESP32, uses UART0 at 115200 8N1 and requires no PSRAM. See the
+[porting checklist](PORTING.md) for target, flash and compatibility checks.

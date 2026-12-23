@@ -10,18 +10,19 @@ import struct
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools import ota
 
 
-def image(payload_size=256):
+def image(payload_size=256, *, chip=0, project=b'batdog', version=b'0.4.0'):
     payload = bytearray(payload_size)
     payload[:4] = b'\x32\x54\xcd\xab'
-    payload[16:22] = b'0.4.0\0'
-    payload[48:55] = b'batdog\0'
+    payload[16:48] = version.ljust(32, b'\0')
+    payload[48:80] = project.ljust(32, b'\0')
     header = bytearray(24)
     header[0], header[1], header[23] = 0xE9, 1, 1
+    struct.pack_into('<H', header, 12, chip)
     data = header + struct.pack('<II', 0x3F400020, len(payload)) + payload
     checksum = 0xEF
     for byte in payload:
@@ -31,6 +32,29 @@ def image(payload_size=256):
 
 
 class OtaToolsTests(unittest.TestCase):
+    def test_descriptor_policy_with_valid_checksums(self):
+        for version in (b'0.4.0', b'0.6.5', b'1.0.0', b'999.999.999', b'0.4.' + b'0' * 27):
+            self.assertEqual(ota.validate_image(image(version=version))['version'], version.decode())
+        for fields, reason in (
+            ({'chip': 5}, 'target'),
+            ({'chip': 256}, 'target'),
+            ({'project': b'batdog-test'}, 'project'),
+            ({'version': b'0.3.999'}, 'OTA-capable'),
+            ({'version': b'1.1000.0'}, 'OTA-capable'),
+            ({'version': b'0.4.' + b'0' * 28}, 'OTA-capable'),
+        ):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ota.OtaError, reason):
+                ota.validate_image(image(**fields))
+
+    def test_application_slot_boundary(self):
+        # One segment, 32 header bytes, 16 bytes of padding/checksum and 32 digest bytes.
+        size = 0x1E0000
+        exact = image(size - 80)
+        self.assertEqual(len(exact), size)
+        ota.validate_image(exact)
+        with self.assertRaisesRegex(ota.OtaError, 'fits the OTA slot'):
+            ota.validate_image(image(size - 64))
+
     def test_image_integrity_and_target(self):
         valid = image()
         self.assertEqual(ota.validate_image(valid)['version'], '0.4.0')
@@ -216,6 +240,65 @@ class OtaToolsTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(3)
+
+    def test_upload_requires_confirmed_t8_in_a_known_slot_before_post(self):
+        for bad in (
+            {'board': 'other'},
+            {'partition': None},
+            {'partition': 'factory'},
+            {'boot_confirmed': 'false'},
+            {'boot_confirmed': 1},
+            {'reboot_pending': True},
+        ):
+            client = Mock()
+            client.status.return_value = dict(
+                {'board': 'ttgo-t8', 'partition': 'ota_1', 'boot_confirmed': True}, **bad
+            )
+            with self.subTest(bad=bad):
+                with self.assertRaises(ota.OtaError):
+                    ota.upload(client, image(), wait=0)
+                client.request.assert_not_called()
+
+    def test_upload_rejects_malformed_or_mismatched_confirmation(self):
+        data = image()
+        before = {'board': 'ttgo-t8', 'partition': 'ota_1', 'boot_confirmed': True}
+        after = dict(before, partition='ota_0', firmware='0.4.0', image_digest=data[-32:].hex())
+        for bad in (
+            {'board': 'other'},
+            {'partition': 'factory'},
+            {'partition': None},
+            {'boot_confirmed': 'false'},
+            {'boot_confirmed': 1},
+            {'firmware': '0.4.1'},
+            {'image_digest': '0' * 64},
+        ):
+            client = Mock()
+            status = {**after, **bad}
+            if status['partition'] is None:
+                del status['partition']
+            client.status.side_effect = [before, status]
+            client.request.return_value = {'accepted': True}
+            with self.subTest(bad=bad), patch.object(
+                ota.time, 'monotonic', side_effect=[0, 0, 2]
+            ), patch.object(ota.time, 'sleep'), self.assertRaises(ota.OtaError):
+                ota.upload(client, data, wait=1)
+
+    def test_upload_waits_for_opposite_slot_and_confirmation(self):
+        data = image()
+        before = {'board': 'ttgo-t8', 'partition': 'ota_1', 'boot_confirmed': True}
+        after = dict(before, partition='ota_0', firmware='0.4.0', image_digest=data[-32:].hex())
+        client = Mock()
+        client.status.side_effect = [
+            before,
+            before,
+            ConnectionResetError(),
+            dict(after, boot_confirmed=False),
+            after,
+        ]
+        client.request.return_value = {'accepted': True}
+        with patch.object(ota.time, 'sleep'):
+            self.assertEqual(ota.upload(client, data), after)
+        client.request.assert_called_once()
 
     def test_upload_does_not_report_success_on_old_or_unconfirmed_boot(self):
         class Client:

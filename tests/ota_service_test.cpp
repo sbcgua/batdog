@@ -270,6 +270,8 @@ int main() {
     resource_metrics::https.value = 2345;
     resource_metrics::main_task.value = 3210;
     ota_service::diagnostic(json, sizeof(json));
+    assert(std::strstr(json, R"("board":"ttgo-t8","image_digest":)"));
+    assert(std::strstr(json, R"("partition":"ota_0","boot_confirmed":true,)"));
     assert(std::strstr(
         json, R"("http_stack_min":1024,"https_stack_min":2345,"ble_stack_min":null,"main_stack_min":3210,)"));
     assert(std::strstr(

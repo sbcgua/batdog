@@ -13,7 +13,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BUILD = ROOT / "build" / "ttgo-t8"
+BOARD = "ttgo-t8"
+DEFAULT_BUILD = ROOT / "build" / BOARD
+STATUS = re.compile(rf"status board={re.escape(BOARD)} uptime_ms=(\d+) heap_free=(\d+) heap_min=(\d+)")
 MAX_LINE_BYTES = 4096
 
 
@@ -160,7 +162,7 @@ def smoke(port: str, count: int, transcript: Transcript):
         session.request("ping", "pong")
         session.send("status")
         status = session.wait_for(lambda line: line.startswith("status "))
-        if not re.fullmatch(r"status board=ttgo-t8 uptime_ms=\d+ heap_free=\d+ heap_min=\d+", status):
+        if not STATUS.fullmatch(status):
             raise ValueError(f"Unexpected T8 status: {status!r}")
         ping_batch(session, count, "before")
         session.request("invalid-command", "error unknown_command")
@@ -170,7 +172,7 @@ def smoke(port: str, count: int, transcript: Transcript):
         session.request("ping recovered", "pong recovered")
         session.request("reboot", "rebooting")
         ready = session.wait_for(lambda line: line.startswith("ready "), timeout=10)
-        if not re.fullmatch(r"ready board=ttgo-t8 firmware=\S+ protocol=1", ready):
+        if not re.fullmatch(rf"ready board={re.escape(BOARD)} firmware=\S+ protocol=1", ready):
             raise ValueError(f"Unexpected boot banner: {ready!r}")
         ping_batch(session, count, "after")
 

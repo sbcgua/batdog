@@ -25,7 +25,7 @@ With Edge installed and the [SSH builder](WSLC.md#start-and-build) running, use 
 ./.tools/venv/Scripts/python.exe tools/check.py
 ```
 
-This checks formatting and lint, runs the Python, simulator and Edge suites, then requests the usual SSH build with native tests. It stops on failure. A successful build replaces the local firmware artifacts and reports the application size. No board is required and nothing is flashed.
+This checks formatting and lint, runs the Python and simulator suites, then requests the SSH build with native tests. Edge runs last so it can replay fresh state and detail responses from the native HTTP suite. The command stops on failure. A successful build replaces local firmware artifacts even if a later browser test fails. Check the final exit code. No board is required and nothing is flashed.
 
 - Add `--host-only` for formatting, lint, Python and simulator checks without Edge or SSH.
 - Use `--format` by itself to rewrite C++ sources and headers with clang-format, Python with Ruff and JavaScript with Prettier. Review the diff before running the checks again. Keep formatting separate from behavior changes.
@@ -72,7 +72,7 @@ node tests/dev_server_test.mjs
 node tests/web_smoke.mjs
 ```
 
-The simulator suite writes to `build/dev-server/`. Browser fixtures and screenshots go under `build/web-tests/`. Fixture results cover UI behavior at different registry sizes. BLE, memory, and phone-browser acceptance require separate hardware checks.
+The simulator suite writes to `build/dev-server/`. Browser fixtures and screenshots go under `build/web-tests/`. The standalone Edge command above uses browser fixtures only. To repeat the native response replay after a successful SSH build, run `node tests/web_smoke.mjs build/ttgo-t8/browser-readings.jsonl`. The result file records `native_readings`. BLE, memory, and phone-browser acceptance require separate hardware checks.
 
 ## USB serial
 
@@ -134,6 +134,19 @@ From a terminal with access to the device’s LAN, substitute its IP address.
 The checker compares embedded assets to the checkout, monitors cached state/details and response times, exercises malformed requests, and verifies scan deduplication. It scans advertisements without reading or changing registered batteries. Results go to `build/ttgo-t8/http-check-*.json`. Use a matching firmware checkout for asset comparison. A local socket permission error calls for rerunning from a terminal with LAN access.
 
 Build logs, screenshots, captures, and the private inventory are ignored by Git. Back them up separately if you need them when moving the checkout. See [historical verification notes](NOTES.md) for dated evidence.
+
+## T8 acceptance after an update
+
+Reserve 30–45 minutes for a first pass. Record the current slot, version, digest, registrations, interval and capacity overrides before an approved update. Keep USB recovery available. Stop any existing recorder before using the OTA helper.
+
+1. Check [OTA confirmation](OTA.md#upload-an-update) against the intended build. Verify the opposite slot, expected image digest, confirmed boot and HTTPS availability. Check saved settings after restart. Readings and history start empty.
+2. Check the dashboard on a phone. Let automatic checks run, open details, refresh one battery and then all batteries. Compare cards, details, chart, signed power and activity. Check the next scheduled cycle.
+3. Use **+ Add** and **Scan again**. Verify known packs appear as saved. If a spare pack is available and a new registration is wanted, verify the read completes before the battery is saved. Keep existing registrations intact.
+4. With a previously read pack temporarily unavailable, watch for a retry. A final failure should retain the sample, show its age and hide estimates. Restore reachability and check recovery with details open. Record any unobserved steps as untested.
+5. Run a [USB scan and repeated reads](#ble-diagnostics-on-hardware). Check busy rejection during other BLE work and retry once idle. If a scan times out, try a fresh scan and read. Opening USB may reset the board. Avoid the rebooting smoke and monitor commands during monitoring.
+6. Restore the original interval and close competing clients. Run the [five-minute paired check and then the 72-hour recording](#read-only-hardware-run). Review resets, cleanup stages, retained readings, state failures, heap, largest free block, stack headroom and transport errors. Capture fault evidence before intervening.
+
+Keep deliberate rollback, interrupted writes, power cuts, corrupt settings and forced BLE faults for a separate recovery session with explicit approval and USB access.
 
 ## Resource and stability checks
 

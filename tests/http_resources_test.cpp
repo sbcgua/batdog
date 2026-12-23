@@ -4,6 +4,7 @@
 #include "resource_metrics.hpp"
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 
 namespace {
 struct Costs {
@@ -121,7 +122,40 @@ void check_acknowledgement_failures() {
     fail_ack("/api/batteries/020000000001-0/remove");
 }
 
-void check_post_operations() {
+// Feed the browser both real response shapes during a single pack's retry and recovery.
+void check_read_sequence(const char *output) {
+    std::ofstream file;
+    if (output)
+        file.open(output);
+    auto snapshot = [&] {
+        auto state = get("/api/state");
+        auto detail = get("/api/batteries/020000000001-0");
+        assert(state.status == "200 OK" && detail.status == "200 OK");
+        if (output)
+            file << R"({"state":)" << state.response << R"(,"detail":)" << detail.response << "}\n";
+    };
+    post("/api/settings", R"({"interval_minutes":5})");
+    snapshot();
+    post("/api/refresh", "{}");
+    battery::Result failure;
+    failure.error = battery::Error::connect_failed();
+    run_next(failure);
+    snapshot();
+    now += 1000;
+    run_next(failure);
+    snapshot();
+    post("/api/refresh", "{}");
+    auto recovered = good();
+    recovered.sample.soc_pct = 72;
+    run_next(recovered);
+    snapshot();
+    if (output) {
+        file.close();
+        assert(file.good());
+    }
+}
+
+void check_post_operations(const char *output) {
     auto &store = monitor_service::store;
     assert(post("/api/scan", "{}") == R"({"operation":1})");
     battery::Result scan;
@@ -154,6 +188,7 @@ void check_post_operations() {
     assert(post("/api/batteries/020000000001-0/refresh", "{}") == R"({"operation":3})");
     assert(post("/api/refresh", R"({"only_stale":true})") == R"({"operations":[3]})");
     run_next(good());
+    check_read_sequence(output);
     assert(post("/api/batteries/020000000001-0/remove", "{}") == R"({"saved":true})");
     assert(store.config.count == 0);
     disk.clear();
@@ -465,12 +500,12 @@ void check_post_errors() {
     expect("/api/settings", "[]", "400 Bad Request", "invalid_json");
 }
 } // namespace
-int main() {
+int main(int argc, char **argv) {
     assert(web_server::initialize());
     assert(monitor_service::initialize());
     measure("/api/state");
     assert(resource_metrics::state_build_us.value == 0);
-    check_post_operations();
+    check_post_operations(argc > 1 ? argv[1] : nullptr);
     fill();
     check_full();
     measure("/api/state");

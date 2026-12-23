@@ -33,6 +33,13 @@ def prepare_tools_cache():
     print(f"SDK writable cache: {cache}; installed binaries remain under {installed}", flush=True)
 
 
+def verify_target(build: Path, expected: str):
+    project = json.loads((build / "project_description.json").read_text())
+    flash = json.loads((build / "flasher_args.json").read_text())
+    if project["target"] != expected or flash["extra_esptool_args"]["chip"] != expected:
+        raise RuntimeError(f"Generated project and flash plan must both target {expected}")
+
+
 def main():
     root = Path(__file__).resolve().parent.parent
     settings = json.loads((root / "tools/toolchain.json").read_text())
@@ -103,6 +110,7 @@ def main():
         cwd=root,
         check=True,
     )
+    verify_target(build, settings["target"])
     environment = {
         "idf_version": version,
         "target": settings["target"],

@@ -60,4 +60,6 @@ The request ordering tests drive polling manually on a fresh page and control wh
 
 Both suites use the [four demo readings](../tests/api_fixtures.mjs). The simulator tests compare them with API responses. Edge uses them to check layouts. A separate one-battery fixture advances the browser clock to test when the card and details become stale, including the exact threshold and one millisecond beyond it.
 
+The [full local checks](DEVELOPMENT.md#local-development-checks) also replay the native HTTP handlers' synthetic state and detail responses in Edge through success, retry, failure and recovery. The scan fixture publishes candidates on success and retains the previous successful generation during a failed rescan.
+
 Check the narrow and desktop layouts, light and dark themes, touch controls, keyboard focus, stale readings and offline behavior. For favicon changes, see the [retained designs and packaging steps](design/favicon-options/README.md). To ship a change, [build the firmware](DEVELOPMENT.md) and follow the [update guide](OTA.md).

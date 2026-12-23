@@ -28,13 +28,14 @@ The [72-hour T8 run on 0.6.5](docs/NOTES.md#2026-12-21---four-pack-monitoring-on
 
 The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) and [CI jobs](docs/DEVELOPMENT.md#continuous-integration) cover formatting, static analysis and regression tests. The [firmware architecture](docs/ARCHITECTURE.md), [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md) describe the behavior to preserve during refactoring.
 
-- After integration, verify the [dashboard changes](docs/NOTES.md#2026-12-23---phase-353-card-and-detail-presentation) on the T8 during a retry, a failed check and recovery with details open.
-- Check [USB scan and read captures](docs/DEVELOPMENT.md#ble-diagnostics-on-hardware) on the T8 after integration. Include repeated reads, busy rejection and recovery after a cancelled scan. Follow with extended monitoring.
-- Review board identity, console, image validation and flash layout assumptions before Phase 4.
+Phase 3 implementation passed [local integration checks on 0.6.6](docs/NOTES.md#2026-12-23---phase-37-integration-on-066). The T8 still runs 0.6.5.
+
+- Verify hosted CI for the integrated revision. After an approved update, run the [short T8 acceptance checks](docs/DEVELOPMENT.md#t8-acceptance-after-an-update), including saved settings, dashboard recovery with details open and repeated USB reads.
+- Follow with [extended monitoring](docs/DEVELOPMENT.md#read-only-hardware-run). Check for cleanup faults, lost readings, restarts and resource changes against the previous four-pack run.
 
 ## Phase 4 · Future ports
 
-- Define board-specific build and configuration boundaries, and test persisted-format compatibility across migration and rollback.
+- Follow the [porting checklist](docs/PORTING.md) for build boundaries, USB recovery, image compatibility, persisted formats and rollback.
 - Revisit additional boards when needed. Candidates include M5Stamp C3, an as-yet-unspecified LILYGO T-Display, and the optional Stamp Pico. Validate each chosen target independently.
 
 MQTT and Home Assistant remain deferred.

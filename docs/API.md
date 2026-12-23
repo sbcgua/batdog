@@ -1,6 +1,6 @@
 # Dashboard HTTP API
 
-Batdog 0.6.5 serves JSON on the dashboard origin, normally `http://batdog.local` on port 80. **Use a trusted LAN.** Anyone who can reach the dashboard can read battery identifiers, change settings and restart the monitor. Firmware uploads and authenticated status use the separate [HTTPS OTA service](OTA.md).
+Batdog serves JSON on the dashboard origin, normally `http://batdog.local` on port 80. **Use a trusted LAN.** Anyone who can reach the dashboard can read battery identifiers, change settings and restart the monitor. Firmware uploads and authenticated status use the separate [HTTPS OTA service](OTA.md).
 
 ## Requests
 

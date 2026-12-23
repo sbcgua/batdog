@@ -58,7 +58,27 @@ without changing the firmware protocol. [Local verification](docs/NOTES.md#2026-
 passed with a 1,319,952-byte T8 image and unchanged HTTP memory use.
 Phase 3.6 is complete locally. Hosted CI and hardware remain unverified.
 
-Next is [3.7, integration and future ports](#37-integration-and-future-ports).
+3.7.1 aligned host and firmware version checks and tightened [OTA confirmation](docs/OTA.md#upload-an-update).
+The 14 Python OTA tests and both native OTA suites passed. The existing 0.6.5
+image passed offline validation.
+
+3.7.2 shared the T8 identity across the firmware status reports and the USB
+and OTA helpers. The builder checks both generated targets. All 54 targeted
+Python tests, ten native suites and the SSH build passed with an unchanged
+1,319,952-byte application size.
+
+3.7.3 corrected scan generation timing in the browser fixture. Edge passed
+the rescan and registration cases and replayed four pairs of responses from
+the native HTTP handlers through retry, failure and recovery.
+
+3.7.4 documented [porting assumptions](docs/PORTING.md) and the
+[T8 acceptance plan](docs/DEVELOPMENT.md#t8-acceptance-after-an-update).
+Historical documentation cleanup is a separate [next-session task](docs/DOCS-CLEANUP.md).
+
+3.7.5 completed [local integration verification](docs/NOTES.md#2026-12-23---phase-37-integration-on-066)
+on 0.6.6. Phase 3 implementation is complete locally. Hosted CI on this revision,
+deployment, T8 acceptance and extended monitoring remain unverified. The deployed
+reference is still 0.6.5. Obtain explicit approval before device actions.
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

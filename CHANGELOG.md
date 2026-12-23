@@ -2,6 +2,13 @@
 
 Firmware milestones for the TTGO T8. Device checks and user reports are identified where recorded.
 
+## 0.6.6 · Local candidate
+
+- A delayed dashboard request can no longer override a newer result. Accepted actions survive a failed reload. Cards and open details use their own reading ages and update estimates and colors as data becomes stale.
+- USB diagnostics check command acceptance, operation, index and ping before reporting completion. The OTA helper checks the board, opposite slot, version, digest and boot confirmation.
+- Separated monitor storage, JSON output, BLE discovery and diagnostic formatting. The saved registry format, serial protocol and dashboard API are unchanged.
+- [Local checks and the T8 build](docs/NOTES.md#2026-12-23---phase-37-integration-on-066) passed. Deployment and [hardware acceptance](docs/DEVELOPMENT.md#t8-acceptance-after-an-update) are pending.
+
 ## 0.6.5 · BLE cleanup recovery
 
 - Battery details show signed power below the charge chart. **Settings** groups automatic checks and a [confirmed device restart](docs/SETUP.md#restart-the-monitor).

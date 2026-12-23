@@ -1,6 +1,7 @@
 """Run the full Windows development checks or host-only checks on Windows or Linux."""
 
 import argparse
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,8 +48,9 @@ def main():
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v")
     run("node", "tests/dev_server_test.mjs")
     if not args.host_only:
-        run("node", "tests/web_smoke.mjs")
         run(sys.executable, "-B", "tools/ssh_builder.py", "build")
+        board = json.loads((ROOT / "tools/toolchain.json").read_text())["board"]
+        run("node", "tests/web_smoke.mjs", ROOT / "build" / board / "browser-readings.jsonl")
 
 
 if __name__ == "__main__":

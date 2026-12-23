@@ -1,6 +1,6 @@
 Chore:
-    - review docs again, cleanup history
+    - review docs again, cleanup history, unify AUDITs (or maybe remove them), extract C3 port implications
     - separate device diagnostic logic
 
 Major:
-    - Move to C3 hardware?
+    - Move to C3 hardware? Update readme accordingly

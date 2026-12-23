@@ -20,10 +20,10 @@ import urllib.parse
 import warnings
 
 try:
-    from .device import ROOT, open_serial, SerialSession, synchronize
+    from .device import BOARD, DEFAULT_BUILD, ROOT, open_serial, SerialSession, synchronize
     from .wifi import PrivateTranscript
 except ImportError:
-    from device import ROOT, open_serial, SerialSession, synchronize
+    from device import BOARD, DEFAULT_BUILD, ROOT, open_serial, SerialSession, synchronize
     from wifi import PrivateTranscript
 
 DEFAULT_TRUST = ROOT / '.tools/ota/device.json'
@@ -216,7 +216,7 @@ def validate_image(data):
     if data[80:112].split(b'\0', 1)[0] != b'batdog':
         raise OtaError('Image belongs to a different project.')
     try:
-        version = data[48:80].split(b'\0', 1)[0].decode('ascii')
+        version = data[48 : data.index(b'\0', 48, 80)].decode('ascii')
         fields = version.split('.')
         if (
             len(fields) != 3
@@ -322,8 +322,15 @@ def upload(client, data, wait=60, progress=None):
     if progress:
         progress.message('Checking device identity and boot status...')
     before = client.status()
-    if before.get('board') != 'ttgo-t8' or not before.get('boot_confirmed') or before.get('reboot_pending'):
+    current = before.get('partition')
+    if (
+        before.get('board') != BOARD
+        or current not in ('ota_0', 'ota_1')
+        or before.get('boot_confirmed') is not True
+        or before.get('reboot_pending')
+    ):
         raise OtaError('Device must report a healthy, confirmed T8 boot before updating.')
+    expected = 'ota_1' if current == 'ota_0' else 'ota_0'
     options = {'progress': progress} if progress else {}
     accepted = client.request('POST', '/ota/upload', data, {'X-Batdog-SHA256': image['sha256']}, **options)
     if accepted.get('accepted') is not True:
@@ -339,11 +346,13 @@ def upload(client, data, wait=60, progress=None):
             after = client.status()
         except (OSError, http.client.HTTPException):
             continue
-        if after.get('partition') == before.get('partition'):
+        if after.get('board') != BOARD or after.get('partition') not in (current, expected):
+            raise OtaError('Unexpected board or application slot after upload; inspect USB diagnostics.')
+        if after['partition'] == current:
             continue
         if after.get('image_digest') != image['image_digest'] or after.get('firmware') != image['version']:
             raise OtaError('Device booted an unexpected image; inspect USB diagnostics.')
-        if after.get('boot_confirmed'):
+        if after.get('boot_confirmed') is True:
             if progress:
                 progress.message('New firmware boot confirmed.')
             return after
@@ -360,7 +369,7 @@ def main(argv=None):
         '--trust', type=Path, default=DEFAULT_TRUST, help='USB-enrolled public certificate and salt'
     )
     parser.add_argument('--url', help='HTTPS device origin')
-    parser.add_argument('--image', type=Path, default=ROOT / 'build/ttgo-t8/batdog.bin')
+    parser.add_argument('--image', type=Path, default=DEFAULT_BUILD / 'batdog.bin')
     args = parser.parse_args(argv)
     if args.command in ('status', 'upload') and not args.url:
         parser.error('--url https://<device-ip> is required')

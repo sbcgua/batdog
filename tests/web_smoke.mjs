@@ -14,7 +14,8 @@ fs.mkdirSync(output, { recursive: true });
 const profile = fs.mkdtempSync(path.join(output, 'edge-'));
 const edge = process.env.BATDOG_EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-let fixture,
+let nativeReading,
+  fixture,
   sequence = 1;
 const requests = [],
   browserErrors = [],
@@ -103,6 +104,25 @@ function job(kind, name = '') {
   return id;
 }
 
+function completeScan(error = '') {
+  const operation = fixture.operations.find((item) => item.kind === 'scan' && item.state === 'running');
+  assert(operation, 'A scan must be running before it completes');
+  Object.assign(operation, { state: error ? 'error' : 'done', error });
+  fixture.scan_pending = false;
+  if (error) return;
+  fixture.scan_generation = operation.id;
+  fixture.discovered = [
+    {
+      address: '02:00:00:00:01:01',
+      address_type: 0,
+      name: 'New fixture',
+      rssi: -65,
+      connectable: true,
+      registered: false,
+    },
+  ];
+}
+
 setFleet(0);
 const csp =
   "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
@@ -112,6 +132,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(value));
   };
+  if (nativeReading && req.method === 'GET') {
+    if (url.pathname === '/api/state') return send(nativeReading.state);
+    if (url.pathname === '/api/batteries/' + nativeReading.detail.id) return send(nativeReading.detail);
+  }
   if (req.method === 'GET' && url.pathname === '/api/state')
     return send({
       ...fixture,
@@ -164,22 +188,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/refresh') return send({ operations: [job('refresh')] }, 202);
     if (url.pathname === '/api/scan') {
-      fixture.scan_generation = job('scan');
-      fixture.discovered = [
-        {
-          address: '02:00:00:00:01:01',
-          address_type: 0,
-          name: 'New fixture',
-          rssi: -65,
-          connectable: true,
-          registered: false,
-        },
-      ];
+      const operation = job('scan');
       fixture.scan_pending = true;
       fixture.operations.at(-1).state = 'running';
-      return send({ operation: fixture.scan_generation }, 202);
+      return send({ operation }, 202);
     }
     if (url.pathname === '/api/register') {
+      assert.equal(fixture.scan_pending, false);
       assert.equal(body.scan_generation, fixture.scan_generation);
       const added = {
         ...battery(20),
@@ -409,8 +424,7 @@ try {
     assert.match(await evaluate(scanStatus), /Scan queued/);
     assert.equal(requests.length, before + 1, 'Recovery never repeats the scan POST');
 
-    fixture.scan_pending = false;
-    fixture.operations.at(-1).state = 'done';
+    completeScan();
     await evaluate('poll()');
     await evaluate(`
       document.getElementById('monitoring').open = true;
@@ -556,6 +570,35 @@ try {
     );
     assert.equal(await evaluate('document.activeElement.id'), 'discharge-session-info');
     assert(await evaluate("!document.getElementById('detail-refresh').disabled"));
+  }
+  // Replay the native HTTP handlers' responses on the manually polled page with details open.
+  async function checkNativeReadings(file) {
+    const readings = fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(readings.length, 4);
+    const status = "document.getElementById('detail-status').textContent";
+    const soc = "document.querySelector('#batteries .soc').textContent";
+    const stale = "document.querySelector('#batteries .card').classList.contains('stale')";
+    nativeReading = readings[0];
+    await evaluate('poll()');
+    assert.equal(await evaluate("document.getElementById('detail-title').textContent"), 'Workshop');
+    assert.equal(await evaluate("document.querySelector('.detail-power').textContent"), '-60.5 W');
+    assert.equal(await evaluate(soc), '73%');
+    nativeReading = readings[1];
+    await evaluate('poll()');
+    assert.match(await evaluate(status), /OK.*Checking.*Refresh queued/);
+    assert.equal(await evaluate(stale), false);
+    nativeReading = readings[2];
+    await evaluate('poll()');
+    assert.match(await evaluate(status), /Last read failed: connect failed/);
+    assert.equal(await evaluate(stale), true);
+    assert.equal(await evaluate(soc), '73%');
+    assert.equal(await evaluate("document.querySelector('.detail-power').className"), 'detail-power');
+    nativeReading = readings[3];
+    await evaluate('poll()');
+    assert.match(await evaluate(status), /OK.*Next in/);
+    assert.equal(await evaluate(stale), false);
+    assert.equal(await evaluate(soc), '72%');
+    assert(await evaluate("document.querySelector('.detail-power').classList.contains('discharging')"));
   }
   async function checkCurrentColor(direction) {
     for (const scheme of ['light', 'dark']) {
@@ -819,14 +862,50 @@ try {
     "document.getElementById('scan-status').textContent.includes('Scan queued') && document.getElementById('activity-status').textContent === '1 pending'"
   );
   assert.equal(await evaluate(batteryPosition), beforeScan, 'Scan progress keeps the cards in place');
-  fixture.scan_pending = false;
-  fixture.operations.find((operation) => operation.id === fixture.scan_generation).state = 'done';
+  assert.equal(fixture.scan_generation, 0, 'A pending first scan has no successful generation');
+  assert.deepEqual(fixture.discovered, []);
+  assert.equal(await evaluate("document.querySelectorAll('#candidates button').length"), 0);
+  completeScan();
   await waitFor("document.querySelector('#candidates button')?.disabled === false");
   assert.equal(await evaluate(batteryPosition), beforeScan, 'Scan completion keeps the cards in place');
+  const successfulGeneration = fixture.scan_generation;
+  const successfulCandidates = structuredClone(fixture.discovered);
+  await evaluate("document.getElementById('scan').click()");
+  await waitFor(
+    "document.getElementById('scan-status').textContent.includes('Scan queued') && document.querySelector('#candidates button')?.disabled === true"
+  );
+  const failedGeneration = fixture.operations.at(-1).id;
+  assert.notEqual(failedGeneration, successfulGeneration);
+  assert.equal(fixture.scan_generation, successfulGeneration);
+  assert.deepEqual(fixture.discovered, successfulCandidates);
+  assert.equal(await evaluate("document.querySelector('#candidates h3').textContent"), 'New fixture');
+  const beforeDisabledAdd = requests.length;
+  await evaluate("document.querySelector('#candidates button').click()");
+  assert.equal(await evaluate("document.getElementById('editor').open"), false);
+  assert.equal(requests.length, beforeDisabledAdd, 'Disabled Add cannot submit a registration');
+  completeScan('scan_timeout_or_reset');
+  await evaluate('load()');
+  await waitFor("document.querySelector('#candidates button')?.disabled === false");
+  assert.equal(
+    fixture.scan_generation,
+    successfulGeneration,
+    'A failed rescan retains the successful generation'
+  );
+  assert.deepEqual(
+    fixture.discovered,
+    successfulCandidates,
+    'A failed rescan retains the successful candidates'
+  );
+  assert(await evaluate("document.getElementById('jobs').textContent.includes('scan timeout or reset')"));
+  assert.equal(await evaluate(batteryPosition), beforeScan, 'A failed rescan keeps the cards in place');
   await evaluate(
     "document.querySelector('#candidates button').click(); document.getElementById('name').value='Added fixture'; document.getElementById('edit-form').requestSubmit()"
   );
   await waitFor("document.querySelectorAll('#batteries .card').length === 6");
+  assert.equal(
+    requests.findLast((request) => request.path === '/api/register').body.scan_generation,
+    successfulGeneration
+  );
   await evaluate(
     "globalThis.confirm=()=>true; document.querySelector('#batteries .name').click(); document.getElementById('detail-remove').click()"
   );
@@ -1108,9 +1187,11 @@ try {
   );
   await checkRequestOrdering();
   await checkReadingPresentation();
+  if (process.argv[2]) await checkNativeReadings(process.argv[2]);
   assert.equal(browserErrors.length, 0, 'No browser runtime exceptions');
   const result = {
     passed: true,
+    native_readings: Boolean(nativeReading),
     browser: 'Microsoft Edge headless',
     fixture_fleets: [0, 1, 4, 5, 10],
     checks: [
@@ -1124,6 +1205,7 @@ try {
       'card tap and detail close',
       'restart confirmation, cancellation, BLE busy, duplicate suppression and recovery',
       'scan/add without layout shift',
+      'scan success publishes candidates, pending rescan disables Add, failed rescan retains registration generation',
       'per-battery refresh/rename/remove',
       'saved interval/Off controls, cached scheduled load and Off freshness request',
       'analytics chart/gaps, calendar/relative minima, session and charge/empty estimates',

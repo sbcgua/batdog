@@ -2,6 +2,7 @@
 #include "ota_service.hpp"
 #include "ota_policy.hpp"
 #include "battery_ble.hpp"
+#include "board.hpp"
 #include "wifi_network.hpp"
 #include <algorithm>
 #include <array>
@@ -155,13 +156,13 @@ void diagnostic(char *out, size_t size) {
     char http[12], https[12], ble[12], main_task[12], heap[12], block[12], build[12];
     std::snprintf(
         out, size,
-        "{\"firmware\":\"%s\",\"board\":\"ttgo-t8\",\"image_digest\":\"%s\",\"partition\":\"%s\","
+        "{\"firmware\":\"%s\",\"board\":\"%s\",\"image_digest\":\"%s\",\"partition\":\"%s\","
         "\"boot_confirmed\":%s,\"configured\":%s,\"https_ready\":%s,\"restart_required\":%s,"
         "\"updating\":%s,\"reboot_pending\":%s,\"uptime_ms\":%" PRId64 ",\"heap_free\":%" PRIu32 ","
         "\"heap_min\":%" PRIu32 ",\"largest_free_block\":%u,\"reset_reason\":%d,"
         "\"http_stack_min\":%s,\"https_stack_min\":%s,\"ble_stack_min\":%s,\"main_stack_min\":%s,"
         "\"state_heap_min\":%s,\"state_block_min\":%s,\"state_build_max_us\":%s,\"state_failures\":%u}",
-        app->version, hash, p->label, state == ESP_OTA_IMG_VALID ? "true" : "false",
+        app->version, board::kName, hash, p->label, state == ESP_OTA_IMG_VALID ? "true" : "false",
         configured ? "true" : "false", server ? "true" : "false", restart_required ? "true" : "false",
         updating ? "true" : "false", reboot_at ? "true" : "false", esp_timer_get_time() / 1000,
         esp_get_free_heap_size(), esp_get_minimum_free_heap_size(),

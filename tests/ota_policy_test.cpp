@@ -4,6 +4,7 @@
 #include <cstdio>
 
 int main() {
+    static_assert(ota_policy::kSlotSize == 0x1e0000);
     assert(ota_policy::version("0.4.0") && ota_policy::version("0.10.0") && ota_policy::version("1.0.0"));
     assert(!ota_policy::version("0.3.9") && !ota_policy::version("1.x.0") &&
            !ota_policy::version("1.0.0-extra"));
@@ -26,11 +27,28 @@ int main() {
     std::memcpy(p.data() + 48, "0.4.0", 6);
     std::memcpy(p.data() + 80, "batdog", 7);
     assert(ota_policy::image(p.data(), p.size(), 4096));
+    assert(ota_policy::image(p.data(), p.size(), 0x1e0000));
+    assert(!ota_policy::image(p.data(), p.size(), 319));
+    assert(ota_policy::image(p.data(), p.size(), 320));
+    auto field = p.data() + 48;
+    std::memset(field + 4, '0', 28);
+    assert(!ota_policy::image(p.data(), p.size(), 4096)); // No terminator in the descriptor field.
+    field[31] = 0;
+    assert(ota_policy::image(p.data(), p.size(), 4096));
+    assert(!ota_policy::version("0.3.999") && !ota_policy::version("1.1000.0"));
+    assert(ota_policy::version("999.999.999"));
+    std::memset(field + 5, 0, 27);
     assert(!ota_policy::image(p.data(), 287, 4096));
     assert(!ota_policy::image(p.data(), p.size(), ota_policy::kSlotSize + 1));
     p[12] = 5;
     assert(!ota_policy::image(p.data(), p.size(), 4096));
     p[12] = 0;
+    p[13] = 1;
+    assert(!ota_policy::image(p.data(), p.size(), 4096));
+    p[13] = 0;
+    p[86] = '-';
+    assert(!ota_policy::image(p.data(), p.size(), 4096));
+    p[86] = 0;
     p[80] = 'x';
     assert(!ota_policy::image(p.data(), p.size(), 4096));
     p[80] = 'b';

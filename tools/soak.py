@@ -330,7 +330,7 @@ def main(argv=None):
         trust = ota.validate_trust(json.loads(args.trust.read_text(encoding='utf-8')))
         client = ota.Client(args.url, trust, ota.password_prompt())
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-        path = ota.ROOT / 'build/ttgo-t8' / f'soak-{stamp}.jsonl'
+        path = ota.DEFAULT_BUILD / f'soak-{stamp}.jsonl'
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('x', encoding='utf-8') as output:
             print('Evidence:', path, flush=True)

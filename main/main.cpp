@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "battery_ble.hpp"
+#include "board.hpp"
 #include "wifi_network.hpp"
 #include "monitor_service.hpp"
 #include "web_server.hpp"
@@ -27,7 +28,6 @@
 
 namespace {
 constexpr char kTag[] = "batdog";
-constexpr char kBoard[] = "ttgo-t8";
 constexpr auto kUart = UART_NUM_0;
 constexpr size_t kMaxToken = 48;
 
@@ -100,7 +100,7 @@ void command(const char *line) {
         std::fflush(stdout);
     } else if (std::strcmp(line, "status") == 0) {
         std::printf("status board=%s uptime_ms=%" PRId64 " heap_free=%" PRIu32 " heap_min=%" PRIu32 "\n",
-                    kBoard, esp_timer_get_time() / 1000, esp_get_free_heap_size(),
+                    board::kName, esp_timer_get_time() / 1000, esp_get_free_heap_size(),
                     esp_get_minimum_free_heap_size());
         std::fflush(stdout);
     } else if (std::strcmp(line, "reboot") == 0) {
@@ -155,7 +155,7 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(esp_flash_get_physical_size(nullptr, &flash_bytes));
     ESP_ERROR_CHECK(esp_flash_get_size(nullptr, &configured_flash_bytes));
     const auto *app = esp_app_get_description();
-    ESP_LOGI(kTag, "Boot: board=%s firmware=%s IDF=%s built=%s %s", kBoard, app->version,
+    ESP_LOGI(kTag, "Boot: board=%s firmware=%s IDF=%s built=%s %s", board::kName, app->version,
              esp_get_idf_version(), app->date, app->time);
     ESP_LOGI(kTag, "Hardware: target=esp32 model=%d revision=%d cores=%d flash_bytes=%" PRIu32,
              static_cast<int>(chip.model), chip.revision, chip.cores, flash_bytes);
@@ -188,7 +188,7 @@ extern "C" void app_main() {
     if (!ota_ok)
         ESP_LOGE(kTag, "OTA unavailable; USB setup remains usable");
     ESP_LOGI(kTag, "Serial ready at 115200 8N1; type help for commands");
-    std::printf("ready board=%s firmware=%s protocol=1\n", kBoard, app->version);
+    std::printf("ready board=%s firmware=%s protocol=1\n", board::kName, app->version);
     std::fflush(stdout);
 
     std::array<char, 128> line{};

@@ -43,7 +43,10 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual(compile_command[:5], ["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror"])
                 self.assertEqual(compile_command[-2:], ["-o", self.build / binary.name])
                 self.assertIn(ROOT / "tests" / f"{binary.name}.cpp", compile_command)
-                self.assertEqual(execute, [binary])
+                expected_args = [binary]
+                if binary.name == "http_resources_test":
+                    expected_args.append(self.build / "browser-readings.jsonl")
+                self.assertEqual(execute, expected_args)
                 self.assertEqual("-O2" in compile_command, binary.name == "http_resources_test")
                 uses_json = binary.name in {
                     "battery_ble_test",

@@ -55,6 +55,11 @@ class FlashPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.arguments()
 
+    def test_wrong_flash_size_is_rejected(self):
+        self.metadata["flash_settings"]["flash_size"] = "8MB"
+        with self.assertRaises(ValueError):
+            self.arguments()
+
     def test_image_past_flash_limit_is_rejected(self):
         self.metadata["flash_files"] = {"0x400000": "app.bin"}
         with self.assertRaises(ValueError):
