@@ -109,6 +109,10 @@ Keep the board near a battery you own and disconnect the Redodo app before scann
 
 Any new scan, including one from the dashboard, invalidates the previous serial indices. After a failed scan, a dashboard scan or a reboot, run `ble-scan` again. Candidate flags are discovery hints. The read connects, sends the known Redodo status query, then disconnects. The helper checks serial responsiveness during BLE work and saves transcripts and structured captures under `build/ttgo-t8/`. Use `--log` and `--capture` to select other output paths. `--repeat` makes independent attempts, and any failed attempt makes the command return nonzero.
 
+When opening a capture session, the helper synchronizes with a ping and requests `ble status`. It discards earlier output from the structured capture. If the worker is busy, wait for it to finish and retry. This prevents an earlier read of the same index from supplying the new result. Keep other serial clients closed.
+
+Each attempt requires `ble accepted`, a matching ping reply and a `ble_result` for the requested operation and index (0 for a scan). Completion can arrive before acceptance. A rejection, conflicting result or missing reply fails the command. Completed attempts remain in the capture file if a later attempt is interrupted.
+
 From 0.6.3, the USB commands above opt into detailed output for that operation. Dashboard and scheduled reads skip raw serial captures. The worker buffers up to 32 notifications or 518 bytes, whichever fills first. A truncated capture or missing diagnostic JSON can accompany a successful read. Check the capture contents before using it for protocol comparisons.
 
 If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Wait for `synced=1` before retrying. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.

@@ -10,7 +10,9 @@ The [BLE worker](../main/battery_ble.cpp) runs an eight-second active scan. It m
 - Manufacturer ID `0x585A` in the first two manufacturer data bytes, little-endian
 - Name starting with `R-12`, `RO-12` or `BDR12`
 
-When the 32-entry table fills, a new candidate can replace a non-candidate. Registration requires a connectable candidate and a successful status read. Subsequent refreshes use the saved address and type directly.
+Reports for the same identity update its existing slot. The latest report supplies RSSI. A nonempty name or a complete manufacturer ID replaces the previous value. Connectability and the FFE0 hint persist for the scan. USB lists up to eight distinct services per device, but FFE0 still counts if it arrives after that list fills.
+
+At 32 entries, a new candidate replaces the first non-candidate in place. Other new reports are dropped. USB lists all retained devices in slot order. The dashboard lists only candidates. Registration requires a connectable candidate and a successful status read. Subsequent refreshes use the saved address and type directly.
 
 For each read, Batdog opens one connection and discovers the handles again.
 
@@ -54,4 +56,4 @@ The decoder accepts 8–16.8 V, −1,000 to +1,000 A and 0–100% SOC. Each of t
 - **Compared with the Redodo app.** SOC matched for three packs. Pack voltage matched at the app’s one-decimal precision.
 - **Current direction.** The [known-discharge test](NOTES.md#user-app-comparison-aliases-and-current-direction-test-2026-10-18) confirmed negative current under load on one pack. Positive charging and current magnitude still need comparison. HTTP details reflect this distinction in `current_sign_verification`. USB `battery_sample` still reports `current_sign` as `unverified`.
 - **Provisional.** Reported capacity has exceeded nominal capacity and raw health has exceeded 100. Temperature slot assignments, cycle count and flag meanings lack independent verification. Zero slots alone cannot identify how many sensors are present. See [capacity and measurement limits](ANALYTICS.md#capacity-and-measurement-limits) for how Batdog uses these readings.
-- **Synthetic tests.** The [decoder fixture](../tests/redodo_protocol_test.cpp) exercises signed values, every split of a 104-byte frame, corruption, resynchronization and profile rejection. The [BLE fixture](../tests/battery_ble_test.cpp) simulates fragmented notifications and failures. For new hardware evidence, follow [USB BLE diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware) and keep identities and raw captures out of Git.
+- **Synthetic tests.** The [decoder fixture](../tests/redodo_protocol_test.cpp) exercises signed values, every split of a 104-byte frame, corruption, resynchronization and profile rejection. The [discovery cases](../tests/battery_discovery_cases.hpp) inject parsed advertising fields. The [BLE fixture](../tests/battery_ble_test.cpp) simulates incomplete GATT profiles, both write modes, fragmented notifications, late callbacks and cleanup failures. It drives callbacks synchronously, so actual radio behavior and task timing still require [hardware checks](DEVELOPMENT.md#ble-diagnostics-on-hardware). Keep identities and raw captures out of Git.

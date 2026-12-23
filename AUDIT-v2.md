@@ -48,8 +48,17 @@ response's receipt time. [Local verification](docs/NOTES.md#2026-12-23---phase-3
 passed with a 1,319,888-byte T8 image and unchanged HTTP memory measurements.
 Hosted CI and hardware validation remain unverified for 3.5.
 
-Next is [3.6, BLE and diagnostics](#36-ble-and-diagnostics). Start with
-discovery regression tests before moving any BLE code.
+3.6.1a–c passed [local discovery, GATT and late callback checks](docs/NOTES.md#2026-12-23---phase-361-ble-regression-coverage).
+3.6.2 extracted the [discovery table](main/battery_discovery.hpp).
+[Local checks](docs/NOTES.md#2026-12-23---phase-362-discovery) passed.
+3.6.3 extracted [USB formatting](main/battery_diagnostics.cpp) and
+[verified the output](docs/NOTES.md#2026-12-23---phase-363-ble-diagnostics).
+3.6.4 tightened [USB response matching](docs/DEVELOPMENT.md#ble-diagnostics-on-hardware)
+without changing the firmware protocol. [Local verification](docs/NOTES.md#2026-12-23---phase-364-usb-correlation)
+passed with a 1,319,952-byte T8 image and unchanged HTTP memory use.
+Phase 3.6 is complete locally. Hosted CI and hardware remain unverified.
+
+Next is [3.7, integration and future ports](#37-integration-and-future-ports).
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
 ## Starting point

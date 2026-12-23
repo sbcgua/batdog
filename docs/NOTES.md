@@ -738,3 +738,35 @@ The browser tests advanced a controlled clock to the stale limit and one millise
 [Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run again completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a 1,024-byte largest allocation. The monitor store remained 14,120 bytes.
 
 The 0.6.5 image grew by 704 bytes to 1,319,888 bytes (+1,888 since Phase 3.4), leaving 33% of the slot free. Offline validation returned digest `f3f057a76189366c44a4222080c0b17330906f89c88ec16b1f806a234fc990e8`. All four embedded assets matched the checkout. No hosted CI run, deployment or hardware test was performed.
+
+## 2026-12-23 - Phase 3.6.1 BLE regression coverage
+
+**3.6.1a · Discovery.** The [discovery cases](../tests/battery_discovery_cases.hpp) supplied synthetic parsed fields to the real scan callback. They checked address order and type, merging, name and manufacturer hints, owned copies of mixed-width UUIDs, service overflow, candidate replacement, drops and serial index invalidation. The SDK parser and radio were simulated. AddressSanitizer and UndefinedBehaviorSanitizer passed.
+
+The complete local checks passed with 86 Python tests, Node, Edge, ten native suites and the T8 build. The 0.6.5 image matched the 3.5.3 digest and size of 1,319,888 bytes. The map showed 7,168 bytes for discovery entries and 14,120 for the monitor store. With the build's compiler flags and `-fstack-usage`, individual ESP32 frames measured 2,304 bytes for the worker, 720 for the query, 560 for trace formatting and 432 for advertisement processing. These estimates do not measure device headroom.
+
+**3.6.1b · GATT.** The configurable [SDK fixture](../tests/ble_test_sdk.hpp) exercised incomplete profiles, characteristic properties, descriptor range, exact subscription and status bytes, both write modes, start and callback errors, timeout and disconnect. The full local checks and both BLE sanitizers passed again. The T8 image matched 3.5.3.
+
+**3.6.1c · Callback ownership.** Retired GATT callbacks and notifications with reused handles did not change a new read. Tests also covered wrong handles and attributes, detached capture, maintenance exclusion, and a successful decode followed by failed cleanup. The [BLE suite](../tests/battery_ble_test.cpp) passed both sanitizers. The complete local checks passed again and the firmware still matched 3.5.3. The simulated 72 hours covered 4,320 polls and 11,170 attempts. Full state used 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. No hosted CI run, deployment or hardware check was performed for these tests.
+
+## 2026-12-23 - Phase 3.6.2 discovery
+
+The [discovery table](../main/battery_discovery.hpp) keeps NimBLE's UUID representation. The map shows 7,176 bytes including the previous 7,168-byte array and two four-byte counters. Address-based queries use just the converted address. The worker frame dropped from 2,304 to 2,160 bytes. Query and advertisement frames remained 720 and 432 bytes. An isolated host probe produced identical output for 118 synthetic USB records before and after extraction.
+
+Full local checks, BLE sanitizers and clang-tidy passed. The monitor store, HTTP memory measurements and simulated 72-hour counts matched 3.6.1. The local 0.6.5 T8 image grew by 112 bytes to 1,320,000 bytes, with 33% free. No hosted CI or hardware validation was performed.
+
+## 2026-12-23 - Phase 3.6.3 BLE diagnostics
+
+The [serial formatter](../main/battery_diagnostics.cpp) receives borrowed data after the worker detaches the trace. The extended fixture checks exact completion fields, output order and a failed scan JSON allocation. A temporary probe compared 117 synthetic USB records, including 27 completions. Output was byte-identical before and after extraction.
+
+Full local checks, BLE sanitizers and clang-tidy passed. The worker and query frames measured 2,144 and 704 bytes. Trace formatting grew from 560 to 576 bytes and the new read formatter uses 64 bytes. These are compiler estimates for individual frames. Discovery storage, monitor store, HTTP memory and virtual 72-hour results matched 3.6.2.
+
+The local T8 image shrank by 48 bytes to 1,319,952 bytes, 64 bytes above 3.5.3, with 33% free. Offline validation identified version 0.6.5 and digest `43485867a50815b48ff4926f7ad69c1fb004e6fe614e4f38d579dc664d0d2f95`. All four embedded assets matched the checkout. No hosted CI run, deployment or hardware check was performed.
+
+## 2026-12-23 - Phase 3.6.4 USB correlation
+
+Synthetic replies reproduced acceptance of a result without admission, a wrong read index and a previous client's same-index result. The [USB helper](../tools/device.py) now checks for an idle worker once after opening and synchronizing. The worker flushes the terminal result before clearing busy. Under the documented single-client workflow this separates old output without a new firmware token. The status check does not reserve the worker. A subsequent busy rejection still fails the command.
+
+The [serial tests](../tests/test_host_tools.py) cover early completion, stale pongs, missing or duplicate replies, incorrect operation and index, inconsistent statuses, mixed diagnostics, busy rejection and preservation of earlier attempts. A temporary replay sent the native fixture's 27 result groups through the Python matcher in both orders relative to acceptance and pong. All 54 matched.
+
+The complete local checks passed with 91 Python tests, Node, Edge, formatting, lint, ten native suites and the ESP-IDF 5.5.6 T8 build. Simulated 72-hour results stayed at 4,320 polls, 11,170 attempts and 2,550 terminal failures. The 19,934-byte HTTP state used 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store remained 14,120 bytes. The local image matched 3.6.3. Hosted CI, physical USB captures and deployment remain unverified for Phase 3.6.

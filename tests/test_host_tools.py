@@ -128,7 +128,7 @@ class SerialTests(unittest.TestCase):
             [
                 b'ble accepted\npong ble-live-testtoken\n',
                 b'ble_device {"index":1,"name":"R-12100-test","candidate":true}\n',
-                b'ble_result {"operation":"scan","status":"ok"}\n',
+                b'ble_result {"operation":"scan","index":0,"status":"ok"}\n',
             ]
         )
         result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble scan", 1)
@@ -140,7 +140,7 @@ class SerialTests(unittest.TestCase):
     def test_ble_immediate_completion_before_acceptance_and_pong(self, _token):
         serial = FakeSerial(
             [
-                b'ble_result {"operation":"read","status":"error","error":"scan_index_not_found"}\n',
+                b'ble_result {"operation":"read","index":1,"status":"error","error":"scan_index_not_found"}\n',
                 b'ble accepted\npong ble-live-testtoken\n',
             ]
         )
@@ -152,10 +152,10 @@ class SerialTests(unittest.TestCase):
     def test_ble_preserves_raw_frame_and_provisional_sample(self, _token):
         serial = FakeSerial(
             [
-                b'pong ble-live-testtoken\nble_rx {"hex":"0000"}\n',
+                b'ble accepted\npong ble-live-testtoken\nble_rx {"hex":"0000"}\n',
                 b'ble_frame {"hex":"000064","bytes":3}\n',
                 b'battery_sample {"soc_pct":75}\n',
-                b'ble_result {"operation":"read","status":"ok"}\n',
+                b'ble_result {"operation":"read","index":1,"status":"ok"}\n',
             ]
         )
         result = device.ble_operation(device.SerialSession(serial, MemoryTranscript()), "ble read 1", 1)
@@ -173,10 +173,11 @@ class SerialTests(unittest.TestCase):
         serial = FakeSerial(
             [
                 b"pong sync-testtoken\n",
+                b"ble_status initialized=1 synced=1 busy=0 faulted=0\n",
                 b"ble accepted\npong ble-live-testtoken\n",
-                b'ble_result {"operation":"read","status":"error","error":"connect_failed"}\n',
+                b'ble_result {"operation":"read","index":1,"status":"error","error":"connect_failed"}\n',
                 b"ble accepted\npong ble-live-testtoken\n",
-                b'ble_result {"operation":"read","status":"error",'
+                b'ble_result {"operation":"read","index":1,"status":"error",'
                 b'"error":"disconnect_cleanup_failed_reboot_required"}\n',
                 b"error unexpected_third_read\n",
             ]
@@ -199,8 +200,9 @@ class SerialTests(unittest.TestCase):
         serial = FakeSerial(
             [
                 b"pong sync-testtoken\n",
+                b"ble_status initialized=1 synced=1 busy=0 faulted=0\n",
                 b"ble accepted\npong ble-live-testtoken\n",
-                b'battery_sample {"soc_pct":75}\nble_result {"operation":"read","status":"ok"}\n',
+                b'battery_sample {"soc_pct":75}\nble_result {"operation":"read","index":1,"status":"ok"}\n',
                 b"error ble_busy\n",
             ]
         )
@@ -215,6 +217,99 @@ class SerialTests(unittest.TestCase):
         self.assertEqual(len(attempts), 1)
         self.assertEqual(attempts[0]["samples"], [{"soc_pct": 75}])
         self.assertEqual(attempts[0]["result"]["status"], "ok")
+
+    def ble_lines(self, *lines, command="ble read 1"):
+        serial = FakeSerial([("\n".join(lines) + "\n").encode()])
+        with patch.object(device.secrets, "token_hex", return_value="current"):
+            return device.ble_operation(device.SerialSession(serial, MemoryTranscript()), command, 0.02)
+
+    def test_ble_requires_acceptance_result_and_exact_pong(self):
+        accepted = "ble accepted"
+        pong = "pong ble-live-current"
+        result = 'ble_result {"operation":"read","index":1,"status":"ok"}'
+        for lines in ((result, pong), (accepted, pong), (accepted, result, pong + "-old")):
+            with self.subTest(lines=lines), self.assertRaises(TimeoutError):
+                self.ble_lines(*lines)
+        with self.assertRaisesRegex(RuntimeError, "ble_busy"):
+            self.ble_lines(result, "error ble_busy", pong)
+        capture = self.ble_lines("pong old", result, accepted, pong)
+        self.assertEqual(capture["result"]["index"], 1)
+
+    def test_ble_rejects_incomplete_or_unrelated_completion(self):
+        good = dict(operation="read", index=1, status="ok")
+        invalid = [{k: v for k, v in good.items() if k != missing} for missing in good]
+        invalid.extend(dict(good, index=i) for i in (0, 2, True, "1"))
+        invalid.extend(
+            [
+                [],
+                dict(good, operation="scan"),
+                dict(good, status="pending"),
+                dict(good, status="error"),
+                dict(good, error="connect_failed"),
+            ]
+        )
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.ble_lines("ble accepted", "ble_result " + json.dumps(value), "pong ble-live-current")
+
+    def test_ble_rejects_duplicate_or_mixed_output(self):
+        read = 'ble_result {"operation":"read","index":1,"status":"ok"}'
+        scan = 'ble_result {"operation":"scan","index":0,"status":"ok"}'
+        for record in (read, "ble accepted", 'ble_device {"index":1}'):
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                self.ble_lines("ble accepted", record, read, "pong ble-live-current")
+        for record in ("ble_rx {}", "ble_frame {}", "battery_sample {}"):
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                self.ble_lines("ble accepted", record, scan, "pong ble-live-current", command="ble scan")
+        with self.assertRaises(ValueError):
+            self.ble_lines("ble accepted", read, "battery_sample {}", "pong ble-live-current")
+        with self.assertRaises(ValueError):
+            self.ble_lines("ble accepted", "ble_rx []", read, "pong ble-live-current")
+        with self.assertRaises(ValueError):
+            self.ble_lines(
+                "ble accepted",
+                scan.replace('"index":0', '"index":1'),
+                "pong ble-live-current",
+                command="ble scan",
+            )
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_previous_attempt_cannot_complete_same_index_after_reopen(self, _token):
+        args = SimpleNamespace(port="fake", command="ble-read", index=1, repeat=1)
+        serial = FakeSerial(
+            [
+                b"pong sync-testtoken\n",
+                b'battery_sample {"soc_pct":12}\nble_result {"operation":"read","index":1,"status":"ok"}\n',
+                b"ble_status initialized=1 synced=1 busy=0 faulted=0\n",
+                b"ble accepted\npong ble-live-testtoken\n",
+                b'ble_result {"operation":"read","index":1,"status":"error","error":"connect_failed"}\n',
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            device, "open_serial", return_value=nullcontext(serial)
+        ):
+            path = Path(directory) / "capture.json"
+            self.assertFalse(device.ble_capture(args, MemoryTranscript(), path))
+            (attempt,) = json.loads(path.read_text())["attempts"]
+        self.assertEqual(attempt["samples"], [])
+        self.assertEqual(attempt["result"]["error"], "connect_failed")
+        self.assertIn(b"ble status\nble read 1\n", serial.written)
+
+    @patch.object(device.secrets, "token_hex", return_value="testtoken")
+    def test_ble_requires_idle_status_before_first_submission(self, _token):
+        args = SimpleNamespace(port="fake", command="ble-read", index=1, repeat=1)
+        for status, error, reason in (
+            ("ble_status initialized=1 synced=1 busy=1 faulted=0", RuntimeError, "ble_busy"),
+            ("error ota_busy", RuntimeError, "ota_busy"),
+            ("ble_status initialized=1", ValueError, "Unexpected BLE status"),
+        ):
+            serial = FakeSerial([f"pong sync-testtoken\n{status}\nerror unexpected_submission\n".encode()])
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory, patch.object(
+                device, "open_serial", return_value=nullcontext(serial)
+            ):
+                with self.assertRaisesRegex(error, reason):
+                    device.ble_capture(args, MemoryTranscript(), Path(directory) / "capture.json")
+                self.assertNotIn(b"ble read", serial.written)
 
 
 if __name__ == "__main__":

@@ -1,14 +1,13 @@
 #include "resource_metrics.hpp"
 #include "battery_ble.hpp"
+#include "battery_discovery.hpp"
+#include "battery_diagnostics.hpp"
 #include "redodo_protocol.hpp"
 
 #include <array>
 #include <atomic>
-#include <cinttypes>
 #include <cstdio>
-#include <cstring>
 
-#include "cJSON.h"
 #ifdef BATDOG_BLE_HOST_TEST
 #include "ble_test_sdk.hpp"
 #else
@@ -31,28 +30,14 @@
 namespace battery_ble {
 namespace {
 constexpr char kTag[] = "battery_ble";
-constexpr size_t kMaxDevices = 32;
 constexpr int kScanMs = 8000;
 constexpr EventBits_t kSynced = BIT0;
 constexpr EventBits_t kDone = BIT1;
 constexpr EventBits_t kDisconnected = BIT2;
 constexpr EventBits_t kFrame = BIT3;
-const ble_uuid16_t kService = BLE_UUID16_INIT(0xffe0);
 const ble_uuid16_t kRx = BLE_UUID16_INIT(0xffe1);
 const ble_uuid16_t kTx = BLE_UUID16_INIT(0xffe2);
 const ble_uuid16_t kCccd = BLE_UUID16_INIT(0x2902);
-
-struct Device {
-    ble_addr_t address{};
-    char name[40] = "";
-    int rssi = 0;
-    bool connectable = false;
-    bool candidate = false;
-    bool ffe0 = false;
-    uint16_t manufacturer = 0;
-    std::array<ble_uuid_any_t, 8> services{};
-    size_t service_count = 0;
-};
 
 enum class Kind { Scan, Read, AddressRead };
 struct Operation {
@@ -77,63 +62,14 @@ std::atomic<uint16_t> connection{BLE_HS_CONN_HANDLE_NONE};
 std::atomic<int> operation_status{0};
 std::atomic<bool> awaiting_frame{false};
 std::atomic<uint8_t> own_address_type{0};
-std::array<Device, kMaxDevices> devices{};
-size_t device_count = 0;
+discovery::Table table;
 bool serial_scan_valid = false;
-unsigned dropped_advertisements = 0;
 uint16_t service_start = 0, service_end = 0, rx_handle = 0, rx_end = 0, tx_handle = 0, cccd_handle = 0;
 uint8_t tx_properties = 0, rx_properties = 0;
 redodo::Assembler assembler;
 redodo::Frame response;
 
-// The worker lends this buffer to the notification callback only during a
-// serial read. Overflow drops diagnostics, never bytes from the assembler.
-struct NotificationTrace {
-    std::array<uint8_t, 2 * redodo::kMaxFrame> bytes;
-    std::array<uint16_t, 32> lengths;
-    size_t used = 0, count = 0;
-    unsigned received = 0;
-
-    void append(const uint8_t *data, size_t length) {
-        ++received;
-        if (received != count + 1 || count == lengths.size() || length > bytes.size() - used)
-            return;
-        std::memcpy(bytes.data() + used, data, length);
-        lengths[count++] = length;
-        used += length;
-    }
-};
-NotificationTrace *capture = nullptr; // Protected by rx_mutex.
-
-void json_line(const char *prefix, cJSON *object) {
-    if (!object) {
-        ESP_LOGE(kTag, "Cannot allocate JSON output");
-        return;
-    }
-    char *text = cJSON_PrintUnformatted(object);
-    if (text) {
-        std::printf("%s %s\n", prefix, text);
-        std::fflush(stdout);
-        cJSON_free(text);
-    } else {
-        ESP_LOGE(kTag, "Cannot format JSON output");
-    }
-    cJSON_Delete(object);
-}
-
-void address_text(const ble_addr_t &address, char *out, size_t size) {
-    std::snprintf(out, size, "%02X:%02X:%02X:%02X:%02X:%02X", address.val[5], address.val[4], address.val[3],
-                  address.val[2], address.val[1], address.val[0]);
-}
-
-void hex_text(const uint8_t *bytes, size_t size, char *out) {
-    constexpr char digits[] = "0123456789abcdef";
-    for (size_t i = 0; i < size; ++i) {
-        out[2 * i] = digits[bytes[i] >> 4];
-        out[2 * i + 1] = digits[bytes[i] & 15];
-    }
-    out[2 * size] = '\0';
-}
+diagnostics::NotificationTrace *capture = nullptr; // Protected by rx_mutex.
 
 void *cookie() {
     return reinterpret_cast<void *>(generation.load());
@@ -182,90 +118,13 @@ bool stage_result(int rc, const char *stage, int milliseconds = 6000) {
     return wait_stage(stage, milliseconds);
 }
 
-void add_service(Device &device, const ble_uuid_t *uuid) {
-    if (ble_uuid_cmp(uuid, &kService.u) == 0)
-        device.ffe0 = true;
-    for (size_t i = 0; i < device.service_count; ++i)
-        if (ble_uuid_cmp(uuid, &device.services[i].u) == 0)
-            return;
-    if (device.service_count == device.services.size())
-        return;
-    auto &destination = device.services[device.service_count++];
-    // Copy into fixed storage: advertisement parser pointers expire after the callback.
-    if (uuid->type == BLE_UUID_TYPE_16) {
-        std::memcpy(&destination, uuid, sizeof(ble_uuid16_t));
-    } else if (uuid->type == BLE_UUID_TYPE_32) {
-        std::memcpy(&destination, uuid, sizeof(ble_uuid32_t));
-    } else {
-        std::memcpy(&destination, uuid, sizeof(ble_uuid128_t));
-    }
-}
-
-bool name_candidate(const char *name) {
-    return std::strncmp(name, "R-12", 4) == 0 || std::strncmp(name, "RO-12", 5) == 0 ||
-           std::strncmp(name, "BDR12", 5) == 0;
-}
-
-void update_advertisement(Device &device, const ble_gap_disc_desc &advert, const ble_hs_adv_fields &fields) {
-    device.rssi = advert.rssi;
-    device.connectable |= advert.event_type == BLE_HCI_ADV_RPT_EVTYPE_ADV_IND ||
-                          advert.event_type == BLE_HCI_ADV_RPT_EVTYPE_DIR_IND;
-    if (fields.name && fields.name_len) {
-        const size_t length =
-            fields.name_len < sizeof(device.name) - 1 ? fields.name_len : sizeof(device.name) - 1;
-        for (size_t i = 0; i < length; ++i)
-            device.name[i] = fields.name[i] >= 32 && fields.name[i] <= 126 ? fields.name[i] : '_';
-        device.name[length] = '\0';
-    }
-    if (fields.mfg_data && fields.mfg_data_len >= 2)
-        device.manufacturer = fields.mfg_data[0] | (uint16_t(fields.mfg_data[1]) << 8);
-    for (int i = 0; i < fields.num_uuids16; ++i)
-        add_service(device, &fields.uuids16[i].u);
-    for (int i = 0; i < fields.num_uuids32; ++i)
-        add_service(device, &fields.uuids32[i].u);
-    for (int i = 0; i < fields.num_uuids128; ++i)
-        add_service(device, &fields.uuids128[i].u);
-    device.candidate = device.ffe0 || device.manufacturer == 0x585a || name_candidate(device.name);
-}
-
-void advertisement(const ble_gap_disc_desc &advert) {
-    ble_hs_adv_fields fields{};
-    if (ble_hs_adv_parse_fields(&fields, advert.data, advert.length_data) != 0)
-        return;
-    size_t index = 0;
-    while (index < device_count && (devices[index].address.type != advert.addr.type ||
-                                    std::memcmp(devices[index].address.val, advert.addr.val, 6) != 0))
-        ++index;
-    if (index < device_count) {
-        update_advertisement(devices[index], advert, fields);
-        return;
-    }
-    Device incoming{};
-    incoming.address = advert.addr;
-    update_advertisement(incoming, advert, fields);
-    if (device_count < devices.size()) {
-        devices[device_count++] = incoming;
-        return;
-    }
-    // Nearby phones/random-address advertisers cannot crowd out likely batteries.
-    if (incoming.candidate) {
-        for (size_t i = 0; i < devices.size(); ++i) {
-            if (!devices[i].candidate) {
-                devices[i] = incoming;
-                return;
-            }
-        }
-    }
-    ++dropped_advertisements;
-}
-
 int scan_event(ble_gap_event *event, void *arg) {
     // A callback can already be in flight when the worker cancels discovery.
     // Retire its cookie under the same lock before reusing the device table.
     xSemaphoreTake(rx_mutex, portMAX_DELAY);
     if (current(arg)) {
         if (event->type == BLE_GAP_EVENT_DISC)
-            advertisement(event->disc);
+            table.advertisement(event->disc);
         if (event->type == BLE_GAP_EVENT_DISC_COMPLETE)
             done(event->disc_complete.reason);
     }
@@ -347,7 +206,7 @@ int services_cb(uint16_t handle, const ble_gatt_error *error, const ble_gatt_svc
     if (!current(arg) || handle != connection.load())
         return 0;
     if (error->status == 0 && service) {
-        if (ble_uuid_cmp(&service->uuid.u, &kService.u) == 0) {
+        if (ble_uuid_cmp(&service->uuid.u, &discovery::kService.u) == 0) {
             service_start = service->start_handle;
             service_end = service->end_handle;
         }
@@ -431,37 +290,6 @@ void host_sync() {
     ESP_LOGI(kTag, "BLE ready; use ble scan, then ble read <index>");
 }
 
-void print_device(size_t index) {
-    const auto &device = devices[index];
-    char address[18];
-    address_text(device.address, address, sizeof(address));
-    auto *json = cJSON_CreateObject();
-    if (!json || !cJSON_AddNumberToObject(json, "index", index + 1) ||
-        !cJSON_AddStringToObject(json, "address", address) ||
-        !cJSON_AddNumberToObject(json, "address_type", device.address.type) ||
-        !cJSON_AddNumberToObject(json, "rssi", device.rssi) ||
-        !cJSON_AddStringToObject(json, "name", device.name) ||
-        !cJSON_AddBoolToObject(json, "connectable", device.connectable) ||
-        !cJSON_AddBoolToObject(json, "candidate", device.candidate) ||
-        !cJSON_AddNumberToObject(json, "manufacturer_id", device.manufacturer)) {
-        cJSON_Delete(json);
-        return;
-    }
-    auto *services = cJSON_AddArrayToObject(json, "services");
-    for (size_t i = 0; services && i < device.service_count; ++i) {
-        char uuid[BLE_UUID_STR_LEN];
-        ble_uuid_to_str(&device.services[i].u, uuid);
-        if (!cJSON_AddItemToArray(services, cJSON_CreateString(uuid))) {
-            cJSON_Delete(json);
-            return;
-        }
-    }
-    if (services)
-        json_line("ble_device", json);
-    else
-        cJSON_Delete(json);
-}
-
 bool stop_scan() {
     // NimBLE fully stops discovery on successful cancellation. The timer or
     // host reset may also have stopped it before this task got to cancel.
@@ -475,9 +303,8 @@ bool stop_scan() {
     return !ble_gap_disc_active();
 }
 
-const char *run_scan(bool diagnostics) {
-    device_count = 0;
-    dropped_advertisements = 0;
+const char *run_scan(bool print_devices) {
+    table.reset();
     ble_gap_disc_params params{};
     params.passive = 0; // Obtain names and services supplied in scan responses too.
     params.filter_duplicates = 0;
@@ -496,15 +323,15 @@ const char *run_scan(bool diagnostics) {
     generation.fetch_add(1);
     xSemaphoreGive(rx_mutex);
     if (!completed) {
-        device_count = 0;
+        table.count = 0;
         return "scan_timeout_or_reset";
     }
-    if (diagnostics) {
-        for (size_t i = 0; i < device_count; ++i)
-            print_device(i);
+    if (print_devices) {
+        for (size_t i = 0; i < table.count; ++i)
+            diagnostics::print_device(i, table.devices[i]);
     }
-    ESP_LOGI(kTag, "Scan complete: %u devices; %u reports dropped at capacity", unsigned(device_count),
-             dropped_advertisements);
+    ESP_LOGI(kTag, "Scan complete: %u devices; %u reports dropped at capacity", unsigned(table.count),
+             table.dropped);
     return nullptr;
 }
 
@@ -556,64 +383,6 @@ bool disconnect() {
     return false;
 }
 
-void print_trace(const NotificationTrace &trace, const char *address) {
-    std::array<char, redodo::kMaxFrame * 2 + 1> hex{};
-    size_t offset = 0;
-    for (size_t i = 0; i < trace.count; ++i) {
-        const unsigned length = trace.lengths[i];
-        hex_text(trace.bytes.data() + offset, length, hex.data());
-        offset += length;
-        std::printf("ble_rx {\"notification\":%u,\"bytes\":%u,\"hex\":\"%s\"}\n", unsigned(i + 1), length,
-                    hex.data());
-    }
-    if (trace.count < trace.received)
-        ESP_LOGW(kTag, "Notification capture truncated");
-    if (!response.size)
-        return;
-    hex_text(response.bytes.data(), response.size, hex.data());
-    std::printf("ble_frame {\"address\":\"%s\",\"hex\":\"%s\",\"bytes\":%u,"
-                "\"notifications\":%u,\"discarded_bytes\":%u}\n",
-                address, hex.data(), unsigned(response.size), trace.received,
-                unsigned(assembler.discarded()));
-}
-
-template <typename Values> bool add_numbers(cJSON *json, const char *key, const Values &values) {
-    auto *array = cJSON_AddArrayToObject(json, key);
-    if (!array)
-        return false;
-    for (auto value : values) {
-        if (!cJSON_AddItemToArray(array, cJSON_CreateNumber(value)))
-            return false;
-    }
-    return true;
-}
-
-void print_sample(const char *address, const redodo::Sample &sample) {
-    char protection[19];
-    std::snprintf(protection, sizeof(protection), "0x%016" PRIx64, sample.protection_raw);
-    auto *json = cJSON_CreateObject();
-    if (json && cJSON_AddStringToObject(json, "address", address) &&
-        cJSON_AddStringToObject(json, "verification", "provisional_until_app_comparison") &&
-        cJSON_AddNumberToObject(json, "voltage_v", sample.voltage_v) &&
-        cJSON_AddNumberToObject(json, "current_a", sample.current_a) &&
-        cJSON_AddStringToObject(json, "current_sign", "unverified") &&
-        cJSON_AddNumberToObject(json, "soc_pct", sample.soc_pct) &&
-        cJSON_AddNumberToObject(json, "soh_raw", sample.soh_raw) &&
-        cJSON_AddNumberToObject(json, "remaining_ah", sample.remaining_ah) &&
-        cJSON_AddNumberToObject(json, "reported_capacity_ah", sample.reported_capacity_ah) &&
-        cJSON_AddNumberToObject(json, "cycles", sample.cycles) &&
-        add_numbers(json, "cells_v", sample.cells_v) &&
-        add_numbers(json, "temperature_slots_raw_c", sample.temperatures_raw_c) &&
-        cJSON_AddStringToObject(json, "protection_raw", protection) &&
-        cJSON_AddNumberToObject(json, "balancing_raw", sample.balancing_raw) &&
-        cJSON_AddNumberToObject(json, "heater_raw", sample.heater_raw)) {
-        json_line("battery_sample", json);
-    } else {
-        cJSON_Delete(json);
-        ESP_LOGW(kTag, "Skipping incomplete sample diagnostics");
-    }
-}
-
 const char *request_status() {
     // The only battery command emitted by this firmware: known status query 0x13.
     if (tx_properties & BLE_GATT_CHR_PROP_WRITE) {
@@ -633,12 +402,12 @@ const char *request_status() {
     return (flags & kFrame) ? nullptr : "response_timeout_or_disconnect";
 }
 
-battery::Error query(const Device &device, redodo::Sample &sample, bool diagnostics) {
+battery::Error query(const ble_addr_t &address, redodo::Sample &sample, bool capture_enabled) {
     service_start = service_end = rx_handle = rx_end = tx_handle = cccd_handle = 0;
     rx_properties = tx_properties = 0;
     begin_stage();
     connect_state = ConnectState::Starting;
-    int rc = ble_gap_connect(own_address_type, &device.address, 10000, nullptr, gap_event, cookie());
+    int rc = ble_gap_connect(own_address_type, &address, 10000, nullptr, gap_event, cookie());
     // A synchronous callback may already have moved Starting to Idle.
     auto starting = ConnectState::Starting;
     connect_state.compare_exchange_strong(starting, rc == 0 ? ConnectState::Waiting : ConnectState::Idle);
@@ -670,15 +439,15 @@ battery::Error query(const Device &device, redodo::Sample &sample, bool diagnost
     if (!stage_result(rc, "subscribe"))
         return battery::Error::diagnostic("notification_subscribe_failed");
 
-    if (diagnostics) {
+    if (capture_enabled) {
         ESP_LOGI(kTag, "Status request: RX=%u TX=%u CCCD=%u MTU=%u", rx_handle, tx_handle, cccd_handle,
                  unsigned(ble_att_mtu(connection.load())));
     }
-    NotificationTrace trace;
+    diagnostics::NotificationTrace trace;
     xSemaphoreTake(rx_mutex, portMAX_DELAY);
     assembler.reset();
     response = redodo::Frame{};
-    capture = diagnostics ? &trace : nullptr;
+    capture = capture_enabled ? &trace : nullptr;
     xEventGroupClearBits(events, kFrame);
     awaiting_frame = true;
     xSemaphoreGive(rx_mutex);
@@ -693,13 +462,8 @@ battery::Error query(const Device &device, redodo::Sample &sample, bool diagnost
 
     if (!error)
         redodo::decode_rg24(response, sample, error);
-    if (diagnostics) {
-        char address[18];
-        address_text(device.address, address, sizeof(address));
-        print_trace(trace, address);
-        if (!error)
-            print_sample(address, sample);
-    }
+    if (capture_enabled)
+        diagnostics::print_read(address, trace, response, assembler.discarded(), error ? nullptr : &sample);
     return battery::Error::diagnostic(error);
 }
 
@@ -726,50 +490,28 @@ void worker(void *) {
             error = battery::Error::diagnostic(run_scan(!operation.callback));
             if (!error) {
                 serial_scan_valid = !operation.callback;
-                completion.device_count = device_count;
-                for (size_t i = 0; i < device_count; ++i) {
-                    auto &out = completion.devices[i];
-                    const auto &source = devices[i];
-                    for (size_t j = 0; j < 6; ++j)
-                        out.address.bytes[j] = source.address.val[5 - j];
-                    out.address.type = source.address.type;
-                    std::memcpy(out.name, source.name, sizeof(out.name));
-                    out.rssi = source.rssi;
-                    out.candidate = source.candidate;
-                    out.connectable = source.connectable;
-                    out.manufacturer = source.manufacturer;
-                }
+                completion.device_count = table.count;
+                for (size_t i = 0; i < table.count; ++i)
+                    completion.devices[i] = table.devices[i].snapshot();
             }
         } else if (operation.kind == Kind::AddressRead) {
-            Device target{};
-            target.address.type = operation.device.address.type;
-            for (size_t j = 0; j < 6; ++j)
-                target.address.val[5 - j] = operation.device.address.bytes[j];
-            std::memcpy(target.name, operation.device.name, sizeof(target.name));
-            error = query(target, completion.sample, false);
+            error = query(discovery::to_ble(operation.device.address), completion.sample, false);
             completion.has_sample = !error;
-        } else if (!serial_scan_valid || operation.index == 0 || operation.index > device_count) {
+        } else if (!serial_scan_valid || operation.index == 0 || operation.index > table.count) {
             error = battery::Error::diagnostic("scan_index_not_found");
-        } else if (!devices[operation.index - 1].candidate || !devices[operation.index - 1].connectable) {
+        } else if (!table.devices[operation.index - 1].candidate ||
+                   !table.devices[operation.index - 1].connectable) {
             error = battery::Error::diagnostic("not_a_connectable_battery_candidate");
         } else {
-            error = query(devices[operation.index - 1], completion.sample, true);
+            error = query(table.devices[operation.index - 1].address, completion.sample, true);
             completion.has_sample = !error;
         }
         if (!disconnect()) {
             error = battery::Error::diagnostic("disconnect_cleanup_failed_reboot_required");
         }
         completion.duration_ms = (esp_timer_get_time() - started) / 1000;
-        if (!operation.callback) {
-            // Operation names and error codes are firmware constants. Report
-            // completion even when optional diagnostic JSON could not be built.
-            std::printf("ble_result {\"operation\":\"%s\",\"status\":\"%s\","
-                        "\"index\":%u,\"devices\":%u,\"duration_ms\":%" PRIu32 "%s%s%s}\n",
-                        completion.scan ? "scan" : "read", error ? "error" : "ok", operation.index,
-                        unsigned(device_count), completion.duration_ms, error ? ",\"error\":\"" : "",
-                        error ? error.text() : "", error ? "\"" : "");
-            std::fflush(stdout);
-        }
+        if (!operation.callback)
+            diagnostics::print_result(completion, operation.index, table.count);
         busy = false;
         if (operation.callback)
             operation.callback(completion, operation.context);

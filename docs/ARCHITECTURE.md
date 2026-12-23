@@ -108,6 +108,24 @@ the live update together. It releases the lock before printing the reply.
 The [state build timer](../main/web_server.cpp) includes waiting for the
 mutex and constructing the response. It ends before the first socket send.
 
+The worker owns one [discovery table](../main/battery_discovery.hpp). During
+a scan, the current GAP callback [merges reports](../main/battery_discovery.cpp)
+under the callback mutex. The table copies UUIDs out of NimBLE's temporary
+fields. After retiring the scan generation, the worker can print USB indices
+or publish a monitor snapshot. The monitor stores addresses in display order.
+The discovery module converts them to and from NimBLE byte order.
+
+Any new scan invalidates the previous USB indices, including a dashboard scan
+or one that fails. Dashboard registration instead checks the last successful
+monitor scan ID and the selected address and type.
+
+During an indexed USB read, the worker lends a bounded trace to the receive
+callback. It detaches the trace under the callback mutex before calling the
+[serial formatter](../main/battery_diagnostics.cpp). A full trace drops only
+diagnostic data. Monitor reads use the same frame assembler with capture
+disabled. USB completion prints after cleanup and before the worker releases
+its busy flag, even if optional diagnostic JSON could not be allocated.
+
 Two distinctions matter during debugging.
 
 - **Worker busy and job pending are separate.** The worker clears its busy

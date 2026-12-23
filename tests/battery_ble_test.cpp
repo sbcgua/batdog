@@ -1,4 +1,4 @@
-#define BATDOG_BLE_HOST_TEST
+#include "cJSON.h"
 #include "../main/battery_ble.cpp"
 #include <cstdlib>
 #include <string>
@@ -12,6 +12,8 @@ bool active = false;
 int cancels = 0, cleanup_waits = 0, identity_error = 0;
 void *scan_cookie;
 GapCallback scan_callback;
+void (*scan_reports)() = nullptr;
+ble_addr_t connected_address{};
 struct QueueEmpty {};
 Operation queued{};
 bool queued_work = false;
@@ -39,6 +41,7 @@ Link link_case = Link::Normal;
 bool connecting = false, connected = false;
 int terminations = 0;
 void *link_cookie, *retired_cookie = nullptr;
+void *stale_read = nullptr;
 GapCallback link_callback;
 
 void connect_event(int status = 0) {
@@ -107,7 +110,7 @@ void scan_case(Scan mode, int expected_cancels, int expected_waits) {
     scan_callback(&late, scan_cookie);
     if (mode != Scan::Failed)
         complete_scan();
-    assert(!device_count && !(*events & kDone));
+    assert(!table.count && !(*events & kDone));
     if (mode == Scan::Reset) {
         assert(!is_synced());
         ble_hs_cfg.sync_cb();
@@ -130,12 +133,49 @@ void release(void *p) {
     std::free(p);
 }
 
-void notification(void *arg, const uint8_t *data, size_t length) {
+void notification(void *arg, const uint8_t *data, size_t length, uint16_t handle = 1,
+                  uint16_t attribute = 3) {
     os_mbuf buffer{data, length};
     ble_gap_event e{};
     e.type = BLE_GAP_EVENT_NOTIFY_RX;
-    e.notify_rx = {3, 1, &buffer};
+    e.notify_rx = {attribute, handle, &buffer};
     gap_event(&e, arg);
+}
+
+// Old callbacks can have the same connection and attribute handles as a new read.
+void late_callbacks() {
+    assert(stale_read != link_cookie && connection == 1 && awaiting_frame && capture);
+    assert(!(*events & (kDone | kDisconnected | kFrame)));
+    ble_gatt_svc service{};
+    service.uuid.u16 = BLE_UUID16_INIT(0xffe0);
+    service.start_handle = 10;
+    service.end_handle = 18;
+    services_cb(1, &ok, &service, stale_read);
+    ble_gatt_chr chr{};
+    chr.uuid.u16 = BLE_UUID16_INIT(0xffe1);
+    chr.val_handle = 13;
+    characteristics_cb(1, &ok, &chr, stale_read);
+    chr.uuid.u16 = BLE_UUID16_INIT(0xffe2);
+    chr.val_handle = 16;
+    characteristics_cb(1, &ok, &chr, stale_read);
+    ble_gatt_dsc descriptor{};
+    descriptor.uuid.u16 = BLE_UUID16_INIT(0x2902);
+    descriptor.handle = 14;
+    descriptors_cb(1, &ok, 3, &descriptor, stale_read);
+    services_cb(1, &failed_gatt, nullptr, stale_read);
+    characteristics_cb(1, &failed_gatt, nullptr, stale_read);
+    descriptors_cb(1, &failed_gatt, 3, nullptr, stale_read);
+    write_cb(1, &failed_gatt, nullptr, stale_read);
+    write_cb(2, &failed_gatt, nullptr, link_cookie);
+    assert(service_start == 1 && service_end == 8 && rx_handle == 3 && rx_end == 4);
+    assert(tx_handle == 6 && cccd_handle == 4 && operation_status == 0);
+    const uint8_t prefix[] = {0, 0, 100, 1};
+    notification(stale_read, prefix, sizeof(prefix));
+    notification(link_cookie, prefix, sizeof(prefix), 2, 3);
+    notification(link_cookie, prefix, sizeof(prefix), 1, 4);
+    assert(!capture->received && !assembler.buffered() && !response.size && awaiting_frame);
+    assert(!(*events & (kDone | kDisconnected | kFrame)));
+    stale_read = nullptr;
 }
 
 void read_case(Reply mode, bool diagnostics, size_t failure, const char *expected = nullptr) {
@@ -144,15 +184,23 @@ void read_case(Reply mode, bool diagnostics, size_t failure, const char *expecte
     fail_at = failure;
     if (diagnostics) {
         const auto output = execute(battery_ble::read(1));
-        assert(output.find("ble_result ") != std::string::npos);
+        const auto terminal = output.find("ble_result ");
+        assert(terminal != std::string::npos);
+        std::string result = R"(ble_result {"operation":"read","status":")";
+        result += expected ? "error" : "ok";
+        result += R"(","index":1,"devices":1,"duration_ms":0)";
+        if (expected)
+            result += std::string(",\"error\":\"") + expected + "\"";
+        assert(output.substr(terminal) == result + "}\n");
         if (expected) {
-            assert(output.find(expected) != std::string::npos);
+            assert(output.find("battery_sample ") == std::string::npos);
         } else {
-            assert(output.find("\"status\":\"ok\"") != std::string::npos);
-            assert(output.find("ble_rx ") != std::string::npos &&
-                   output.find("ble_frame ") != std::string::npos);
-            if (!failure)
+            const auto frame = output.find("ble_frame ");
+            assert(output.find("ble_rx ") < frame && frame < terminal);
+            if (!failure) {
+                assert(frame < output.find("battery_sample ") && output.find("battery_sample ") < terminal);
                 assert(output.find("\"soc_pct\":75") != std::string::npos);
+            }
         }
         if (failure)
             assert(output.find("battery_sample ") == std::string::npos);
@@ -193,6 +241,8 @@ void link_read(Link mode, const char *expected = nullptr) {
                                    ? battery::Error::Code::ConnectFailed
                                    : battery::Error::Code::Other;
     assert(result.error.code() == expected_code);
+    if (mode == Link::Stuck || mode == Link::Rejected)
+        assert(result.has_sample && result.sample.soc_pct == 75);
     if (expected && (!result.error || std::strcmp(result.error.text(), expected)))
         std::fprintf(stderr, "link case %d expected %s, got %s\n", int(mode), expected,
                      result.error ? result.error.text() : "success");
@@ -202,8 +252,37 @@ void link_read(Link mode, const char *expected = nullptr) {
         assert(!result.error && result.has_sample && result.sample.soc_pct == 75);
 }
 
+void gatt_cases() {
+    const auto check = [](Profile mode, const char *error, int subscribe, int status) {
+        profile = mode;
+        subscriptions = requests = unacknowledged = 0;
+        link_read(Link::Normal, error);
+        assert(!connected && !is_faulted() && !capture && !awaiting_frame);
+        assert(subscriptions == subscribe && requests == status);
+        assert(unacknowledged == (mode == Profile::NoResponse ? 1 : 0));
+    };
+    check(Profile::NoService, "ffe0_service_missing", 0, 0);
+    for (auto mode : {Profile::NoRx, Profile::NoTx, Profile::NoNotify, Profile::NoWrite})
+        check(mode, "required_characteristics_missing", 0, 0);
+    check(Profile::NoCccd, "rx_cccd_missing", 0, 0);
+    check(Profile::ServiceStartError, "service_discovery_failed", 0, 0);
+    check(Profile::CharacteristicError, "characteristic_discovery_failed", 0, 0);
+    check(Profile::DescriptorTimeout, "descriptor_discovery_failed", 0, 0);
+    check(Profile::Disconnect, "descriptor_discovery_failed", 0, 0);
+    check(Profile::SubscribeError, "notification_subscribe_failed", 1, 0);
+    check(Profile::StatusError, "status_write_failed", 1, 1);
+    check(Profile::BothWrites, nullptr, 1, 1);
+    check(Profile::NoResponse, nullptr, 1, 1);
+    read_case(Reply::WriteFailure, true, 0, "status_write_failed");
+    assert(unacknowledged == 2 && requests == 2);
+    check(Profile::Normal, nullptr, 1, 1);
+}
+
 void blocked(const char *reason) {
     assert(is_faulted() && !std::strcmp(last_cleanup_failure(), reason));
+    assert(reserve_maintenance());
+    assert(scan() == Admission::Busy && is_faulted());
+    release_maintenance();
     assert(scan() == Admission::CleanupFault);
     assert(read_address({}, nullptr, nullptr) == Admission::CleanupFault);
     assert(!std::strcmp(admission_text(Admission::CleanupFault), "error ble_cleanup_fault_reboot_required"));
@@ -277,6 +356,8 @@ void cleanup_cases() {
     link_read(Link::Normal);
     assert(!is_faulted());
 }
+
+#include "battery_discovery_cases.hpp"
 } // namespace
 
 int xQueueSend(QueueHandle_t, void *item, int) {
@@ -299,15 +380,20 @@ int ble_hs_id_infer_auto(int, uint8_t *type) {
     *type = 1;
     return identity_error;
 }
-int ble_gap_disc(uint8_t type, int, ble_gap_disc_params *, GapCallback cb, void *arg) {
+int ble_gap_disc(uint8_t type, int, ble_gap_disc_params *params, GapCallback cb, void *arg) {
     assert(type == 1 && !active);
+    assert(!params->passive && !params->filter_duplicates);
     scan_cookie = arg;
     scan_callback = cb;
     active = true;
     if (scenario == Scan::Normal) {
-        ble_gap_event e{};
-        e.type = BLE_GAP_EVENT_DISC;
-        cb(&e, arg);
+        if (scan_reports)
+            scan_reports();
+        else {
+            ble_gap_event e{};
+            e.type = BLE_GAP_EVENT_DISC;
+            cb(&e, arg);
+        }
         complete_scan();
     }
     if (scenario == Scan::Preempted)
@@ -321,8 +407,9 @@ int ble_gap_disc(uint8_t type, int, ble_gap_disc_params *, GapCallback cb, void 
 int ble_gap_disc_active() {
     return active;
 }
-int ble_gap_connect(uint8_t, const ble_addr_t *, int, void *, GapCallback cb, void *arg) {
+int ble_gap_connect(uint8_t, const ble_addr_t *address, int, void *, GapCallback cb, void *arg) {
     assert(!connected && !connecting);
+    connected_address = *address;
     link_cookie = arg;
     link_callback = cb;
     terminations = 0;
@@ -368,6 +455,11 @@ int ble_gap_conn_find(uint16_t handle, ble_gap_conn_desc *) {
 }
 int ble_gap_terminate(uint16_t handle, int) {
     assert(handle == 1 && !*rx_mutex);
+    assert(!capture && !awaiting_frame);
+    const uint8_t late[] = {0, 0};
+    const size_t buffered = assembler.buffered();
+    notification(link_cookie, late, sizeof(late));
+    assert(assembler.buffered() == buffered);
     ++terminations;
     if (link_case == Link::AlreadyGone) {
         // The host removes the connection before dispatching the GAP callback.
@@ -423,15 +515,31 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t e, unsigned mask, bool clear,
         *e &= ~mask;
     return bits;
 }
+void drop_during_discovery() {
+    connected = false;
+    disconnect_event(link_cookie);
+}
+
 int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t n, WriteCallback cb,
                          void *arg) {
-    if (attr == 4)
-        return cb(h, &ok, nullptr, arg);
-    assert(attr == 6 && n == redodo::kStatusRequest.size());
-    assert(!std::memcmp(data, redodo::kStatusRequest.data(), n));
+    assert(h == 1 && connected);
+    if (attr == 4) {
+        assert(cb && n == 2 && data[0] == 1 && data[1] == 0);
+        ++subscriptions;
+        return cb(h, profile == Profile::SubscribeError ? &failed_gatt : &ok, nullptr, arg);
+    }
+    constexpr uint8_t request[] = {0, 0, 4, 1, 0x13, 0x55, 0xaa, 0x17};
+    assert(attr == 6 && n == sizeof(request) && !std::memcmp(data, request, n));
+    ++requests;
+    assert(!reserve_maintenance());
+    if (stale_read)
+        late_callbacks();
     if (reply == Reply::WriteFailure)
         return -1;
-    cb(h, &ok, nullptr, arg);
+    if (profile == Profile::StatusError)
+        return cb(h, &failed_gatt, nullptr, arg);
+    if (cb)
+        cb(h, &ok, nullptr, arg);
     if (link_case == Link::RemoteDrop)
         return 0;
     if (reply == Reply::Timeout)
@@ -459,6 +567,11 @@ int ble_gattc_write_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t 
     return 0;
 }
 
+int ble_gattc_write_no_rsp_flat(uint16_t h, uint16_t attr, const uint8_t *data, size_t n) {
+    ++unacknowledged;
+    return ble_gattc_write_flat(h, attr, data, n, nullptr, link_cookie);
+}
+
 int main() {
     assert(scan() == Admission::Unavailable);
     assert(!std::strcmp(admission_text(Admission::Unavailable), "error ble_unavailable"));
@@ -476,6 +589,7 @@ int main() {
     assert(!is_synced());
     identity_error = 0;
     ble_hs_cfg.sync_cb();
+    discovery_cases();
     scan_case(Scan::Cancel, 1, 0);
     scan_case(Scan::AlreadyStopped, 1, 0);
     scan_case(Scan::Reset, 0, 0);
@@ -495,10 +609,16 @@ int main() {
     assert(execute(battery_ble::read(1)).find("scan_index_not_found") != std::string::npos);
 
     scenario = Scan::Normal;
-    execute(scan());
-    devices[0].candidate = devices[0].connectable = true;
     cJSON_Hooks hooks{allocate, release};
     cJSON_InitHooks(&hooks);
+    allocations = 0;
+    fail_at = 1;
+    scan_reports = [] { report(1, named_fields("R-12 synthetic")); };
+    assert(
+        execute(scan()) ==
+        "ble_result {\"operation\":\"scan\",\"status\":\"ok\",\"index\":0,\"devices\":1,\"duration_ms\":0}\n");
+    assert(serial_scan_valid && allocations == 1 && !outstanding);
+    scan_reports = nullptr;
     read_case(Reply::Good, false, 1);
     read_case(Reply::Good, true, 0);
     const size_t total = allocations;
@@ -511,6 +631,10 @@ int main() {
     read_case(Reply::Timeout, true, 1, "response_timeout_or_disconnect");
     read_case(Reply::WriteFailure, true, 1, "status_write_failed");
     cJSON_InitHooks(nullptr);
+    gatt_cases();
+    stale_read = link_cookie;
+    read_case(Reply::Good, true, 0);
+    assert(!stale_read);
     link_case = Link::AlreadyGone;
     reply = Reply::Good;
     const auto output = execute(battery_ble::read(1));

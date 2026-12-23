@@ -3,6 +3,7 @@
 // callbacks explicitly and advances waits without sleeping or running tasks.
 #include <cassert>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 using esp_err_t = int;
@@ -67,7 +68,7 @@ inline QueueHandle_t xQueueCreate(int, size_t) {
 int xQueueReceive(QueueHandle_t, void *, int);
 int xQueueSend(QueueHandle_t, void *, int);
 
-inline struct {
+inline struct BleHostConfig {
     void (*reset_cb)(int);
     void (*sync_cb)();
 } ble_hs_cfg;
@@ -90,27 +91,53 @@ int ble_hs_id_infer_auto(int, uint8_t *);
 constexpr int BLE_HS_CONN_HANDLE_NONE = 0xffff, BLE_HS_EDONE = 1, BLE_HS_EALREADY = 2;
 constexpr int BLE_HS_ENOTCONN = 3;
 constexpr int BLE_ERR_REM_USER_CONN_TERM = 1;
-constexpr int BLE_UUID_TYPE_16 = 16, BLE_UUID_TYPE_32 = 32, BLE_UUID_STR_LEN = 37;
+constexpr int BLE_UUID_TYPE_16 = 16, BLE_UUID_TYPE_32 = 32, BLE_UUID_TYPE_128 = 128, BLE_UUID_STR_LEN = 37;
 struct ble_uuid_t {
-    unsigned type, value;
+    uint8_t type;
 };
-struct ble_uuid_any_t {
+struct ble_uuid16_t {
     ble_uuid_t u;
+    uint16_t value;
 };
-using ble_uuid16_t = ble_uuid_any_t;
-using ble_uuid32_t = ble_uuid_any_t;
-using ble_uuid128_t = ble_uuid_any_t;
-#define BLE_UUID16_INIT(value)                                                                               \
-    {                                                                                                        \
-        {                                                                                                    \
-            BLE_UUID_TYPE_16, value                                                                          \
-        }                                                                                                    \
-    }
+struct ble_uuid32_t {
+    ble_uuid_t u;
+    uint32_t value;
+};
+struct ble_uuid128_t {
+    ble_uuid_t u;
+    uint8_t value[16];
+};
+union ble_uuid_any_t {
+    ble_uuid_t u;
+    ble_uuid16_t u16;
+    ble_uuid32_t u32;
+    ble_uuid128_t u128;
+};
+#define BLE_UUID16_INIT(value) {{BLE_UUID_TYPE_16}, value}
 inline int ble_uuid_cmp(const ble_uuid_t *a, const ble_uuid_t *b) {
-    return a->value != b->value;
+    if (a->type != b->type)
+        return 1;
+    if (a->type == BLE_UUID_TYPE_16)
+        return reinterpret_cast<const ble_uuid16_t *>(a)->value !=
+               reinterpret_cast<const ble_uuid16_t *>(b)->value;
+    if (a->type == BLE_UUID_TYPE_32)
+        return reinterpret_cast<const ble_uuid32_t *>(a)->value !=
+               reinterpret_cast<const ble_uuid32_t *>(b)->value;
+    assert(a->type == BLE_UUID_TYPE_128);
+    return std::memcmp(reinterpret_cast<const ble_uuid128_t *>(a)->value,
+                       reinterpret_cast<const ble_uuid128_t *>(b)->value, 16);
 }
-inline void ble_uuid_to_str(const ble_uuid_t *, char *out) {
-    *out = 0;
+inline void ble_uuid_to_str(const ble_uuid_t *uuid, char *out) {
+    if (uuid->type == BLE_UUID_TYPE_16)
+        std::snprintf(out, BLE_UUID_STR_LEN, "0x%04x", reinterpret_cast<const ble_uuid16_t *>(uuid)->value);
+    else if (uuid->type == BLE_UUID_TYPE_32)
+        std::snprintf(out, BLE_UUID_STR_LEN, "0x%08x", reinterpret_cast<const ble_uuid32_t *>(uuid)->value);
+    else {
+        const auto *v = reinterpret_cast<const ble_uuid128_t *>(uuid)->value;
+        std::snprintf(out, BLE_UUID_STR_LEN,
+                      "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", v[15], v[14],
+                      v[13], v[12], v[11], v[10], v[9], v[8], v[7], v[6], v[5], v[4], v[3], v[2], v[1], v[0]);
+    }
 }
 struct ble_addr_t {
     uint8_t type, val[6];
@@ -118,12 +145,25 @@ struct ble_addr_t {
 struct ble_hs_adv_fields {
     const uint8_t *name, *mfg_data;
     uint8_t name_len, mfg_data_len, num_uuids16, num_uuids32, num_uuids128;
-    const ble_uuid_any_t *uuids16, *uuids32, *uuids128;
+    const ble_uuid16_t *uuids16;
+    const ble_uuid32_t *uuids32;
+    const ble_uuid128_t *uuids128;
 };
-inline int ble_hs_adv_parse_fields(ble_hs_adv_fields *, const uint8_t *, int) {
-    return 0;
+// Synthetic parsed fields, not raw advertising bytes or a parser implementation.
+struct BleTestAdvertisement {
+    ble_hs_adv_fields fields{};
+    int status = 0;
+};
+inline int ble_hs_adv_parse_fields(ble_hs_adv_fields *out, const uint8_t *data, int size) {
+    if (!data)
+        return 0;
+    assert(size == int(sizeof(BleTestAdvertisement)));
+    const auto &input = *reinterpret_cast<const BleTestAdvertisement *>(data);
+    *out = input.fields;
+    return input.status;
 }
 constexpr int BLE_HCI_ADV_RPT_EVTYPE_ADV_IND = 0, BLE_HCI_ADV_RPT_EVTYPE_DIR_IND = 1;
+constexpr int BLE_HCI_ADV_RPT_EVTYPE_NONCONN_IND = 3, BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP = 4;
 struct ble_gap_disc_desc {
     ble_addr_t addr;
     int rssi, event_type, length_data;
@@ -201,28 +241,80 @@ struct ble_gatt_attr {};
 inline int ble_att_mtu(uint16_t) {
     return 23;
 }
-constexpr ble_gatt_error ok{0}, done_gatt{BLE_HS_EDONE};
+enum class Profile {
+    Normal,
+    NoService,
+    NoRx,
+    NoTx,
+    NoNotify,
+    NoWrite,
+    NoCccd,
+    BothWrites,
+    NoResponse,
+    ServiceStartError,
+    CharacteristicError,
+    DescriptorTimeout,
+    SubscribeError,
+    StatusError,
+    Disconnect
+};
+inline Profile profile = Profile::Normal;
+inline int subscriptions, requests, unacknowledged;
+void drop_during_discovery();
+constexpr ble_gatt_error ok{0}, done_gatt{BLE_HS_EDONE}, failed_gatt{91};
 template <class Callback> int ble_gattc_disc_all_svcs(uint16_t h, Callback cb, void *arg) {
-    ble_gatt_svc service{BLE_UUID16_INIT(0xffe0), 1, 8};
-    cb(h, &ok, &service, arg);
+    if (profile == Profile::ServiceStartError)
+        return -1;
+    ble_gatt_svc service{};
+    service.uuid.u16 = BLE_UUID16_INIT(0xffe0);
+    service.start_handle = 1;
+    service.end_handle = 8;
+    if (profile != Profile::NoService)
+        cb(h, &ok, &service, arg);
     return cb(h, &done_gatt, nullptr, arg);
 }
 template <class Callback>
-int ble_gattc_disc_all_chrs(uint16_t h, uint16_t, uint16_t, Callback cb, void *arg) {
-    ble_gatt_chr rx{BLE_UUID16_INIT(0xffe1), 2, 3, BLE_GATT_CHR_PROP_NOTIFY};
-    ble_gatt_chr tx{BLE_UUID16_INIT(0xffe2), 5, 6, BLE_GATT_CHR_PROP_WRITE};
-    cb(h, &ok, &rx, arg);
-    cb(h, &ok, &tx, arg);
-    return cb(h, &done_gatt, nullptr, arg);
+int ble_gattc_disc_all_chrs(uint16_t h, uint16_t start, uint16_t end, Callback cb, void *arg) {
+    assert(start == 1 && end == 8);
+    ble_gatt_chr rx{}, tx{};
+    rx.uuid.u16 = BLE_UUID16_INIT(0xffe1);
+    rx.def_handle = 2;
+    rx.val_handle = 3;
+    rx.properties = BLE_GATT_CHR_PROP_NOTIFY;
+    tx.uuid.u16 = BLE_UUID16_INIT(0xffe2);
+    tx.def_handle = 5;
+    tx.val_handle = 6;
+    tx.properties = BLE_GATT_CHR_PROP_WRITE;
+    if (profile == Profile::NoNotify)
+        rx.properties = 0;
+    if (profile == Profile::NoWrite)
+        tx.properties = 0;
+    if (profile == Profile::BothWrites)
+        tx.properties |= BLE_GATT_CHR_PROP_WRITE_NO_RSP;
+    if (profile == Profile::NoResponse)
+        tx.properties = BLE_GATT_CHR_PROP_WRITE_NO_RSP;
+    if (profile != Profile::NoRx)
+        cb(h, &ok, &rx, arg);
+    if (profile != Profile::NoTx)
+        cb(h, &ok, &tx, arg);
+    return cb(h, profile == Profile::CharacteristicError ? &failed_gatt : &done_gatt, nullptr, arg);
 }
 template <class Callback>
-int ble_gattc_disc_all_dscs(uint16_t h, uint16_t rx, uint16_t, Callback cb, void *arg) {
-    ble_gatt_dsc cccd{BLE_UUID16_INIT(0x2902), 4};
-    cb(h, &ok, rx, &cccd, arg);
+int ble_gattc_disc_all_dscs(uint16_t h, uint16_t rx, uint16_t end, Callback cb, void *arg) {
+    assert(rx == 3 && end == 4);
+    if (profile == Profile::Disconnect) {
+        drop_during_discovery();
+        return 0;
+    }
+    if (profile == Profile::DescriptorTimeout)
+        return 0;
+    ble_gatt_dsc cccd{};
+    cccd.uuid.u16 = BLE_UUID16_INIT(0x2902);
+    cccd.handle = 4;
+    if (profile != Profile::NoCccd)
+        cb(h, &ok, rx, &cccd, arg);
     return cb(h, &done_gatt, rx, nullptr, arg);
 }
 using WriteCallback = int (*)(uint16_t, const ble_gatt_error *, ble_gatt_attr *, void *);
 int ble_gattc_write_flat(uint16_t, uint16_t, const uint8_t *, size_t, WriteCallback, void *);
-inline int ble_gattc_write_no_rsp_flat(uint16_t, uint16_t, const uint8_t *, size_t) {
-    return -1;
-}
+int ble_gattc_write_no_rsp_flat(uint16_t, uint16_t, const uint8_t *, size_t);

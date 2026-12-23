@@ -201,12 +201,13 @@ def monitor(port: str, transcript: Transcript):
 def ble_operation(session: SerialSession, command: str, timeout: float) -> dict:
     """Capture one asynchronous BLE operation, including a concurrent UART ping."""
     operation = "scan" if command == "ble scan" else "read"
+    index = 0 if operation == "scan" else int(command.split()[-1])
     token = "ble-live-" + secrets.token_hex(6)
     session.send(command)
     session.send(f"ping {token}")
     capture = {"command": command, "devices": [], "notifications": [], "frames": [], "samples": []}
     deadline = time.monotonic() + timeout
-    pong_seen = False
+    accepted = pong_seen = False
     result = None
     prefixes = {
         "ble_device ": "devices",
@@ -214,21 +215,43 @@ def ble_operation(session: SerialSession, command: str, timeout: float) -> dict:
         "ble_frame ": "frames",
         "battery_sample ": "samples",
     }
-    while result is None or not pong_seen:
+    # The worker can finish before the console prints the admission reply.
+    while not accepted or result is None or not pong_seen:
         line = session.line_until(deadline)
         if line == f"pong {token}":
             pong_seen = True
+        elif line == "ble accepted":
+            if accepted:
+                raise ValueError("Duplicate BLE acceptance")
+            accepted = True
         elif line.startswith("error "):
             raise RuntimeError(f"Firmware rejected BLE command: {line}")
         elif line.startswith("ble_result "):
             candidate = json.loads(line[len("ble_result ") :])
-            if candidate.get("operation") not in (None, operation):
+            if (
+                result is not None
+                or not isinstance(candidate, dict)
+                or candidate.get("operation") != operation
+                or type(candidate.get("index")) is not int
+                or candidate["index"] != index
+            ):
                 raise ValueError(f"Unexpected BLE completion: {candidate!r}")
+            status = candidate.get("status")
+            error = candidate.get("error")
+            success = status == "ok" and "error" not in candidate
+            failure = status == "error" and isinstance(error, str) and bool(error)
+            if not (success or failure):
+                raise ValueError(f"Invalid BLE status: {candidate!r}")
             result = candidate
         else:
             for prefix, collection in prefixes.items():
                 if line.startswith(prefix):
-                    capture[collection].append(json.loads(line[len(prefix) :]))
+                    if result is not None or (collection == "devices") != (operation == "scan"):
+                        raise ValueError(f"Unexpected {prefix.strip()} during BLE {operation}")
+                    record = json.loads(line[len(prefix) :])
+                    if not isinstance(record, dict):
+                        raise ValueError(f"Invalid {prefix.strip()} record")
+                    capture[collection].append(record)
                     break
     capture["result"] = result
     capture["serial_responsive"] = pong_seen
@@ -241,6 +264,17 @@ def ble_capture(args, transcript: Transcript, path: Path) -> bool:
     with open_serial(args.port) as connection:
         session = SerialSession(connection, transcript)
         synchronize(session)
+        # A previous client may have timed out on the same index. The worker
+        # flushes its result before clearing busy, so an idle report separates
+        # any earlier output from our first command.
+        session.send("ble status")
+        status = session.wait_for(lambda line: line.startswith(("ble_status ", "error ")))
+        if status.startswith("error "):
+            raise RuntimeError(f"Firmware rejected BLE status: {status}")
+        if "busy=1" in status.split():
+            raise RuntimeError("BLE worker is busy: error ble_busy")
+        if "busy=0" not in status.split():
+            raise ValueError(f"Unexpected BLE status: {status!r}")
         command = "ble scan" if args.command == "ble-scan" else f"ble read {args.index}"
         for _ in range(args.repeat if args.command == "ble-read" else 1):
             capture = ble_operation(session, command, 15 if args.command == "ble-scan" else 65)
