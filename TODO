@@ -1,5 +1,6 @@
 Chore:
-    - review docs again, cleanup history, unify AUDITs (or maybe remove them), extract C3 port implications
+    - review docs again, cleanup history, unify AUDITs (move to archive), extract C3 port implications
+    - cleanup roadmap
     - separate device diagnostic logic
 
 Major:

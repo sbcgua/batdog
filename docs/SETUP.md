@@ -2,7 +2,9 @@
 
 ## Install the tools and build
 
-Use Windows PowerShell from the repository root. You’ll need WSL with `wslc`, the Windows OpenSSH client, Python 3.10 or newer with pip and venv, a USB data cable, and internet access for the first image pull and dependency install. The build uses the [locked ESP-IDF v5.5.6 image](../tools/idf-image.lock.json). USB commands use an isolated Windows Python environment in `.tools/venv` with [pinned dependencies](../tools/host-requirements.lock.txt).
+**ESP-IDF and its compiler tools run inside a persistent `wslc` container.** The build uses the [locked ESP-IDF v5.5.6 image](../tools/idf-image.lock.json), so you do not need to install ESP-IDF or its toolchain on Windows. Windows handles USB flashing and serial access directly; no USB forwarding into the container is needed.
+
+Use Windows PowerShell from the repository root. Before running the setup scripts, install WSL with `wslc`, the Windows OpenSSH client (including `ssh` and `ssh-keygen`), and Python 3.10 or newer with pip and venv. The scripts assume these prerequisites are already available in your terminal. You’ll also need a USB data cable and internet access for the first image pull and dependency install. USB commands use an isolated Windows Python environment in `.tools/venv` with [pinned dependencies](../tools/host-requirements.lock.txt).
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "./tools/setup-host.ps1"
@@ -32,7 +34,7 @@ $port = "COM4"
 ./.tools/venv/Scripts/python.exe tools/device.py smoke --port $port
 ```
 
-The smoke test reboots the board and checks the serial connection. For future application updates, you can [set up authenticated OTA](OTA.md#set-up-ota-once) while the USB cable is connected.
+The smoke test reboots the board and checks the serial connection.
 
 If upload is unreliable, try a different data cable or rerun the flash command with `--flash-baud 115200`. If the chip fails to enter download mode, use the board’s BOOT and EN controls. If the port is busy or changes after reconnecting, close other serial clients and list the ports again.
 
@@ -47,7 +49,25 @@ With the board connected, use an interactive terminal and enter your network nam
 
 The helper sends credentials over USB with no serial transcript. The device saves the network in unencrypted flash configuration and reconnects automatically on restart. If setup times out, check the reported status. The firmware continues retrying with saved credentials. Run setup again to correct or replace them. Use `tools/wifi.py forget --port $port` with the same Python interpreter to remove the saved network.
 
-Open [http://batdog.local/](http://batdog.local/) from the same LAN, or enter the IP printed by `wifi.py status` if the hostname is unavailable. The monitor uses HTTP without a login, so keep it on a trusted LAN. The hostname can be changed using the [settings helper](ANALYTICS.md).
+Open [http://batdog.local/](http://batdog.local/) from the same LAN, or enter the IP printed by `wifi.py status` if the hostname is unavailable. The monitor uses HTTP without a login, so keep it on a trusted LAN. The hostname can be changed using the [USB settings helper](ANALYTICS.md#usb-settings). Local name discovery depends on mDNS multicast reaching your client; see [local URL troubleshooting](ANALYTICS.md#local-url-and-network-time).
+
+## Check network time (NTP)
+
+After Wi-Fi connects, Batdog tries to synchronize its clock with the router’s IPv4 gateway. **The router must provide an NTP service to LAN clients for this default to work.** Batdog does not automatically fall back to a public time server. With the USB cable still connected and any serial monitor closed, inspect the network settings:
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/settings.py --port $port status
+```
+
+Look for `network.time_synchronized: true`. `ntp_ready` only means the synchronization service has started. If the clock remains unsynchronized, enable the router’s LAN NTP service or choose another reachable NTP server by hostname or IPv4 address. For example, to use a public server:
+
+```powershell
+./.tools/venv/Scripts/python.exe tools/settings.py --port $port ntp pool.ntp.org
+```
+
+The choice applies immediately and survives restart. Allow time for background synchronization, then run `status` again. To return to the default, run the same command with `ntp router`.
+
+Monitoring works without NTP, but the lowest-SOC observation shows a relative age until synchronization supplies a calendar date. Dates use the browser’s language and time zone; there is no device time-zone setup. Each restart requires a fresh time synchronization. See [local URL and network time](ANALYTICS.md#local-url-and-network-time) for details.
 
 ## Add and monitor batteries
 
@@ -63,7 +83,14 @@ If the dashboard says Bluetooth cleanup is pending, wait for the next automatic 
 
 If the saved interval is unreadable, Batdog uses five minutes and shows a warning. Open **Settings**, select the desired interval or **Off**, and press **Save**. You can save five minutes directly. The warning clears after the setting is written successfully.
 
-For packs other than 100 Ah, [set the nominal capacity](ANALYTICS.md#usb-settings) for more useful charge estimates. For access problems or missing readings, see [serial and BLE diagnostics](DEVELOPMENT.md).
+For access problems or missing readings, see [serial and BLE diagnostics](DEVELOPMENT.md).
+
+## Optional setup before unplugging USB
+
+- [Set up authenticated OTA](OTA.md#set-up-ota-once) if you want future application updates over Wi-Fi. Wi-Fi setup alone does not enable OTA; enrollment requires USB.
+- For packs other than the default 100 Ah, [set each battery’s nominal capacity](ANALYTICS.md#usb-settings) for more useful charge estimates. Register the battery first, then use its stable ID from the settings helper’s `status` output.
+
+After setup, the board only needs power to keep monitoring over Wi-Fi and Bluetooth.
 
 ## Restart the monitor
 
