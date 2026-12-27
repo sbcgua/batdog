@@ -77,8 +77,10 @@ Historical documentation cleanup is a separate [next-session task](docs/DOCS-CLE
 
 3.7.5 completed [local integration verification](docs/NOTES.md#2026-12-23---phase-37-integration-on-066)
 on 0.6.6. The [short T8 test](docs/NOTES.md#2026-12-23---short-t8-run-on-066)
-confirmed the deployed image with 150 successful paired polls. Extended
-monitoring and hosted CI verification remain open. Obtain explicit approval
+confirmed the deployed image with 150 successful paired polls. The
+[72-hour run](docs/NOTES.md#2026-12-27---four-pack-monitoring-on-066)
+showed recovery in all 35 periods of failed checks. The reported heap minimum
+of 2,004 bytes warrants follow-up. Hosted CI verification remains open. Obtain explicit approval
 before device actions.
 Use the [development guide](docs/DEVELOPMENT.md#local-development-checks) for commands.
 
@@ -197,4 +199,4 @@ stage or commit without explicit approval.
 At each checkpoint record what passed, what remains unverified and the next
 increment. The initial local baseline was ten native suites, 82 Python tests,
 the Node simulator, Edge smoke tests and a 1,316,112-byte T8 application.
-The deployed reference is now 0.6.6. The last 72-hour hardware baseline is 0.6.5.
+The deployed reference and latest 72-hour hardware baseline are 0.6.6.

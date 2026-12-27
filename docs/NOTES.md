@@ -792,3 +792,33 @@ The user reported a successful short test and supplied `build/ttgo-t8/soak-20261
 All four batteries had successful last checks in every snapshot. Five polls saw BLE busy. The first snapshot already contained four scheduled operations with a first-attempt `connect_failed`. Two succeeded on retry and two failed twice. No additional retry or terminal error appeared during recording, so it did not exercise sample retention during a failure. The recorder does not establish the update method, slot change or individual USB and dashboard acceptance steps.
 
 The lifetime heap minimum fell from 20,388 to 12,884 bytes. At the final drop, HTTP sampled 32,456 bytes free and the next poll sampled 60,100. Median HTTPS free heap was 39,756 bytes and the median largest block was 34,816 bytes. With state buffered, minimum free heap was 23,648 bytes and minimum largest block was 14,848 bytes. The longest reported state build took 30,722 µs. Minimum unused stack was 2,184 bytes for main, 5,312 for BLE, 4,844 for HTTP and 5,124 for HTTPS. Compare a longer recording with the [0.6.5 four-pack run](#2026-12-21---four-pack-monitoring-on-065).
+
+## 2026-12-27 - Four-pack monitoring on 0.6.6
+
+The user supplied `build/ttgo-t8/soak-20261223T192144917537Z.jsonl` from the [paired recorder](DEVELOPMENT.md#read-only-hardware-run). The 72-hour recording covered 8,633 polls from December 23 at 19:21:44 to December 26 at 19:21:16 UTC. All 8,616 successful HTTPS responses confirmed the [0.6.6 build](#2026-12-23---phase-37-integration-on-066). Both uptime series increased throughout, from 2 h 18 min to 74 h 17 min. No state build failed.
+
+All 8,618 HTTP snapshots showed four registered batteries and an available monitor. None reported a BLE cleanup fault or a retained cleanup stage. The first snapshot already contained three retried jobs. Excluding those, 238 scheduled refreshes retried a failed connection. Of these, 203 succeeded on retry and 35 failed twice. All 35 observed periods with a failed last check ended with four successful checks 5–5½ minutes later. All 351 failed pack observations retained the previous sample time and values. No samples were dropped or changed. Actual cleanup fault recovery remains verified only in simulation.
+
+Both requests succeeded in 8,615 pairs (99.79%). Of 18 failed pairs, 14 lost both responses, three lost HTTPS alone and one lost HTTP alone. The longest gap between successful pairs was 120 seconds. Seventeen failures occurred in the first ten hours. The last 6,267 pairs succeeded over 52 hours. The log cannot locate the cause. Median and 95th percentile latencies on successful requests were 199 and 265 ms for HTTP and 1,271 and 1,337 ms for HTTPS.
+
+### Heap pressure during paired polling
+
+The reported minimum since boot started at 12,884 bytes. All three new lows appeared in successful pairs with BLE busy in the HTTP snapshot. The table gives poll start times. HTTP and HTTPS sample at different points in each poll.
+
+| UTC | Minimum since boot | HTTP free | HTTPS free | HTTPS largest block |
+| --- | ---: | ---: | ---: | ---: |
+| Dec 23 21:33:21 | 3,256 | 20,112 | 39,768 | 29,696 |
+| Dec 25 19:19:05 | 2,748 | 19,740 | 39,736 | 34,816 |
+| Dec 26 17:53:12 | 2,004 | 18,696 | 39,736 | 11,264 |
+
+On the following poll after the last low, HTTP free heap returned to 57,208 bytes and the HTTPS largest block to 28,672. The [reported minimum](DEVELOPMENT.md#usb-heap-measurements) combines regional low points. It cannot establish instantaneous free memory, an allocation failure or the responsible operation. All five HTTP observations below 25,000 bytes saw BLE busy. The [0.6.5 run](#2026-12-21---four-pack-monitoring-on-065) had none. The two workloads differed, including zero discovery entries on 0.6.6 versus four for most of 0.6.5.
+
+Daily medians in bytes for successful pairs with 24 operations and BLE idle at the HTTP snapshot showed no sustained decline.
+
+| Elapsed hours | Pairs | HTTP free heap | HTTPS free heap | HTTPS largest block |
+| --- | ---: | ---: | ---: | ---: |
+| 0–24 | 2,790 | 60,628 | 39,780 | 32,768 |
+| 24–48 | 2,817 | 60,800 | 40,144 | 32,768 |
+| 48–72 | 2,815 | 60,548 | 39,764 | 32,768 |
+
+With state buffered, minimum free heap was 13,556 bytes and minimum largest block was 11,264 bytes. The longest reported state build took 35,384 µs. Minimum unused stack was 2,008 bytes for main, 5,200 for BLE, 4,620 for HTTP and 4,868 for HTTPS.

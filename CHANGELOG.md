@@ -8,6 +8,7 @@ Firmware milestones for the TTGO T8. Device checks and user reports are identifi
 - USB diagnostics check command acceptance, operation, index and ping before reporting completion. The OTA helper checks the board, opposite slot, version, digest and boot confirmation.
 - Separated monitor storage, JSON output, BLE discovery and diagnostic formatting. The saved registry format, serial protocol and dashboard API are unchanged.
 - [Local checks and the T8 build](docs/NOTES.md#2026-12-23---phase-37-integration-on-066) passed. The [five-minute T8 recording](docs/NOTES.md#2026-12-23---short-t8-run-on-066) confirmed the deployed image. All 150 paired polls succeeded with four batteries.
+- The [72-hour T8 recording](docs/NOTES.md#2026-12-27---four-pack-monitoring-on-066) showed no restart, BLE cleanup fault or failed state build. All 35 periods of failed readings ended in recovery. There were 18 transport failures in 8,633 pairs and the minimum reported heap reached 2,004 bytes.
 
 ## 0.6.5 · BLE cleanup recovery
 
