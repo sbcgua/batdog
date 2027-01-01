@@ -132,7 +132,7 @@ Wait for pending work before removal. For expired discovery, use the latest succ
 
 - `available: false` with `registry_storage_unavailable` or `invalid_saved_registry_not_erased` disables scheduling and monitor mutations. A response with an empty battery list in this state does not establish that the registry is empty.
 - `monitoring.interval_error` can report `invalid_saved_monitor_settings_not_erased`. A battery's `capacity_error` can report `invalid_saved_capacity_not_erased`. Both allow continued monitoring.
-- `ble_cleanup_error` records `scan_cancel_failed`, `connect_cancel_timeout`, `disconnect_start_failed` or `disconnect_timeout`. Use `ble_faulted` for the current state. If set, save [diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware) and allow another automatic or manual check. Firmware 0.6.5 can recover even when a legacy operation error ends in `reboot_required`.
+- `ble_cleanup_error` records `scan_cancel_failed`, `connect_cancel_timeout`, `disconnect_start_failed` or `disconnect_timeout`. Use `ble_faulted` for the current state. If set, save [diagnostics](DEVELOPMENT.md#ble-diagnostics-on-hardware) and allow another automatic or manual check. The worker can recover even when a legacy operation error ends in `reboot_required`.
 
 Require user confirmation before requesting a [restart](SETUP.md#restart-the-monitor). An active update or scheduled reboot returns `restart_pending`, an unconfirmed image returns `boot_unconfirmed` and a busy worker returns `ble_busy`. An idle cleanup fault permits restart. HTTP 202 schedules a reboot after about one second. Saved settings and registrations survive, while readings, history and jobs clear.
 

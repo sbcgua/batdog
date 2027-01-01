@@ -19,7 +19,7 @@ Start is the default action. The first run uses the [locked SDK image](../tools/
 
 The [build script](../tools/container_build.py) runs native tests before compiling firmware. Check the exit code before using `build/ttgo-t8/batdog.bin`. A failed build can leave an older image in place. Each attempt replaces `build/ttgo-t8/build-ssh.log` and keeps dated logs and JSON metadata alongside it.
 
-Run one build at a time. The SSH lock covers builds through this service only. Mixing in the older one-shot `tools/build.ps1` workflow can leave root-owned output that the builder cannot update.
+Run one build at a time. The SSH lock covers builds through this service only. Mixing in the one-shot `tools/build.ps1` workflow can leave root-owned output that the builder cannot update.
 
 ## Manage the container
 
@@ -32,7 +32,7 @@ Run the command for the action you need in a terminal with access to `wslc`.
 | Restart it | `./tools/build-container.ps1` |
 | Remove it after a recipe change | `./tools/build-container.ps1 -Action Remove` |
 
-Remove preserves client keys, the server host-key volume and build files. Run Start to recreate the container. If the wrapper is blocked by local script policy, the documented process-scoped invocation is
+Remove preserves client keys, the server host-key volume and build files. Run Start to recreate the container. If local script policy blocks the wrapper, use a process-scoped invocation.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ./tools/build-container.ps1
@@ -83,4 +83,4 @@ $builderState = Get-Content -LiteralPath .tools/ssh-builder/container.json -Raw 
 wslc logs --tail 50 $builderState.container_id
 ```
 
-See the [builder investigation](archive/WSLC.md) for the original runtime and account-isolation findings.
+The [builder investigation](archive/WSLC.md) explains why the project uses separate account keys and a loopback SSH endpoint.

@@ -29,7 +29,7 @@ Keep the generated `.tools/ota/device.json`. It holds the public certificate pin
 
 The default image is `build/ttgo-t8/batdog.bin`. To select another application build, pass `--image <application.bin>`. Use USB for bootloader or partition changes. A merged flash image cannot be used for OTA.
 
-From 0.6.4, `status` and `serial-status` also report stack headroom and the cost of building dashboard responses. See [resource and stability checks](DEVELOPMENT.md#resource-and-stability-checks) for field meanings and read-only monitoring.
+`status` prints the running image, OTA state, uptime, heap and reset reason. For task stack headroom and dashboard response measurements, use [USB `serial-status`](#usb-recovery) or the [read-only recorder](DEVELOPMENT.md#read-only-hardware-run). The HTTPS endpoint includes these extra fields, but the CLI prints a summary.
 
 **Wait for “New firmware boot confirmed.”** At 100% the transfer is complete. The device still has to validate the image and restart. The helper requires a confirmed `ttgo-t8` boot in `ota_0` or `ota_1` before sending the image. It waits up to 60 seconds for the same board to report the opposite slot, expected version and image digest, and `boot_confirmed: true`. Progress goes to stderr. The JSON report and final PASS message go to stdout.
 
@@ -49,7 +49,7 @@ Use these commands separately according to the problem. Replace `COM4` with the 
 
 | Goal | Command |
 | --- | --- |
-| Inspect startup, partition, heap and OTA state | `./.tools/venv/Scripts/python.exe tools/ota.py serial-status --port COM4` |
+| Inspect startup, partition, heap, stacks, dashboard response metrics and OTA state | `./.tools/venv/Scripts/python.exe tools/ota.py serial-status --port COM4` |
 | Replace a lost trust file or set up another computer | `./.tools/venv/Scripts/python.exe tools/ota.py trust --port COM4` |
 | Reset a forgotten password and rotate the certificate | `./.tools/venv/Scripts/python.exe tools/ota.py setup --port COM4` |
 | Disable OTA and reboot, preserving Wi-Fi and battery registrations | `./.tools/venv/Scripts/python.exe tools/ota.py forget --port COM4` |
@@ -59,7 +59,7 @@ Use these commands separately according to the problem. Replace `COM4` with the 
 - **Device identity.** The [host helper](../tools/ota.py) compares the exact USB-enrolled certificate before sending HTTP headers. The certificate pin identifies the device even if its IP changes. Setup uses a unique P-256 key and a salt. The helper derives a bearer credential with PBKDF2-HMAC-SHA256 and 100,000 iterations. The device stores its SHA-256 verifier and TLS identity in unencrypted NVS. Keep physical access in mind. The helper saves neither a password nor a private key file. Keep credentials out of commands and logs.
 - **Separate services.** The monitor uses HTTP on a trusted LAN. The [HTTPS service](../main/ota_service.cpp) on port 443 accepts one TLS client and requires authentication for `GET /ota/status` and `POST /ota/upload`. It checks credentials before reading the image. Cached monitoring stays available while an upload pauses new BLE work.
 - **Image validation.** Both validators require an original ESP32 application, project `batdog`, a NUL-terminated three-part version of at least 0.4.0 and an image that fits the slot. The host also checks segment lengths, checksum and appended SHA-256 before connecting. The device checks the prefix before writing, then streams through a 1 KiB buffer to the inactive slot with a 120-second deadline and three-second socket timeouts. It verifies the transmitted digest and SDK image validation before changing the boot selection.
-- **Startup confirmation.** From 0.6.3, the earliest confirmation is five seconds after boot. The firmware checks local initialization of BLE, Wi-Fi, the registry, HTTP and OTA. NimBLE must synchronize and establish a local identity without a cleanup fault. A pending update also needs the enrolled HTTPS service and a started Wi-Fi station. A fresh USB installation can still boot before enrollment.
+- **Startup confirmation.** Starting five seconds after boot, the firmware checks local initialization of BLE, Wi-Fi, the registry, HTTP and OTA. NimBLE must synchronize and establish a local identity without a cleanup fault. A pending update also needs the enrolled HTTPS service and a started Wi-Fi station. A fresh USB installation can still boot before enrollment.
 - **Recovery.** The firmware allows up to 15 seconds from boot for BLE and Wi-Fi to start. If a required check fails, it requests rollback for a pending image. Battery reachability, Wi-Fi association, DHCP, internet access and time synchronization are independent of this decision. A separate 15-second task watchdog covers main-loop stalls.
 
 The [native handler tests](../tests/ota_service_test.cpp) cover interrupted and invalid uploads, failed writes, boot confirmation and rollback selection with simulated SDK calls. The [host tests](../tests/test_ota_tools.py) exercise the uploader against a local TLS server. See the [changelog](../CHANGELOG.md) for deployment history and the [roadmap](../ROADMAP.md) for outstanding physical recovery tests.

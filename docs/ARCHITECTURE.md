@@ -2,8 +2,9 @@
 
 Batdog runs on the TTGO T8. The ESP32 schedules battery checks, keeps the
 latest readings and serves the dashboard. Closing the browser leaves automatic
-checks running. A dashboard GET reads the cache. Only a scheduled check or an
-explicit request starts Bluetooth work.
+checks running. The board stays awake on standalone power. Local monitoring
+needs neither a connected computer nor internet access. A dashboard GET reads
+the cache. Only a scheduled check or an explicit request starts Bluetooth work.
 
 For request and response formats, see the [dashboard API](API.md). For the
 battery wire format, see the [Redodo protocol](PROTOCOL.md).
@@ -99,14 +100,17 @@ block, it returns HTTP 503 before the operation can change state.
 The service passes the store by reference to the [JSON serializer](../main/monitor_json.cpp)
 while holding the mutex. The serializer builds dashboard state, battery
 details and the two USB reports in [1 KiB blocks](../main/json_response.hpp).
-Only the serialized bytes leave the lock. A failed allocation discards all
-blocks before the caller reports an error.
+Keeping serialization inside the lock gives a consistent view of jobs,
+readings and analytics without a second copy of the store. Only the serialized
+bytes leave the lock. A failed allocation discards all blocks before the caller
+reports an error.
 
 USB settings commands parse their arguments before acquiring the mutex.
 For a capacity change, the service keeps identity lookup, the NVS write and
 the live update together. It releases the lock before printing the reply.
 The [state build timer](../main/web_server.cpp) includes waiting for the
-mutex and constructing the response. It ends before the first socket send.
+mutex and constructing the response. It ends before the first socket send,
+so it cannot isolate lock contention.
 
 The worker owns one [discovery table](../main/battery_discovery.hpp). During
 a scan, the current GAP callback [merges reports](../main/battery_discovery.cpp)
@@ -213,11 +217,16 @@ after a successful repair.
 | [Flash layout](../partitions.csv) | 4 MiB minimum, two application slots of `0x1e0000` bytes each, 1 KiB OTA transfer buffer |
 
 The [host resource test](../tests/http_resources_test.cpp) limits tracked
-response allocations to 24 KiB at full occupancy. The [72-hour T8 run](NOTES.md#2026-12-21---four-pack-monitoring-on-065)
-used four batteries. Its minimum reported free heap was 8,956 bytes. No cleanup
-fault occurred, so recovery from that fault remains covered by [simulation](../tests/battery_ble_test.cpp).
-Use the [measurement guide](DEVELOPMENT.md#resource-and-stability-checks) when
-changing these budgets.
+response allocations to 24 KiB at full occupancy and 1 KiB per allocation.
+The full history stays in [battery details](API.md#battery-details) so routine
+polls carry only summary estimates. See the [measurement guide](DEVELOPMENT.md#resource-and-stability-checks)
+and [verification record](VERIFICATION.md) for the host fixture, hardware
+headroom and limits of the BLE recovery evidence.
+
+The [network service](../main/network_services.cpp) advertises only the station's
+HTTP endpoint. The [SDK defaults](../sdkconfig.defaults) reserve two interface
+entries for the [pinned mDNS component](../dependencies.lock) because its
+duplicate-interface check initializes both entries even in station-only mode.
 
 The [board name](../main/board.hpp) appears in the boot banner, USB status and
 authenticated OTA status. The [USB helper](../tools/device.py) and OTA client

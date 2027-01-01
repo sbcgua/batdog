@@ -1,6 +1,8 @@
-# Durable research and architecture notes
+# Development log, October–December 2026
 
-> Historical research and verification log. See the [changelog](../CHANGELOG.md) for release milestones, the [setup guide](SETUP.md) for instructions, and the [roadmap](../ROADMAP.md) for current priorities.
+> Archived working record. Commands, permissions, open questions and statements about the current build applied only to their original sessions. Later findings may supersede earlier hypotheses. Local recordings are outside Git.
+>
+> See [verification](../VERIFICATION.md) for the main results, [development](../DEVELOPMENT.md) for current procedures and the [roadmap](../../ROADMAP.md) for open work.
 
 ## 2026-10-17: initial investigation
 
@@ -46,18 +48,6 @@ Unknown until hardware tests: advertised name, address stability/type, GATT layo
 
 Confirmed by the user: C++/ESP-IDF; Wi-Fi provisioning preferably over USB serial (local file also acceptable); standalone operation on 5 V without USB data; monitoring over HTTP on a trusted LAN with no login; OTA as a separate phase after main functionality; T8 first, Stamp Pico later with an available USB-to-TTL programmer. At least five batteries are required, and ten is the current scale target. User wants WSL-hosted containers without Docker Desktop and has completed WSL installation/reboot. Intended runtime is `wslc`, with Docker Engine inside WSL 2 only as a compatibility fallback. Keep native Windows USB tools isolated; no full native ESP-IDF install is required. See post-reboot evidence below for outstanding agent access.
 
-## Resume checkpoint before WSL installation/reboot
-
-The user initialized Git and committed the current artifacts. A subsequent `git status --short --branch` showed clean `master` before this checkpoint was added. This checkpoint itself is a documentation change; no commit was created by the agent.
-
-No firmware code, SDK/container installation, flashing, serial exchange, or real BLE test has been performed. No background task or open serial session needs preserving. COM4 was enumerated earlier; recheck its identity after reboot.
-
-Resume in this workspace by reading README.md, docs/PLAN.md, this file, and any newly applicable AGENTS.md. The task has been design/planning only so far; do not interpret this checkpoint as permission to implement the whole firmware. The user plans to install/update WSL and reboot. When they return ready to continue, validate WSL and `wslc` versions, ability to run the pinned official ESP-IDF image, workspace mounts, and Windows-visible build artifacts. Prefer `wslc`; use Docker Engine inside WSL 2 if required. Do not install Docker Desktop. Keep flashing/debug/provisioning on the Windows host in an isolated environment.
-
-Finalize any remaining design discussion and the plan status before implementation. The first implementation milestone is the T8 COM4 ping/pong firmware and verified serial transcript, followed by battery BLE protocol verification, core web monitoring, Pico rollout, and later authenticated OTA. MQTT/periodic polling and C3 hardware validation remain later work. Preserve all confirmed requirements above and in docs/PLAN.md.
-
-Suggested message after reboot: "WSL is installed and I have rebooted. Read docs/PLAN.md and the resume checkpoint in docs/NOTES.md, then continue with runtime validation and the first ping/pong milestone."
-
 ## Post-reboot runtime check, 2026-10-17
 
 The user returned after installing WSL/wslc and asked to check access, then continue planning. Firmware implementation remains unstarted and no flash operation is authorized by this runtime-check request.
@@ -69,7 +59,7 @@ Observed from the agent's default restricted Windows shell, using PowerShell wit
 - `wsl --list --verbose`: `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`.
 - `wslc image list` and `wslc run --rm hello-world`: `ERROR_FILE_NOT_FOUND` before any successful container output.
 - WslService and vmcompute are running. COM4 is still enumerated.
-- Git is on master; the pre-reboot resume note was already an uncommitted docs/NOTES.md change before this turn's edits. Preserve it.
+- Git is on master; the pre-reboot resume note was already an uncommitted docs/archive/DEVELOPMENT-LOG-2026.md change before this turn's edits. Preserve it.
 
 The user then confirmed that the exact `wslc run --rm hello-world` command prints success in their normal Windows terminal. This is direct evidence of a user-terminal versus agent-execution difference. The agent cannot currently claim container access, bind mounts, returned artifacts, or ESP-IDF build compatibility. An agent-shell access limitation is suspected; the precise cause of the wslc error has not been established. Do not tell the user to reinstall WSL or claim wslc itself is broken on this evidence. Do not treat switching to Docker Engine in WSL as a proven fix for the same access boundary.
 
@@ -218,13 +208,7 @@ The user requires Charging/Discharging/Idle on the overview and suggested derivi
 
 The user then placed both backup batteries into known discharge and confirmed readiness after the requested phone disconnection. One battery returned -4.464 A at 13.732 V and 99% SOC, then -4.971 A at 13.640 V and 99% in a later read. This confirms negative current represents discharge on the tested battery. The other returned 0 A in two samples (13.783 and 13.785 V), so its measured activity was Idle at those instants despite the user's intended discharge setup. No separate charging flag was needed to recognize the nonzero discharge. The app's numeric nonzero current was not supplied, so scale agreement has not been compared; a positive charging capture remains untested. Firmware 0.2.1 retains its conservative provisional-field markers pending the next implementation update.
 
-Evidence under build/ttgo-t8: ble-phase2-discharge-backup1.json, ble-phase2-discharge-backup2.json, ble-phase2-discharge-confirm.json, and matching serial logs. Four of six attempts succeeded; two connection-establishment failures recovered without a stuck worker. All concurrent pings passed, and every successful response passed the existing frame/decoder checks. ESP32 queries are finished and disconnected. No firmware/BMS-setting writes were added for this validation; changes this turn record results, local aliases, and the required overview behavior.
-
-### Session handoff, 2026-10-18
-
-The user agreed that phase 3 is next, beginning with persistent USB serial Wi-Fi provisioning, followed by registration, the web monitor, and bounded connection recovery. They then requested a break and durable handoff before implementation. Created `docs/RESUME.md` and linked it from README/PLAN. The snapshot records current code/hardware/tooling, working manual build/flash commands, measured protocol behavior, MTU fix, provisional fields, privacy/reference-file requirements, and the exact next step. No phase-3 implementation or further device operation was started during handoff. Outstanding protocol checks can proceed alongside phase 3, with appropriate per-field verification.
-
-The user's local alias/serial/address reference remains in Git-ignored `.local/batteries.local.txt`; raw test evidence and generated artifacts remain ignored under build/. They survive a session restart in this workspace but are not part of a fresh clone. Latest implementation is already in the user's `4e0873e` commit (`phase 2 - wip`); the subsequent documentation edits and new handoff are saved locally but not committed by the agent. Recheck repository status on resume because the user may commit during the break. Do not resume deferred WSL/sandbox troubleshooting.
+Private captures and matching serial logs were saved locally. Four of six attempts succeeded; two connection-establishment failures recovered without a stuck worker. All concurrent pings passed, and every successful response passed the existing frame/decoder checks. ESP32 queries are finished and disconnected. No firmware/BMS-setting writes were added for this validation; changes this turn record results, local aliases, and the required overview behavior.
 
 ### Session resumed: room change and fourth battery tested, 2026-10-20
 
@@ -232,9 +216,9 @@ The user resumed work and requested discovery after moving rooms, preferring the
 
 Each preferred battery passed three of three reads, with concurrent serial ping successful on all six. Successful operations took 1,402–1,669 ms. The previously tested 100 Ah pack reported 68% and 13.136 V; the previously unqueried nominal 50 Ah pack reported 25% and 13.020 V. Both reported zero current, four plausible cells whose sum matches pack voltage, and two nonzero temperature slots. The nominal 50 Ah pack's capacity fields were 13.27 and 52.5 Ah; their semantics remain provisional. No firmware modification was needed: the decoder's four-cell/plausibility rules do not impose a fixed 100 Ah capacity. This extends real-hardware protocol evidence to all four known batteries, without claiming every hardware revision is supported. These latest readings have not yet been compared against the phone app.
 
-Evidence is under build/ttgo-t8: ble-resume-20261020-scan.json, ble-resume-20261020-itcentral.json, ble-resume-20261020-small50ah.json, and matching serial-resume-20261020-*.log. Current scan indices are volatile. All queries completed and disconnected; no test read was attempted against the weak backup pair.
+Private captures and matching serial logs were saved locally. Scan indices were volatile. All queries completed and disconnected; no test read was attempted against the weak backup pair.
 
-The user explicitly reopened the wslc investigation and requested a separate agent/task for direct interaction. A user-visible task titled `WSLC access troubleshooting` was created (thread ID `01a15aaf-95f5-7c40-948b-37b19e67e96f`), coordinated by subagent wslc_access. It owns only that investigation and may save final findings in docs/WSLC.md; the main task continues battery/firmware work and will verify any claimed restoration of its own wslc access. Do not treat normal-user terminal success alone as proof of agent-side access. The former blanket deferral and no-delegation checkpoint notes are superseded for this specific user-authorized investigation.
+A separate investigation of restricted-account access to the builder resumed. Normal-user terminal access alone did not establish that the restricted account could build. See the [builder investigation](WSLC.md).
 
 ### wslc outcome and first phase-3 implementation, 2026-10-20
 
@@ -353,7 +337,7 @@ The user confirmed Both work after the requested page flow: register the two sel
 
 After the passive capture closed COM4, the agent checked BLE idle, requested a software reboot, and observed the valid persisted registry load count (2/10 batteries) before the 0.3.2 ready banner. Saved Wi-Fi reconnected and a serial ping passed. Evidence: build/ttgo-t8/registry-reboot-20261114.json; registration capture: serial-web-registration-20261114T101421387143Z.jsonl. The count/valid registry blob survives software reboot; exact names after restart and physical power/standalone acceptance await the user's view check. No registry/NVS reset, new firmware changes, or additional flash occurred in this validation.
 
-The user added an explicit planning constraint: hold before the M5Stack Pico target phase because a plan change is forthcoming. This is recorded prominently in PLAN.md, RESUME.md, and README. Continue T8 phase-3 work only; do not start Pico wiring/target implementation/flashing/rollout or treat successful T8 validation as permission to advance to that phase.
+At this point the user paused the proposed M5Stack Pico rollout pending a revised plan. Work continued on the T8.
 
 The next acceptance questions ask for temporary rename/back and remove/re-add, followed by powering the T8 from a USB charger/power bank without PC data and opening the monitor in iPhone Safari to verify saved registrations and refreshing. Neither is yet confirmed. COM4 is closed. Later real final-failure/stale display, larger browser fixtures, and sustained stability remain explicit. No duplicate request for firmware changes or permissions is needed to complete the existing T8 validation scope.
 
@@ -450,7 +434,7 @@ Updated README, PLAN, RESUME and the UI handoff to reflect acceptance and remove
 
 The user explicitly postpones MQTT/Home Assistant because they have no active installation. They instead want accumulated analytics directly on the device and have several feature requests that need discussion first. No analytics implementation, metrics, retention/persistence policy, storage architecture, time model or UI scope has been agreed. Do not start broker/integration work or analytics coding before that discussion; hardware selection remains later.
 
-Updated README/PLAN and added a concise continuation handoff at the top of RESUME.md, preserving the accepted 0.5.0 monitoring baseline, user-reported 24-hour acceptance, build/deployment constraints and outstanding validation gaps. The next response should hear the feature requests, not repeat setup or move to another board. Documentation-only update; no code, device action, build, test run or Git commit.
+Updated README/PLAN and added a concise continuation handoff at the top of RESUME-2026-12-11.md, preserving the accepted 0.5.0 monitoring baseline, user-reported 24-hour acceptance, build/deployment constraints and outstanding validation gaps. The next response should hear the feature requests, not repeat setup or move to another board. Documentation-only update; no code, device action, build, test run or Git commit.
 
 ## 2026-12-10 - analytics/NTP/mDNS implemented and deployed as 0.6.0
 
@@ -503,7 +487,7 @@ Eight native suites and updated Edge fixtures pass; new browser cases cover posi
 
 ## 2026-12-15 - HTTP resource validation
 
-The [native HTTP resource test](../tests/http_resources_test.cpp) used the real monitor and web handlers with pinned cJSON, simulated BLE, time, NVS and HTTP I/O. The full case used ten sampled batteries, 24 failed refreshes with retries, 32 candidates and maximum-length names containing quotes or backslashes. On 0.6.3, deliberately failing the second allocation yielded HTTP 200 with the firmware field missing.
+The [native HTTP resource test](../../tests/http_resources_test.cpp) used the real monitor and web handlers with pinned cJSON, simulated BLE, time, NVS and HTTP I/O. The full case used ten sampled batteries, 24 failed refreshes with retries, 32 candidates and maximum-length names containing quotes or backslashes. On 0.6.3, deliberately failing the second allocation yielded HTTP 200 with the firmware field missing.
 
 | Response | JSON bytes in both builds | Peak live bytes, 0.6.3 → 0.6.4 | Largest request, bytes | Allocation calls | Mean host time, µs |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -519,7 +503,7 @@ Local ESP-IDF v5.5.6 logs under `build/ttgo-t8/` were `build-ssh-20261215T082152
 
 ## 2026-12-15 - Four-pack hardware run
 
-The user supplied `build/ttgo-t8/soak-20261215T165424766852Z.jsonl` from the [read-only recorder](DEVELOPMENT.md#read-only-hardware-run). All 147 successful authenticated status responses reported firmware 0.6.4, a confirmed boot and the local image digest above. The file covers 150 paired polls at two-second intervals from 16:54:24 to 16:59:22 UTC. Both uptime series advanced throughout their observations.
+The user supplied `build/ttgo-t8/soak-20261215T165424766852Z.jsonl` from the [read-only recorder](../DEVELOPMENT.md#read-only-hardware-run). All 147 successful authenticated status responses reported firmware 0.6.4, a confirmed boot and the local image digest above. The file covers 150 paired polls at two-second intervals from 16:54:24 to 16:59:22 UTC. Both uptime series advanced throughout their observations.
 
 | Measurement | Observed |
 | --- | --- |
@@ -550,11 +534,11 @@ The user reported recovery after an individual refresh in the second error windo
 
 The lowest free heap with a state response buffered was 19,612 bytes. The smallest observed largest free block at that point in response handling was 10,240 bytes. Minimum unused stack was 2,216 bytes for main, 4,540 for HTTP, 5,112 for HTTPS and 5,160 for the BLE worker. Median free heap during HTTPS status was 39,142 bytes in the first five minutes and 39,508 in the last four.
 
-The generated configuration sets `CONFIG_LWIP_MAX_SOCKETS=10`. Each [ESP-IDF 5.5.6 HTTP server](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_http_server/src/httpd_main.c#L454-L474) uses three sockets internally. The [HTTPS service starts a separate instance](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_https_server/src/https_server.c#L365-L405). This leaves at most four client sockets shared between services. Batdog allows [five HTTP clients](../main/web_server.cpp) and [one HTTPS client](../main/ota_service.cpp). Reloading the uncached dashboard while both recorder connections are open could exhaust the shared pool. Confirm with device logs before attributing the failures to socket exhaustion.
+The generated configuration sets `CONFIG_LWIP_MAX_SOCKETS=10`. Each [ESP-IDF 5.5.6 HTTP server](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_http_server/src/httpd_main.c#L454-L474) uses three sockets internally. The [HTTPS service starts a separate instance](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_https_server/src/https_server.c#L365-L405). This leaves at most four client sockets shared between services. Batdog allows [five HTTP clients](../../main/web_server.cpp) and [one HTTPS client](../../main/ota_service.cpp). Reloading the uncached dashboard while both recorder connections are open could exhaust the shared pool. Confirm with device logs before attributing the failures to socket exhaustion.
 
 ## 2026-12-15 - USB heap comparison on 0.6.4
 
-The [USB recorder](DEVELOPMENT.md#usb-heap-measurements) sampled the T8 every 500 ms in one session. The local file is `build/ttgo-t8/heap-20261215T204119222217Z.jsonl`. The board had about 292 seconds of uptime, four registered batteries and a five-minute interval at the start. The user reported that one pack was distant. Three packs had samples and one had a failed check with no previous sample. The recording omits battery identities.
+The [USB recorder](../DEVELOPMENT.md#usb-heap-measurements) sampled the T8 every 500 ms in one session. The local file is `build/ttgo-t8/heap-20261215T204119222217Z.jsonl`. The board had about 292 seconds of uptime, four registered batteries and a five-minute interval at the start. The user reported that one pack was distant. Three packs had samples and one had a failed check with no previous sample. The recording omits battery identities.
 
 | Workload, UTC start | USB samples | Lowest sampled free bytes | Median free bytes | Minimum since boot at end |
 | --- | ---: | ---: | ---: | ---: |
@@ -574,7 +558,7 @@ The 13-minute run ended with 66,596 free bytes. Uptime increased across all 1,55
 
 ## 2026-12-15 - Authenticated status and paired polling
 
-The user supplied two [recorder](DEVELOPMENT.md#read-only-hardware-run) files from the T8 at two-second intervals. All 104 authenticated responses confirmed the expected 0.6.4 image. Uptime was consistent with the earlier USB session. USB recording had ended before these tests.
+The user supplied two [recorder](../DEVELOPMENT.md#read-only-hardware-run) files from the T8 at two-second intervals. All 104 authenticated responses confirmed the expected 0.6.4 image. Uptime was consistent with the earlier USB session. USB recording had ended before these tests.
 
 | Measurement | HTTPS only, 90 s | HTTP and HTTPS together, 120 s |
 | --- | ---: | ---: |
@@ -615,7 +599,7 @@ Ten native suites and 82 Python tests passed. Simulated HTTP and OTA tests cover
 
 ## 2026-12-21 - Four-pack monitoring on 0.6.5
 
-The user supplied `build/ttgo-t8/soak-20261218T213043846960Z.jsonl` from the [read-only recorder](DEVELOPMENT.md#read-only-hardware-run). The 72-hour run covered 8,633 paired polls from December 18 at 21:30:43 to December 21 at 21:30:14 UTC. Starts were 30.01–30.04 seconds apart. All 8,632 successful authenticated responses showed a confirmed boot and the [second 0.6.5 image](#2026-12-18---dashboard-changes-before-deploying-065). Both uptime series increased throughout. Final uptime was 72 h 3 min.
+The user supplied `build/ttgo-t8/soak-20261218T213043846960Z.jsonl` from the [read-only recorder](../DEVELOPMENT.md#read-only-hardware-run). The 72-hour run covered 8,633 paired polls from December 18 at 21:30:43 to December 21 at 21:30:14 UTC. Starts were 30.01–30.04 seconds apart. All 8,632 successful authenticated responses showed a confirmed boot and the [second 0.6.5 image](#2026-12-18---dashboard-changes-before-deploying-065). Both uptime series increased throughout. Final uptime was 72 h 3 min.
 
 ### BLE and retained readings
 
@@ -641,33 +625,33 @@ Daily medians in bytes for successful pairs with 24 operations and BLE idle at t
 
 ## 2026-12-22 - Phase 3.1 development checks
 
-The [local checks](DEVELOPMENT.md#local-development-checks) passed with Python 3.14.7, Node.js 24.21.0, Edge and the SSH builder. All 84 Python tests, the simulator, browser fixtures and ten native suites passed. A fresh temporary Windows copy also passed the host checks with the locked npm packages. The native runner passed independently in the pinned ESP-IDF image.
+The [local checks](../DEVELOPMENT.md#local-development-checks) passed with Python 3.14.7, Node.js 24.21.0, Edge and the SSH builder. All 84 Python tests, the simulator, browser fixtures and ten native suites passed. A fresh temporary Windows copy also passed the host checks with the locked npm packages. The native runner passed independently in the pinned ESP-IDF image.
 
 The full HTTP fixture still used 21,504 peak tracked bytes, with a largest allocation of 1,024 bytes. The 72-hour native exercise used a virtual clock. The local T8 build kept version 0.6.5 and produced a 1,317,184-byte image, 1,072 bytes larger than the [deployed dashboard build](#2026-12-18---dashboard-changes-before-deploying-065). All four embedded assets matched the checkout. The local image digest was `0582c11fc346d7f369aa6f930f07322461a6f38cf160b2edf6dcbd883deb30e2`. No upload, flash or hardware test was performed.
 
-The portable monitor and decoder passed clang-tidy in a disposable Linux container. The [workflow](../.github/workflows/ci.yml) passed local actionlint validation.
+The portable monitor and decoder passed clang-tidy in a disposable Linux container. The [workflow](../../.github/workflows/ci.yml) passed local actionlint validation.
 
 ### Hosted Windows path failure and CI split
 
 The first hosted Windows job failed one of 84 Python tests before reaching the simulator. The flash argument test expected a short Windows directory alias while the tool returned the resolved path. Running the six flash argument tests locally with a real 8.3 temporary directory alias reproduced that failure. All six passed after resolving the expected path. Production path validation was unchanged.
 
-The [revised workflow](DEVELOPMENT.md#continuous-integration) passed actionlint. In a clean temporary Linux copy with Python 3.14.11 and Node.js 24.21.0, formatting, lint, the simulator and clang-tidy passed. Python passed 80 tests and skipped four Windows-specific cases. On Windows, all 26 compatibility tests passed with third-party Python packages disabled. The full local host checks also passed with all 84 Python tests and the simulator.
+The [revised workflow](../DEVELOPMENT.md#continuous-integration) passed actionlint. In a clean temporary Linux copy with Python 3.14.11 and Node.js 24.21.0, formatting, lint, the simulator and clang-tidy passed. Python passed 80 tests and skipped four Windows-specific cases. On Windows, all 26 compatibility tests passed with third-party Python packages disabled. The full local host checks also passed with all 84 Python tests and the simulator.
 
 GitHub Actions run `51108704926` on `4486169` passed all three jobs. Linux ran the host checks, simulator and static analysis, plus the native suites and T8 build. Windows ran the compatibility checks. No device was involved.
 
 ## 2026-12-22 - Phase 3.3 typed internal results
 
-The [local checks](DEVELOPMENT.md#local-development-checks) passed before and after the [result handling changes](ARCHITECTURE.md#where-errors-are-handled). Python coverage increased from 84 to 86 tests. Formatting, lint, the Node simulator, headless Edge, all ten native suites and the ESP-IDF 5.5.6 T8 build passed. The portable monitor core and decoder also passed clang-tidy in a disposable Linux container.
+The [local checks](../DEVELOPMENT.md#local-development-checks) passed before and after the [result handling changes](../ARCHITECTURE.md#where-errors-are-handled). Python coverage increased from 84 to 86 tests. Formatting, lint, the Node simulator, headless Edge, all ten native suites and the ESP-IDF 5.5.6 T8 build passed. The portable monitor core and decoder also passed clang-tidy in a disposable Linux container.
 
-The fixtures checked busy deferral and attempt counts, retry timing and history, cleanup overriding connection failure, failed registry and settings writes, serial output and all 24 [dashboard error identifiers](API.md#failures-and-recovery). The simulated 72-hour run completed 4,320 polls and 11,170 attempts. The full state fixture stayed at 21,504 peak tracked bytes with a largest allocation of 1,024 bytes.
+The fixtures checked busy deferral and attempt counts, retry timing and history, cleanup overriding connection failure, failed registry and settings writes, serial output and all 24 [dashboard error identifiers](../API.md#failures-and-recovery). The simulated 72-hour run completed 4,320 polls and 11,170 attempts. The full state fixture stayed at 21,504 peak tracked bytes with a largest allocation of 1,024 bytes.
 
 The local 0.6.5 image grew from 1,317,184 bytes at `bb4aa31` to 1,317,696 bytes (+512), leaving 33% of the slot free. The client validated the local image with digest `3cd38f882894f88a4a09035a0224d1c97c7479ef6b81ad423587adaf7f45bee6`. All four embedded dashboard assets matched the checkout. No hosted CI run, upload, flash, device restart or hardware test was performed for this increment.
 
 ## 2026-12-22 - Phase 3.4.1 monitor persistence
 
-Before moving NVS access out of the service, the ten native suites passed with [synthetic version 1 bytes](../tests/monitor_registry_fixture.hpp) and simulated storage failures. Both the host compiler and the ESP32 compiler accepted the 1,140-byte registry layout and field offsets. The pre-extraction T8 build matched the 1,317,696-byte image size at `706a9fd`.
+Before moving NVS access out of the service, the ten native suites passed with [synthetic version 1 bytes](../../tests/monitor_registry_fixture.hpp) and simulated storage failures. Both the host compiler and the ESP32 compiler accepted the 1,140-byte registry layout and field offsets. The pre-extraction T8 build matched the 1,317,696-byte image size at `706a9fd`.
 
-After extraction, [local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 build. Clang-tidy also passed on the portable core, decoder and [storage adapter](../main/monitor_storage.cpp) with simulated SDK declarations. The NVS fixture checks namespaces, keys, access modes, blob versus integer storage, repair writes and failure handling. A simulated commit failure left the live registry, warnings and queued checks intact. This verifies publication in RAM only. Physical flash behavior after a failed commit remains untested.
+After extraction, [local verification](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 build. Clang-tidy also passed on the portable core, decoder and [storage adapter](../../main/monitor_storage.cpp) with simulated SDK declarations. The NVS fixture checks namespaces, keys, access modes, blob versus integer storage, repair writes and failure handling. A simulated commit failure left the live registry, warnings and queued checks intact. This verifies publication in RAM only. Physical flash behavior after a failed commit remains untested.
 
 The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The linker map still reports 14,120 bytes for the monitor store.
 
@@ -675,45 +659,45 @@ The local 0.6.5 application grew by 144 bytes to 1,317,840 bytes, leaving 33% of
 
 ## 2026-12-22 - Phase 3.4.2 monitor operations
 
-The [HTTP fixtures](../tests/http_resources_test.cpp) exercised error precedence and acknowledgement allocation before and after moving POST handling into the [HTTP server](../main/web_server.cpp). Simulated allocation failures on all seven monitor actions returned HTTP 503 with unchanged state and no storage writes. The fixtures also checked deferred registration, label limits, suffix clearing, settings validation, filtered batches and shared refresh IDs. The HTTP resource suite passed with AddressSanitizer and UndefinedBehaviorSanitizer in the disposable Linux builder.
+The [HTTP fixtures](../../tests/http_resources_test.cpp) exercised error precedence and acknowledgement allocation before and after moving POST handling into the [HTTP server](../../main/web_server.cpp). Simulated allocation failures on all seven monitor actions returned HTTP 503 with unchanged state and no storage writes. The fixtures also checked deferred registration, label limits, suffix clearing, settings validation, filtered batches and shared refresh IDs. The HTTP resource suite passed with AddressSanitizer and UndefinedBehaviorSanitizer in the disposable Linux builder.
 
-[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. Clang-tidy passed on the portable core and decoder, plus the service and HTTP server with SDK stubs. The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store stayed at 14,120 bytes in the linker map.
+[Local verification](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. Clang-tidy passed on the portable core and decoder, plus the service and HTTP server with SDK stubs. The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store stayed at 14,120 bytes in the linker map.
 
 The local 0.6.5 image grew from 1,317,840 bytes at `3528882` to 1,318,144 bytes (+304), leaving 33% of the slot free. The OTA client validated the image offline with digest `a68233eab920254ff63408a6ecc475d292d56591f4ea142b6f3ef834e44cdcd4`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
 
 ## 2026-12-22 - Phase 3.4.3 monitor serialization
 
-Before extracting the [JSON serializer](../main/monitor_json.cpp), the native suites passed new cases for analytics expiration between scheduler ticks and the two serial reports. After extraction, an independent comparison produced the same digest for 42 synthetic outputs from the old and new code. The temporary harness collected state, details and USB reports with a fixed clock for an empty registry, a full registry, a long gap and a reload.
+Before extracting the [JSON serializer](../../main/monitor_json.cpp), the native suites passed new cases for analytics expiration between scheduler ticks and the two serial reports. After extraction, an independent comparison produced the same digest for 42 synthetic outputs from the old and new code. The temporary harness collected state, details and USB reports with a fixed clock for an empty registry, a full registry, a long gap and a reload.
 
-[HTTP tests](../tests/http_resources_test.cpp) covered the exact gap limit, expiration one millisecond later, per-battery versus whole-registry updates, allocation failures and unlocked sends. [Serial tests](../tests/monitor_service_test.cpp) covered field selection, capacity warnings and both allocation-failure messages. The HTTP resource suite passed with AddressSanitizer and UndefinedBehaviorSanitizer. Clang-tidy passed on the portable core and decoder, plus the serializer, monitor service and HTTP server with SDK stubs.
+[HTTP tests](../../tests/http_resources_test.cpp) covered the exact gap limit, expiration one millisecond later, per-battery versus whole-registry updates, allocation failures and unlocked sends. [Serial tests](../../tests/monitor_service_test.cpp) covered field selection, capacity warnings and both allocation-failure messages. The HTTP resource suite passed with AddressSanitizer and UndefinedBehaviorSanitizer. Clang-tidy passed on the portable core and decoder, plus the serializer, monitor service and HTTP server with SDK stubs.
 
-[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store stayed at 14,120 bytes in the linker map.
+[Local verification](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour exercise completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store stayed at 14,120 bytes in the linker map.
 
 The local 0.6.5 image shrank from 1,318,144 bytes at `2f0aa7e` to 1,318,096 bytes (−48), leaving 33% of the slot free. The OTA client validated the image offline with digest `25236eb7184d599e2e645bca10bd666be0ca1d3d4eef361a829e36a2a4d4686d`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
 
 ## 2026-12-22 - Phase 3.4.4 per-battery runtime state
 
-The native suites passed before and after grouping [runtime data](ARCHITECTURE.md#what-survives-a-restart). The [core tests](../tests/monitor_core_test.cpp) exercised failed and successful removal at the first, middle and last positions, slot reuse in a later history bucket and a shift during a scheduled batch with a running read, a queued read and a retry. The [service tests](../tests/monitor_service_test.cpp) restored a saved capacity on re-registration beside a pack with a capacity warning. The version 1 registry layout and byte fixtures passed unchanged apart from runtime field access.
+The native suites passed before and after grouping [runtime data](../ARCHITECTURE.md#what-survives-a-restart). The [core tests](../../tests/monitor_core_test.cpp) exercised failed and successful removal at the first, middle and last positions, slot reuse in a later history bucket and a shift during a scheduled batch with a running read, a queued read and a retry. The [service tests](../../tests/monitor_service_test.cpp) restored a saved capacity on re-registration beside a pack with a capacity warning. The version 1 registry layout and byte fixtures passed unchanged apart from runtime field access.
 
 An ESP32 compiler probe measured a 200-byte cache, 232 bytes of analytics and an 8-byte capacity. The 440-byte record added no padding. The linker map still showed a 14,120-byte store. A standalone compile with `-Os -fstack-usage` estimated 1,184 bytes for initialization in both versions, 1,424 then 1,184 for removal and 1,232 then 1,216 for completion. These are individual function frames. Device stack headroom was not measured.
 
-[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. Clang-tidy passed. The core, service and HTTP suites passed with AddressSanitizer and UndefinedBehaviorSanitizer. The 42 synthetic HTTP and USB outputs matched the 3.4.3 digest. The virtual 72-hour run completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes.
+[Local verification](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the Node simulator, headless Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. Clang-tidy passed. The core, service and HTTP suites passed with AddressSanitizer and UndefinedBehaviorSanitizer. The 42 synthetic HTTP and USB outputs matched the 3.4.3 digest. The virtual 72-hour run completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a largest allocation of 1,024 bytes.
 
 The local 0.6.5 image shrank from 1,318,096 bytes at `34ed9a5` to 1,318,000 bytes (−96), leaving 33% of the slot free. The OTA client validated the image offline with digest `b1e030dc69cf9d11ad36dd39c615cd78054703f7f4056783fcee7c70dcca0641`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
 
 ## 2026-12-22 - Phase 3.4.5 monitor lock scope
 
-The [earlier T8 recording](#transport-and-resource-measurements) reported no failed state builds and a maximum build time of 42,098 µs. The [timer](../main/web_server.cpp) includes mutex acquisition and JSON construction. It cannot isolate lock contention. Serialization still runs under the monitor mutex to keep readings, analytics expiration and job status coherent without copying the store. Registry and settings writes still share the lock with publication in RAM.
+The [earlier T8 recording](#transport-and-resource-measurements) reported no failed state builds and a maximum build time of 42,098 µs. The [timer](../../main/web_server.cpp) includes mutex acquisition and JSON construction. It cannot isolate lock contention. Serialization still runs under the monitor mutex to keep readings, analytics expiration and job status coherent without copying the store. Registry and settings writes still share the lock with publication in RAM.
 
-A temporary host probe wrapped the USB capacity command's output calls. All four replies printed under the mock lock before the change and all four printed after release with the change. The replies matched for a successful save, an invalid value, an unknown identity with malformed input and a failed save. The [serial regression tests](../tests/monitor_service_test.cpp) also check validation precedence. This verifies lock scope in a single-threaded fixture. It does not measure device latency.
+A temporary host probe wrapped the USB capacity command's output calls. All four replies printed under the mock lock before the change and all four printed after release with the change. The replies matched for a successful save, an invalid value, an unknown identity with malformed input and a failed save. The [serial regression tests](../../tests/monitor_service_test.cpp) also check validation precedence. This verifies lock scope in a single-threaded fixture. It does not measure device latency.
 
-The [full local checks](DEVELOPMENT.md#local-development-checks) passed again, including 86 Python tests, the simulator, Edge, ten native suites and the T8 build. Clang-tidy and both sanitizers passed on the monitor service. The virtual 72-hour counts, HTTP memory measurements and 14,120-byte store matched 3.4.4.
+The [full local checks](../DEVELOPMENT.md#local-development-checks) passed again, including 86 Python tests, the simulator, Edge, ten native suites and the T8 build. Clang-tidy and both sanitizers passed on the monitor service. The virtual 72-hour counts, HTTP memory measurements and 14,120-byte store matched 3.4.4.
 
 The local 0.6.5 image remained 1,318,000 bytes with 33% of the application slot free. The OTA client validated it offline with digest `486d994aff39f1805247571b820d68280fead4b1a1713854a481638e44828804`. All four embedded assets matched the checkout. No hosted CI run, deployment, device restart or hardware test was performed for this increment.
 
 ## 2026-12-22 - Phase 3.5.1 browser request fixtures
 
-Two runs of the [Edge suite](UI_DEV.md#check-a-change) reproduced both issues with the unchanged dashboard from `da9f87a`. An older failed poll marked the monitor offline after a newer success, even though the newer reading stayed visible. A scan accepted with HTTP 202 appeared to have failed when its follow-up state request failed. The next poll showed the pending scan with only one scan POST recorded.
+Two runs of the [Edge suite](../UI_DEV.md#check-a-change) reproduced both issues with the unchanged dashboard from `da9f87a`. An older failed poll marked the monitor offline after a newer success, even though the newer reading stayed visible. A scan accepted with HTTP 202 appeared to have failed when its follow-up state request failed. The next poll showed the pending scan with only one scan POST recorded.
 
 The fixtures also confirmed that a late successful response could not replace a newer reading, a current poll failure retained the reading until recovery and an HTTP 409 scan rejection showed the Bluetooth busy message. The two known defects are explicit expectations for this checkpoint. Phase 3.5.2 should replace them with assertions for correct behavior.
 
@@ -721,43 +705,43 @@ The local host checks passed with formatting, lint, 86 Python tests and the Node
 
 ## 2026-12-23 - Phase 3.5.2 request ordering and acknowledgements
 
-The [Edge suite](UI_DEV.md#check-a-change) now requires correct behavior for both [previously reproduced defects](#2026-12-22---phase-351-browser-request-fixtures). A late success or failure could no longer overwrite a newer state result. An accepted scan remained acknowledged when its reload failed, while a simulated HTTP 409 still showed the Bluetooth busy message.
+The [Edge suite](../UI_DEV.md#check-a-change) now requires correct behavior for both [previously reproduced defects](#2026-12-22---phase-351-browser-request-fixtures). A late success or failure could no longer overwrite a newer state result. An accepted scan remained acknowledged when its reload failed, while a simulated HTTP 409 still showed the Bluetooth busy message.
 
 The fixtures also checked a failed poll overtaking an accepted refresh's reload, a saved interval, a rename and a removal. After recovery the dashboard showed the saved state and the fixture recorded no duplicate scan, settings, rename or removal requests.
 
-[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state used 21,504 peak tracked bytes with a largest allocation of 1,024 bytes. The monitor store remained 14,120 bytes.
+[Local verification](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state used 21,504 peak tracked bytes with a largest allocation of 1,024 bytes. The monitor store remained 14,120 bytes.
 
 The 0.6.5 image grew from 1,318,000 to 1,319,184 bytes (+1,184), leaving 33% of the slot free. Offline validation returned digest `060ce4b2fdb352a637673a3c4662b6f17e2c52d697394c31c839f744f7855fe6`. All four embedded assets matched the checkout. No hosted CI run, deployment or hardware test was performed.
 
 ## 2026-12-23 - Phase 3.5.3 card and detail presentation
 
-Before the change, the [Edge fixture](../tests/web_smoke.mjs) opened details 1.5 seconds after the summary arrived. A check reported as two seconds old appeared three seconds old, and the next check appeared due in 29 seconds instead of 30. With separate receipt times, the panel showed two seconds and 30 seconds as expected.
+Before the change, the [Edge fixture](../../tests/web_smoke.mjs) opened details 1.5 seconds after the summary arrived. A check reported as two seconds old appeared three seconds old, and the next check appeared due in 29 seconds instead of 30. With separate receipt times, the panel showed two seconds and 30 seconds as expected.
 
-The browser tests advanced a controlled clock to the stale limit and one millisecond beyond it. The card and detail estimate expired independently. The panel kept keyboard focus, hid the estimate and returned current and power to neutral colors after a detail failure or delayed reply while offline. A simulated restart with details open cleared the readings and history. The [shared examples](../tests/api_fixtures.mjs) matched simulator names, charge percentages, signed currents and activity. The 320-pixel card layout and 390-pixel details screenshot were also inspected.
+The browser tests advanced a controlled clock to the stale limit and one millisecond beyond it. The card and detail estimate expired independently. The panel kept keyboard focus, hid the estimate and returned current and power to neutral colors after a detail failure or delayed reply while offline. A simulated restart with details open cleared the readings and history. The [shared examples](../../tests/api_fixtures.mjs) matched simulator names, charge percentages, signed currents and activity. The 320-pixel card layout and 390-pixel details screenshot were also inspected.
 
-[Local verification](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run again completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a 1,024-byte largest allocation. The monitor store remained 14,120 bytes.
+[Local verification](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 86 Python tests, the simulator, Edge, ten native suites and the ESP-IDF 5.5.6 T8 build. The virtual 72-hour run again completed 4,320 polls and 11,170 attempts with 2,550 terminal failures. Full state remained 19,934 bytes with 21,504 peak tracked bytes and a 1,024-byte largest allocation. The monitor store remained 14,120 bytes.
 
 The 0.6.5 image grew by 704 bytes to 1,319,888 bytes (+1,888 since Phase 3.4), leaving 33% of the slot free. Offline validation returned digest `f3f057a76189366c44a4222080c0b17330906f89c88ec16b1f806a234fc990e8`. All four embedded assets matched the checkout. No hosted CI run, deployment or hardware test was performed.
 
 ## 2026-12-23 - Phase 3.6.1 BLE regression coverage
 
-**3.6.1a · Discovery.** The [discovery cases](../tests/battery_discovery_cases.hpp) supplied synthetic parsed fields to the real scan callback. They checked address order and type, merging, name and manufacturer hints, owned copies of mixed-width UUIDs, service overflow, candidate replacement, drops and serial index invalidation. The SDK parser and radio were simulated. AddressSanitizer and UndefinedBehaviorSanitizer passed.
+**3.6.1a · Discovery.** The [discovery cases](../../tests/battery_discovery_cases.hpp) supplied synthetic parsed fields to the real scan callback. They checked address order and type, merging, name and manufacturer hints, owned copies of mixed-width UUIDs, service overflow, candidate replacement, drops and serial index invalidation. The SDK parser and radio were simulated. AddressSanitizer and UndefinedBehaviorSanitizer passed.
 
 The complete local checks passed with 86 Python tests, Node, Edge, ten native suites and the T8 build. The 0.6.5 image matched the 3.5.3 digest and size of 1,319,888 bytes. The map showed 7,168 bytes for discovery entries and 14,120 for the monitor store. With the build's compiler flags and `-fstack-usage`, individual ESP32 frames measured 2,304 bytes for the worker, 720 for the query, 560 for trace formatting and 432 for advertisement processing. These estimates do not measure device headroom.
 
-**3.6.1b · GATT.** The configurable [SDK fixture](../tests/ble_test_sdk.hpp) exercised incomplete profiles, characteristic properties, descriptor range, exact subscription and status bytes, both write modes, start and callback errors, timeout and disconnect. The full local checks and both BLE sanitizers passed again. The T8 image matched 3.5.3.
+**3.6.1b · GATT.** The configurable [SDK fixture](../../tests/ble_test_sdk.hpp) exercised incomplete profiles, characteristic properties, descriptor range, exact subscription and status bytes, both write modes, start and callback errors, timeout and disconnect. The full local checks and both BLE sanitizers passed again. The T8 image matched 3.5.3.
 
-**3.6.1c · Callback ownership.** Retired GATT callbacks and notifications with reused handles did not change a new read. Tests also covered wrong handles and attributes, detached capture, maintenance exclusion, and a successful decode followed by failed cleanup. The [BLE suite](../tests/battery_ble_test.cpp) passed both sanitizers. The complete local checks passed again and the firmware still matched 3.5.3. The simulated 72 hours covered 4,320 polls and 11,170 attempts. Full state used 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. No hosted CI run, deployment or hardware check was performed for these tests.
+**3.6.1c · Callback ownership.** Retired GATT callbacks and notifications with reused handles did not change a new read. Tests also covered wrong handles and attributes, detached capture, maintenance exclusion, and a successful decode followed by failed cleanup. The [BLE suite](../../tests/battery_ble_test.cpp) passed both sanitizers. The complete local checks passed again and the firmware still matched 3.5.3. The simulated 72 hours covered 4,320 polls and 11,170 attempts. Full state used 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. No hosted CI run, deployment or hardware check was performed for these tests.
 
 ## 2026-12-23 - Phase 3.6.2 discovery
 
-The [discovery table](../main/battery_discovery.hpp) keeps NimBLE's UUID representation. The map shows 7,176 bytes including the previous 7,168-byte array and two four-byte counters. Address-based queries use just the converted address. The worker frame dropped from 2,304 to 2,160 bytes. Query and advertisement frames remained 720 and 432 bytes. An isolated host probe produced identical output for 118 synthetic USB records before and after extraction.
+The [discovery table](../../main/battery_discovery.hpp) keeps NimBLE's UUID representation. The map shows 7,176 bytes including the previous 7,168-byte array and two four-byte counters. Address-based queries use just the converted address. The worker frame dropped from 2,304 to 2,160 bytes. Query and advertisement frames remained 720 and 432 bytes. An isolated host probe produced identical output for 118 synthetic USB records before and after extraction.
 
 Full local checks, BLE sanitizers and clang-tidy passed. The monitor store, HTTP memory measurements and simulated 72-hour counts matched 3.6.1. The local 0.6.5 T8 image grew by 112 bytes to 1,320,000 bytes, with 33% free. No hosted CI or hardware validation was performed.
 
 ## 2026-12-23 - Phase 3.6.3 BLE diagnostics
 
-The [serial formatter](../main/battery_diagnostics.cpp) receives borrowed data after the worker detaches the trace. The extended fixture checks exact completion fields, output order and a failed scan JSON allocation. A temporary probe compared 117 synthetic USB records, including 27 completions. Output was byte-identical before and after extraction.
+The [serial formatter](../../main/battery_diagnostics.cpp) receives borrowed data after the worker detaches the trace. The extended fixture checks exact completion fields, output order and a failed scan JSON allocation. A temporary probe compared 117 synthetic USB records, including 27 completions. Output was byte-identical before and after extraction.
 
 Full local checks, BLE sanitizers and clang-tidy passed. The worker and query frames measured 2,144 and 704 bytes. Trace formatting grew from 560 to 576 bytes and the new read formatter uses 64 bytes. These are compiler estimates for individual frames. Discovery storage, monitor store, HTTP memory and virtual 72-hour results matched 3.6.2.
 
@@ -765,19 +749,19 @@ The local T8 image shrank by 48 bytes to 1,319,952 bytes, 64 bytes above 3.5.3, 
 
 ## 2026-12-23 - Phase 3.6.4 USB correlation
 
-Synthetic replies reproduced acceptance of a result without admission, a wrong read index and a previous client's same-index result. The [USB helper](../tools/device.py) now checks for an idle worker once after opening and synchronizing. The worker flushes the terminal result before clearing busy. Under the documented single-client workflow this separates old output without a new firmware token. The status check does not reserve the worker. A subsequent busy rejection still fails the command.
+Synthetic replies reproduced acceptance of a result without admission, a wrong read index and a previous client's same-index result. The [USB helper](../../tools/device.py) now checks for an idle worker once after opening and synchronizing. The worker flushes the terminal result before clearing busy. Under the documented single-client workflow this separates old output without a new firmware token. The status check does not reserve the worker. A subsequent busy rejection still fails the command.
 
-The [serial tests](../tests/test_host_tools.py) cover early completion, stale pongs, missing or duplicate replies, incorrect operation and index, inconsistent statuses, mixed diagnostics, busy rejection and preservation of earlier attempts. A temporary replay sent the native fixture's 27 result groups through the Python matcher in both orders relative to acceptance and pong. All 54 matched.
+The [serial tests](../../tests/test_host_tools.py) cover early completion, stale pongs, missing or duplicate replies, incorrect operation and index, inconsistent statuses, mixed diagnostics, busy rejection and preservation of earlier attempts. A temporary replay sent the native fixture's 27 result groups through the Python matcher in both orders relative to acceptance and pong. All 54 matched.
 
 The complete local checks passed with 91 Python tests, Node, Edge, formatting, lint, ten native suites and the ESP-IDF 5.5.6 T8 build. Simulated 72-hour results stayed at 4,320 polls, 11,170 attempts and 2,550 terminal failures. The 19,934-byte HTTP state used 21,504 peak tracked bytes and a largest allocation of 1,024 bytes. The monitor store remained 14,120 bytes. The local image matched 3.6.3. Hosted CI, physical USB captures and deployment remain unverified for Phase 3.6.
 
 ## 2026-12-23 - Phase 3.7 integration on 0.6.6
 
-Synthetic images with recomputed checksums and digests exposed a host acceptance of a version missing its NUL terminator. Mock status replies also reproduced false confirmation with an unexpected board, missing or wrong partition and non-boolean confirmation. After tightening [host validation](../tools/ota.py), all 14 Python OTA tests and both native OTA suites passed. The previous 0.6.5 image still passed offline validation.
+Synthetic images with recomputed checksums and digests exposed a host acceptance of a version missing its NUL terminator. Mock status replies also reproduced false confirmation with an unexpected board, missing or wrong partition and non-boolean confirmation. After tightening [host validation](../../tools/ota.py), all 14 Python OTA tests and both native OTA suites passed. The previous 0.6.5 image still passed offline validation.
 
 The board identity changes passed 54 targeted Python tests and all ten native suites before the version change. The generated project and flash plan both targeted `esp32`. The four standalone recorder scripts passed a Python 3.8 syntax check and started the recorder's help command without site packages using the current host Python. This did not exercise the NAS interpreter or a network recording.
 
-The [complete local checks](DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 99 Python tests, the Node simulator, ten native suites, the SSH ESP-IDF 5.5.6 build and headless Edge. Edge checked generation retention across a failed rescan and registration. It also replayed the native HTTP handlers' synthetic state and detail responses. A 73% reading remained visible during the pending retry and terminal failure. Recovery displayed 72% with live power styling.
+The [complete local checks](../DEVELOPMENT.md#local-development-checks) passed with formatting, lint, 99 Python tests, the Node simulator, ten native suites, the SSH ESP-IDF 5.5.6 build and headless Edge. Edge checked generation retention across a failed rescan and registration. It also replayed the native HTTP handlers' synthetic state and detail responses. A 73% reading remained visible during the pending retry and terminal failure. Recovery displayed 72% with live power styling.
 
 Clang-tidy passed on the portable core and decoder, the monitor, HTTP, BLE and OTA sources with SDK stubs where needed. AddressSanitizer and UndefinedBehaviorSanitizer passed on BLE, HTTP resources and both OTA suites. No compiler warnings appeared in the incremental build log. The rollback bootloader had 2,592 bytes free before the partition table. The native BLE callbacks are synchronous. Physical callback timing and actual cleanup fault recovery remain unverified.
 
@@ -795,7 +779,7 @@ The lifetime heap minimum fell from 20,388 to 12,884 bytes. At the final drop, H
 
 ## 2026-12-27 - Four-pack monitoring on 0.6.6
 
-The user supplied `build/ttgo-t8/soak-20261223T192144917537Z.jsonl` from the [paired recorder](DEVELOPMENT.md#read-only-hardware-run). The 72-hour recording covered 8,633 polls from December 23 at 19:21:44 to December 26 at 19:21:16 UTC. All 8,616 successful HTTPS responses confirmed the [0.6.6 build](#2026-12-23---phase-37-integration-on-066). Both uptime series increased throughout, from 2 h 18 min to 74 h 17 min. No state build failed.
+The user supplied `build/ttgo-t8/soak-20261223T192144917537Z.jsonl` from the [paired recorder](../DEVELOPMENT.md#read-only-hardware-run). The 72-hour recording covered 8,633 polls from December 23 at 19:21:44 to December 26 at 19:21:16 UTC. All 8,616 successful HTTPS responses confirmed the [0.6.6 build](#2026-12-23---phase-37-integration-on-066). Both uptime series increased throughout, from 2 h 18 min to 74 h 17 min. No state build failed.
 
 All 8,618 HTTP snapshots showed four registered batteries and an available monitor. None reported a BLE cleanup fault or a retained cleanup stage. The first snapshot already contained three retried jobs. Excluding those, 238 scheduled refreshes retried a failed connection. Of these, 203 succeeded on retry and 35 failed twice. All 35 observed periods with a failed last check ended with four successful checks 5–5½ minutes later. All 351 failed pack observations retained the previous sample time and values. No samples were dropped or changed. Actual cleanup fault recovery remains verified only in simulation.
 
@@ -811,7 +795,7 @@ The reported minimum since boot started at 12,884 bytes. All three new lows appe
 | Dec 25 19:19:05 | 2,748 | 19,740 | 39,736 | 34,816 |
 | Dec 26 17:53:12 | 2,004 | 18,696 | 39,736 | 11,264 |
 
-On the following poll after the last low, HTTP free heap returned to 57,208 bytes and the HTTPS largest block to 28,672. The [reported minimum](DEVELOPMENT.md#usb-heap-measurements) combines regional low points. It cannot establish instantaneous free memory, an allocation failure or the responsible operation. All five HTTP observations below 25,000 bytes saw BLE busy. The [0.6.5 run](#2026-12-21---four-pack-monitoring-on-065) had none. The two workloads differed, including zero discovery entries on 0.6.6 versus four for most of 0.6.5.
+On the following poll after the last low, HTTP free heap returned to 57,208 bytes and the HTTPS largest block to 28,672. The [reported minimum](../DEVELOPMENT.md#usb-heap-measurements) combines regional low points. It cannot establish instantaneous free memory, an allocation failure or the responsible operation. All five HTTP observations below 25,000 bytes saw BLE busy. The [0.6.5 run](#2026-12-21---four-pack-monitoring-on-065) had none. The two workloads differed, including zero discovery entries on 0.6.6 versus four for most of 0.6.5.
 
 Daily medians in bytes for successful pairs with 24 operations and BLE idle at the HTTP snapshot showed no sustained decline.
 

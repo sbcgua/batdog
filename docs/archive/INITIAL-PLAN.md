@@ -1,22 +1,8 @@
-# Batdog firmware plan
+# Initial firmware plan
 
-> Historical design and delivery plan through December 2026. See the [roadmap](../ROADMAP.md) for current priorities and the [changelog](../CHANGELOG.md) for firmware milestones and verification.
-
-**Follow-up, 2026-12-11:** Prepared 0.6.2 adds browser-computed signed watts and green/red charging/discharging current to battery details, with neutral idle/stale/offline values. Build/native and browser checks pass; authenticated OTA upload remains the deployment step. No storage/API/history or locale changes. Current deployed acceptance below remains 0.6.1.
-
-**UI revision, 2026-12-11:** The user reports 0.6.0 generally works and continues testing; they will investigate router mDNS/NTP configuration. Prepared 0.6.1 removes the offline word, adds discharge-session question-mark help, and replaces card voltage with the shared charge/discharge estimate after current. B1 is now the selected favicon; A2 remains an alternative. The 6771-byte multi-size icon is embedded and tested. Native/host/simulator/browser checks and the build pass. The user subsequently confirmed the OTA update works and reports mDNS/NTP working after router configuration changes. This is user-reported acceptance; the historical measured checkpoint below is 0.6.0. COM remains disconnected. Date formatting follows the browser runtime default; locale preference is the current discussion, with no code change yet.
-
-**Current, 2026-12-10:** firmware 0.6.0 analytics/NTP/mDNS is built and deployed on the T8 for user review. Eight native suites, 65 Python tests, simulator/browser checks and bounded real settings/NTP/analytics/TLS/BLE/HTTP tests pass; see phase 7 and ANALYTICS.md. The saved ten-minute interval, four registrations and credentials are retained. Same-LAN `.local` resolution remains a user check because the test runner's routed path cannot exercise multicast discovery. The earlier approximately 24-hour user acceptance applies to 0.5.0 periodic monitoring; no equivalent analytics-duration run is claimed. MQTT/Home Assistant and hardware selection remain deferred. Protocol verification, sustained reliability and older OTA failure/rollback gaps remain explicit. See RESUME.md.
-
-**Revised roadmap, 2026-11-15:** continue on the existing TTGO T8. Next: a dependency-free Node.js device simulator and interactive UI/UX refinement; then authenticated OTA; then configurable periodic monitoring. MQTT/Home Assistant integration is a separate decision after discussing its usefulness. Hardware selection and ports move to the end. Stamp Pico is no longer the mandatory next target; the user now owns an M5Stamp C3 and is also considering a LILYGO T-Display.
-
-Status: the T8 functional checkpoint is validated on firmware 0.3.2. Two real batteries pass scan/register/read/Refresh all/details/rename/remove/re-add, registry persistence through software restart and power loss, and standalone operation in iPhone Safari. Automatic connection retry recovery, Wi-Fi provisioning/recovery, and the full HTTP checker pass. All 53 Python host tests, three native C++ suites, and the user-run empty/five/ten-battery browser fixture suite pass, with desktop/mobile screenshots reviewed. The larger browser tests use synthetic fixtures; physical ten-pack radio behavior is not claimed. Real final-failure/stale rendering across BLE/HTTP, sustained reliability, and provisional protocol fields remain broader verification gaps. See RESUME.md for evidence and [UI_DEV.md](UI_DEV.md) for the next agent's self-contained brief.
+> Archived design and delivery plan for the original T8 implementation. Its phase numbers, proposed interfaces and permissions belong to that work. See the [architecture](../ARCHITECTURE.md) for the implemented design, the [changelog](../../CHANGELOG.md) for milestones and the [roadmap](../../ROADMAP.md) for future work.
 
 ## Requested outcome
-
-2026-10-20 update: all four known batteries were rediscovered; the preferred pair, including the nominal 50 Ah model, each passed three reads on 0.2.1. The later user-led WSLC investigation established a restricted loopback SSH builder, verified by the main agent with a real 0.3.0 build on 2026-10-22. Direct agent wslc access remains denied; autonomous builds use SSH without changing sandbox settings.
-
-Phases 1-3 have reached the validated T8 checkpoint above. Do not repeat setup/protocol/web implementation or start hardware rollout. Outstanding protocol-field checks remain explicit and can continue during later T8 verification.
 
 Monitor Redodo Bluetooth batteries described by the user as 12.8 V, 100 Ah, RG24. Serve a small local HTTP interface that lists registered batteries and their state of charge, discovers and adds batteries, refreshes readings, and shows all supported attributes for an individual battery. Design the monitoring layer to support periodic polling and MQTT publishing later.
 
@@ -134,7 +120,7 @@ The overview and details are available over HTTP without a login on the trusted 
 
 ## Authenticated OTA implementation and acceptance
 
-The compact UI is now accepted on the T8. Firmware 0.4.0 implements the OTA baseline; see [OTA.md](OTA.md) for setup/upload/recovery and RESUME.md for evidence. Real HTTPS upload and boot confirmation passed in the user terminal. Physical interrupted-update/rollback and concurrent TLS/BLE memory acceptance remain outstanding; the user explicitly authorized proceeding with periodic monitoring.
+The compact UI is now accepted on the T8. Firmware 0.4.0 implements the OTA baseline; see [OTA.md](../OTA.md) for setup/upload/recovery and [archived handoff](RESUME-2026-12-11.md) for evidence. Real HTTPS upload and boot confirmation passed in the user terminal. Physical interrupted-update/rollback and concurrent TLS/BLE memory acceptance remain outstanding; the user explicitly authorized proceeding with periodic monitoring.
 
 The design provides an authenticated firmware-upload flow with a user-set administrator password, no shared default credential, bounded uploads, target/image validation, and an inactive application slot. Reject unauthorized uploads before accepting firmware data. Reserve two application partitions and OTA metadata from the first firmware layout, although the upload UI and endpoint are deferred.
 
@@ -152,7 +138,7 @@ OTA changes the device workflow, not agent permissions: this agent's current LAN
 
 ### 1. Reproducible setup and COM4 ping/pong
 
-Completed: ESP-IDF v5.5.6 project, UART smoke-test firmware, dual-slot 4 MB partition table, wslc build/image-lock script, isolated host setup/dependency-lock script, flash/serial helper, and manual commands in README.md. Ten host helper tests and Python/PowerShell syntax checks pass. The user successfully ran build.ps1 and setup-host.ps1; generated image and dependency locks plus build-environment.json were inspected. The agent probed ESP32-D0WD revision 1.0 / 4 MB flash on COM4, flashed at 460800 baud with all image hashes verified, and ran successful smoke checks before and after a user-confirmed physical unplug/reconnect. Each check includes twenty tokenized pings, malformed-input recovery, software reboot/boot banner, and COM port reopen. Initial free heap: 301,508 bytes; app image: 185,456 bytes. Details and fingerprint are in docs/NOTES.md.
+Completed: ESP-IDF v5.5.6 project, UART smoke-test firmware, dual-slot 4 MB partition table, wslc build/image-lock script, isolated host setup/dependency-lock script, flash/serial helper, and manual commands in README.md. Ten host helper tests and Python/PowerShell syntax checks pass. The user successfully ran build.ps1 and setup-host.ps1; generated image and dependency locks plus build-environment.json were inspected. The agent probed ESP32-D0WD revision 1.0 / 4 MB flash on COM4, flashed at 460800 baud with all image hashes verified, and ran successful smoke checks before and after a user-confirmed physical unplug/reconnect. Each check includes twenty tokenized pings, malformed-input recovery, software reboot/boot banner, and COM port reopen. Initial free heap: 301,508 bytes; app image: 185,456 bytes. Details and fingerprint are in [development log](DEVELOPMENT-LOG-2026.md).
 
 WSL installation/reboot is complete. Agent checks: `wsl --version` and `wslc version` both report 3.0.3.0; `wsl --list --verbose` returns `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`; `wslc image list` and `wslc run --rm hello-world` return `ERROR_FILE_NOT_FOUND`. WslService/vmcompute are running. The user successfully ran the container build in a normal terminal, and the agent consumed its Windows-visible artifacts for flashing. This validates the selected container workflow while preserving the distinction that autonomous container execution from the agent remains unavailable.
 
@@ -162,7 +148,7 @@ After design agreement and runtime validation, provision isolated host USB tools
 
 At 115200 baud, print a boot banner with firmware/build identity, chip/flash summary, reset reason, and an explicit ready message. Accept `ping` and return `pong`, ideally echoing a request token. Provide a small host check that sends multiple requests, validates replies, and records a short serial transcript. Reboot and repeat to verify recovery and host reconnect behavior.
 
-Done when a clean build flashes to the T8 on COM4 and bidirectional serial debugging works reliably. Record actual results in README.md and docs/NOTES.md.
+Done when a clean build flashes to the T8 on COM4 and bidirectional serial debugging works reliably. Record actual results in README.md and [development log](DEVELOPMENT-LOG-2026.md).
 
 ### 2. Verify one real battery's BLE protocol
 
@@ -190,7 +176,7 @@ Validate overview/detail/add/refresh flows on iPhone Safari and a laptop browser
 
 ### 4. Node.js device simulator and interactive UI/UX refinement
 
-The user split this stage into two tasks: implement and verify the simulator now using an explicitly requested implementation agent; leave interactive UI/UX refinement for a separate user-led agent later. [UI_DEV.md](UI_DEV.md) is the starting context for that later session. Do not redesign the page as part of building the server.
+The user split this stage into two tasks: implement and verify the simulator now using an explicitly requested implementation agent; leave interactive UI/UX refinement for a separate user-led agent later. [UI_DEV.md](../UI_DEV.md) is the starting context for that later session. Do not redesign the page as part of building the server.
 
 Simulator implementation is complete: `node tools/dev_server.mjs` serves the unchanged production assets at `http://127.0.0.1:8080`. The focused `node tests/dev_server_test.mjs` checks and independent existing HTTP checker pass against the simulator. See RESUME/NOTES for evidence. Interactive browser/iPhone preview and UI refinement remain pending with the user/later agent; this does not complete the entire UI phase or authorize moving to OTA.
 
@@ -214,7 +200,7 @@ Validate first on the T8, without a Pico prerequisite. Include bounded remote di
 
 Status, 2026-12-10: The user reports that the 0.5.0 monitor worked for approximately 24 hours with no issues noticed. Periodic monitoring is accepted for normal use. This is user-reported operational evidence without a new uptime/heap trace; OTA interruption/rollback, longer measured mixed-result stability and protocol-field verification remain tracked separately. The integration decision has since been made: postpone MQTT/HA and discuss on-device analytics. No specific failure-injection result or physical five/ten-pack acceptance is inferred from the duration report.
 
-Confirmed goals: poll without an open browser, roughly every 5-10 minutes, with a page-configurable interval; show when checks occurred; tolerate some batteries being unavailable. User-approved defaults: enabled at 5 minutes, a global interval adjustable from 1 to 60 minutes, plus Off. Firmware 0.5.0 implements these settings through the existing worker. Persist only configuration in NVS, never every telemetry sample. See README.md for controls and RESUME.md for validation evidence.
+Confirmed goals: poll without an open browser, roughly every 5-10 minutes, with a page-configurable interval; show when checks occurred; tolerate some batteries being unavailable. User-approved defaults: enabled at 5 minutes, a global interval adjustable from 1 to 60 minutes, plus Off. Firmware 0.5.0 implements these settings through the existing worker. Persist only configuration in NVS, never every telemetry sample. See README.md for controls and [archived handoff](RESUME-2026-12-11.md) for validation evidence.
 
 Feed the existing single BLE queue; do not create a second worker. Schedule each registered battery when due, spread work sequentially, and let successful manual reads satisfy that battery's next due time. Deduplicate timer/browser requests. Bound connection retries/backoff, yield after failures, continue other batteries, and retry an unavailable one at its next due time. Prevent overlapping cycles and catch-up bursts when a scan, slow operation or OTA makes a deadline pass. After reboot read configured batteries once through the queue, then resume the interval; no history backfill.
 
@@ -228,7 +214,7 @@ Done when interval/Off survives restart, reads continue without browsers, timer/
 
 User approval, 2026-12-10: implement RAM-only analytics on the T8. Battery detail gets a rolling 24-hour SOC chart at ten-minute resolution, lowest SOC since restart/registration (first equal occurrence), discharge-session hours including idle/reset by charging, and time to reported 0%/100% using remaining Ah and up to three recent same-direction current readings. Start estimates with one reading; idle/direction changes/prolonged gaps reset smoothing. Three failed checks pause duration at the last successful reading; exclude unknown gaps on recovery. Use a nominal capacity fallback until the BMS full-capacity field is verified, with per-battery overrides for different pack capacities. No sample history persistence, MQTT or board port.
 
-Optional asynchronous NTP defaults to the router, configurable over COM; dates use synchronized time, relative ages work without it, and durations use monotonic time. mDNS uses saved default hostname `batdog` and COM override. The browser draws the chart near the top of details; cards remain compact and history is omitted from the overview response. Full semantics, commands and verification are in [ANALYTICS.md](ANALYTICS.md). Version 0.6.0 is deployed; native/host/simulator/browser and bounded real tests pass. Next: user UI review and a same-LAN `.local` check, followed by longer analytics observation. NTP succeeded with a temporary public override, then the router default was restored; the router did not synchronize during the bounded test.
+Optional asynchronous NTP defaults to the router, configurable over COM; dates use synchronized time, relative ages work without it, and durations use monotonic time. mDNS uses saved default hostname `batdog` and COM override. The browser draws the chart near the top of details; cards remain compact and history is omitted from the overview response. Full semantics, commands and verification are in [ANALYTICS.md](../ANALYTICS.md). Version 0.6.0 is deployed; native/host/simulator/browser and bounded real tests pass. Next: user UI review and a same-LAN `.local` check, followed by longer analytics observation. NTP succeeded with a temporary public override, then the router default was restored; the router did not synchronize during the bounded test.
 
 ### Deferred: MQTT / Home Assistant integration
 
@@ -250,7 +236,7 @@ Each selected target needs its own SDK target/build defaults, serial/boot/pin co
 
 Use consistent serial logs with timestamp/uptime, severity, subsystem, battery alias, and operation identifier. Log state transitions, scan/connect/read durations, specific failures, retry decisions, Wi-Fi status, firmware identity, and reset reason. Keep routine output compact and raw BLE frames behind an explicit debug level. Never log passwords or future MQTT credentials.
 
-README.md is for actual user setup and operation. docs/NOTES.md records verified protocol behavior, architectural decisions and their reasons, hardware observations, and test evidence. This plan becomes the agreed reference after discussion; proposals must not be recorded as confirmed decisions prematurely.
+README.md is for actual user setup and operation. [development log](DEVELOPMENT-LOG-2026.md) records verified protocol behavior, architectural decisions and their reasons, hardware observations, and test evidence. This plan becomes the agreed reference after discussion; proposals must not be recorded as confirmed decisions prematurely.
 
 ## Remaining validation and later decisions
 
@@ -262,6 +248,6 @@ README.md is for actual user setup and operation. docs/NOTES.md records verified
 
 ## Research references
 
-See docs/NOTES.md for official hardware/tooling references, protocol implementations, and the four-battery hardware evidence. Provisional field interpretation and later hardware targets remain under validation.
+See [development log](DEVELOPMENT-LOG-2026.md) for official hardware/tooling references, protocol implementations, and the four-battery hardware evidence. Provisional field interpretation and later hardware targets remain under validation.
 
 Checked for this revision: [ESP-IDF v5.5.6 OTA and rollback](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-reference/system/ota.html), [Home Assistant RESTful integration](https://www.home-assistant.io/integrations/rest/), and [Home Assistant MQTT / discovery](https://www.home-assistant.io/integrations/mqtt/). These support the update and integration options; the phase order and recommended defaults above are project decisions/proposals.

@@ -1,4 +1,6 @@
-# Prompt drafts
+# Original project request
+
+> Archived request. Hardware choices, suggested paths and permissions reflect the initial discussion. See the [initial plan](INITIAL-PLAN.md) and [current setup guide](../SETUP.md).
 
 I want you to create a firmware for esp32 to monitor redodo bluetooth batteries (12.8v, 100Ah, RG24 model). Before starting let's discuss the design and create the plan.
 

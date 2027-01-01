@@ -64,10 +64,4 @@ Use a single lowercase DNS label without `.local` for the hostname. Both hostnam
 
 For a serial terminal, use `network status`, `network hostname <name>`, `network ntp <router|server>`, `monitor capacities` or `monitor capacity <stable-id> <Ah>`.
 
-## RAM and API budget
-
-- [Analytics storage](../main/battery_analytics.hpp) uses 144 bytes of chart data per battery. The native build measured 232 bytes per analytics object including the chart, with a compile-time limit of 240. Including nominal capacity doubles, the measured total for ten batteries is 2,400 bytes.
-- `GET /api/state` includes `estimate_target` and `estimate_hours`. Only the [battery details endpoint](API.md#battery-details) returns the full `analytics` object, including the 288-character encoded history.
-- From 0.6.3, an unreadable saved capacity adds `capacity_error` to the affected battery. Its `analytics.nominal_capacity_ah` is `null` and `capacity_source` is `unavailable`. An unreadable interval adds `monitoring.interval_error` to the overview. These warnings clear after a successful save.
-- [Network settings](../main/network_services.cpp) use `batdog_network/settings`. [Capacity overrides](../main/monitor_service.cpp) use stable address/type keys in `batdog_capacity`. The registry stays at version 1.
-- The [mDNS component](https://components.espressif.com/components/espressif/mdns/versions/1.15.1) is pinned in [dependencies.lock](../dependencies.lock). Only the station HTTP service is advertised. The two-entry interface setting accommodates the component's duplicate-interface check. See [SDK defaults](../sdkconfig.defaults) and the [ESP-IDF SNTP service](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32/api-reference/network/esp_netif_programming.html#sntp-service).
+For programmatic access, see the [dashboard API](API.md#battery-details). The [firmware architecture](ARCHITECTURE.md#what-survives-a-restart) explains how Batdog stores settings and history.

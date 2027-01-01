@@ -1,7 +1,10 @@
 Chore:
-    - review docs again, cleanup history, unify AUDITs (move to archive), extract C3 port implications
-    - cleanup roadmap
-    - separate device diagnostic logic
+    ✔ review docs again, cleanup history, unify AUDITs (move to archive), extract C3 port implications @done(27-01-01 21:54)
+    ✔ cleanup roadmap @done(27-01-01 21:54)
+    - separate device diagnostic logic?
+
+Diag:
+    - monitor heap in UI (min/max ...)
 
 Major:
     - Move to C3 hardware? Update readme accordingly

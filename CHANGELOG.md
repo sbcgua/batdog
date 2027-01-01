@@ -2,27 +2,25 @@
 
 Firmware milestones for the TTGO T8. Device checks and user reports are identified where recorded.
 
-## 0.6.6 · Dashboard consistency and diagnostics
+## 0.6.6 · Dashboard consistency and USB diagnostics
 
 - A delayed dashboard request can no longer override a newer result. Accepted actions survive a failed reload. Cards and open details use their own reading ages and update estimates and colors as data becomes stale.
 - USB diagnostics check command acceptance, operation, index and ping before reporting completion. The OTA helper checks the board, opposite slot, version, digest and boot confirmation.
 - Separated monitor storage, JSON output, BLE discovery and diagnostic formatting. The saved registry format, serial protocol and dashboard API are unchanged.
-- [Local checks and the T8 build](docs/NOTES.md#2026-12-23---phase-37-integration-on-066) passed. The [five-minute T8 recording](docs/NOTES.md#2026-12-23---short-t8-run-on-066) confirmed the deployed image. All 150 paired polls succeeded with four batteries.
-- The [72-hour T8 recording](docs/NOTES.md#2026-12-27---four-pack-monitoring-on-066) showed no restart, BLE cleanup fault or failed state build. All 35 periods of failed readings ended in recovery. There were 18 transport failures in 8,633 pairs and the minimum reported heap reached 2,004 bytes.
+- [Local integration checks](docs/VERIFICATION.md#integration-baseline) passed. The short and [72-hour T8 recordings](docs/VERIFICATION.md#four-pack-monitoring) confirmed the deployed image. All 35 periods of failed readings ended in recovery.
 
 ## 0.6.5 · BLE cleanup recovery
 
 - Battery details show signed power below the charge chart. **Settings** groups automatic checks and a [confirmed device restart](docs/SETUP.md#restart-the-monitor).
 - A delayed disconnect callback can no longer block monitoring permanently when NimBLE already confirms the link is gone. If cleanup remains uncertain, Batdog blocks new BLE work and rechecks on the next scheduled or manual request.
 - The dashboard explains how to retry. The [recorder](docs/DEVELOPMENT.md#read-only-hardware-run) captures failed operations, retries and the last cleanup stage without battery identifiers.
-- [Local tests and the T8 build](docs/NOTES.md#2026-12-18---ble-recovery-tests-on-065) passed. The [72-hour T8 recording](docs/NOTES.md#2026-12-21---four-pack-monitoring-on-065) confirmed the dashboard build and showed no restart, BLE cleanup fault or failed state build. All four packs finished with successful checks.
+- The [72-hour T8 run](docs/VERIFICATION.md#four-pack-monitoring) completed without another cleanup fault. Recovery from a cleanup fault has [simulation coverage](docs/VERIFICATION.md#ble-cleanup-and-retries).
 
 ## 0.6.4 · Resource validation
 
 - Dashboard responses use 1 KiB buffers and preserve the full battery, operation and discovery lists. Failed response construction now returns HTTP 503 without sending partial JSON.
 - [Read-only monitoring](docs/DEVELOPMENT.md#resource-and-stability-checks) records concurrent HTTP and HTTPS requests. Authenticated and serial status include task stack headroom and state response measurements.
-- The [full host fixture](docs/NOTES.md#2026-12-15---http-resource-validation) used 21,504 peak tracked bytes, down from 116,364. Ten native suites, 75 Python tests, the simulator, Edge fixtures and the T8 build passed. The 72-hour run used simulated time.
-- The [five-minute T8 recording](docs/NOTES.md#2026-12-15---four-pack-hardware-run) showed a confirmed boot with the expected image digest. All 150 HTTP state requests succeeded. The final three of 150 HTTPS status requests failed while HTTP stayed available.
+- The [host fixture](docs/archive/DEVELOPMENT-LOG-2026.md#2026-12-15---http-resource-validation) showed lower peak response allocations. [Extended hardware monitoring](docs/VERIFICATION.md#four-pack-monitoring) exposed a BLE cleanup fault that blocked further reads.
 
 ## 0.6.3 · Reliability
 
@@ -30,14 +28,12 @@ Firmware milestones for the TTGO T8. Device checks and user reports are identifi
 - [OTA confirmation](docs/OTA.md#how-updates-work) waits for BLE synchronization. Pending updates also require the HTTPS service and a locally started Wi-Fi station. Batteries and the access point can be out of range.
 - During a connection retry, the dashboard keeps the previous completed check. A failed check still retains the last good reading.
 - A bad [capacity setting](docs/ANALYTICS.md#capacity-and-measurement-limits) hides time to full for that pack. An unreadable [check interval](docs/SETUP.md#add-and-monitor-batteries) falls back to five minutes. The dashboard explains how to repair each setting.
-- The T8 build, nine native suites, 66 Python tests, simulator and Edge fixtures passed locally. The BLE and OTA failure cases used simulated SDK calls.
-- The user reported a successful OTA update and normal operation on the T8. The supplied status showed a confirmed boot in `ota_1` with HTTPS ready. The image digest matched the local build. At 155 seconds of uptime, the status request reported 39,848 bytes free, a minimum of 22,840 bytes since boot and a largest free block of 29,696 bytes.
-- The user reported roughly a day of stable operation. The second status showed 16 h 27 min of uptime, 39,168 bytes free, the same 22,840-byte minimum and a 32,768-byte largest block.
+- The user [confirmed the OTA boot](docs/VERIFICATION.md#installation-and-updates) and reported roughly a day of stable operation.
 
 ## 0.6.2 · 2026-12-11
 
 - Battery details show signed power from voltage and current in the same reading. Charging current is green and discharging current red in both themes. Idle, stale, and offline values stay neutral.
-- The firmware build, eight native suites, and browser fixtures passed. [Build details](docs/archive/RESUME-2026-12-11.md#latest-062-power-and-detail-current-colors-ready-for-ota) are recorded. Deployment of 0.6.2 is unconfirmed.
+- The firmware build, eight native suites, and browser fixtures passed. [Build details](docs/archive/DEVELOPMENT-LOG-2026.md#2026-12-11---power-and-detail-current-colors-prepared-as-062) are recorded. Deployment of 0.6.2 is unconfirmed.
 
 ## 0.6.1 · 2026-12-11
 
@@ -75,4 +71,4 @@ Firmware milestones for the TTGO T8. Device checks and user reports are identifi
 
 - Established pinned ESP-IDF builds, Windows USB flashing, the dual-slot layout, and serial diagnostics. Hardware smoke checks passed before and after physically reconnecting USB.
 
-See the [verification log](docs/NOTES.md) and [dated handoff](docs/archive/RESUME-2026-12-11.md) for build identities, test details, and local artifact references.
+See [verification results](docs/VERIFICATION.md) for deployments, measurements and test limitations. The [development log](docs/archive/DEVELOPMENT-LOG-2026.md) contains the original investigations and local artifact references.

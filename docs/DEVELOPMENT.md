@@ -72,7 +72,7 @@ node tests/dev_server_test.mjs
 node tests/web_smoke.mjs
 ```
 
-The simulator suite writes to `build/dev-server/`. Browser fixtures and screenshots go under `build/web-tests/`. The standalone Edge command above uses browser fixtures only. To repeat the native response replay after a successful SSH build, run `node tests/web_smoke.mjs build/ttgo-t8/browser-readings.jsonl`. The result file records `native_readings`. BLE, memory, and phone-browser acceptance require separate hardware checks.
+The [UI guide](UI_DEV.md#check-a-change) lists outputs and browser scenarios. The standalone Edge command above uses browser fixtures only. To repeat the native response replay after a successful SSH build, run `node tests/web_smoke.mjs build/ttgo-t8/browser-readings.jsonl`. The result file records `native_readings`. BLE, memory, and phone-browser acceptance require separate hardware checks.
 
 ## USB serial
 
@@ -113,11 +113,11 @@ When opening a capture session, the helper synchronizes with a ping and requests
 
 Each attempt requires `ble accepted`, a matching ping reply and a `ble_result` for the requested operation and index (0 for a scan). Completion can arrive before acceptance. A rejection, conflicting result or missing reply fails the command. Completed attempts remain in the capture file if a later attempt is interrupted.
 
-From 0.6.3, the USB commands above opt into detailed output for that operation. Dashboard and scheduled reads skip raw serial captures. The worker buffers up to 32 notifications or 518 bytes, whichever fills first. A truncated capture or missing diagnostic JSON can accompany a successful read. Check the capture contents before using it for protocol comparisons.
+These USB commands request detailed output for one operation at a time. Dashboard and scheduled reads skip raw serial captures. The worker buffers up to 32 notifications or 518 bytes, whichever fills first. A truncated capture or missing diagnostic JSON can accompany a successful read. Check the capture contents before using it for protocol comparisons.
 
-If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Wait for `synced=1` before retrying. Keep the pinned SDK’s GATT-server/peripheral support enabled, since incoming battery-initiated MTU negotiation depends on it.
+If a read times out, check distance, wake state, and whether a phone holds the connection. After a scan timeout, check `ble status`. Wait for `synced=1` before retrying. If discovery succeeds but notifications never arrive, check [incoming ATT MTU exchange](PROTOCOL.md#discovery-and-gatt-exchange).
 
-If `faulted=1`, save `monitor status` before restarting. On 0.6.4 and earlier, restart the ESP32 to resume monitoring. From 0.6.5, let the next automatic check run or select **Refresh all**. Batdog checks that the host is ready and the previous scan, connection attempt and link have ended before accepting more work. If the warning persists, [restart the monitor](SETUP.md#restart-the-monitor). The older operation error codes ending in `reboot_required` remain for compatibility.
+If `faulted=1`, save `ble status` and `monitor status`. Let the next automatic check run or select **Refresh all**. Batdog checks that the host is ready and the previous scan, connection attempt and link have ended before accepting more work. If the warning persists, [restart the monitor](SETUP.md#restart-the-monitor). Operation errors ending in `reboot_required` remain for compatibility. Check `faulted` to tell whether cleanup is still pending.
 
 For comparison, reconnect the app after the ESP32 read and check the same battery. See [decoded fields](PROTOCOL.md#decoded-fields) and [measurement confidence](PROTOCOL.md#measurement-confidence) for the current interpretation and outstanding checks. Keep pack identities in the ignored `.local/batteries.local.txt` inventory and keep raw captures out of Git.
 
@@ -133,7 +133,7 @@ From a terminal with access to the device’s LAN, substitute its IP address.
 
 The checker compares embedded assets to the checkout, monitors cached state/details and response times, exercises malformed requests, and verifies scan deduplication. It scans advertisements without reading or changing registered batteries. Results go to `build/ttgo-t8/http-check-*.json`. Use a matching firmware checkout for asset comparison. A local socket permission error calls for rerunning from a terminal with LAN access.
 
-Build logs, screenshots, captures, and the private inventory are ignored by Git. Back them up separately if you need them when moving the checkout. See [historical verification notes](NOTES.md) for dated evidence.
+Build logs, screenshots, captures, and the private inventory are ignored by Git. Back them up separately if you need them when moving the checkout. See [verification results](VERIFICATION.md) for hardware observations and local baselines.
 
 ## T8 acceptance after an update
 
@@ -150,9 +150,9 @@ Keep deliberate rollback, interrupted writes, power cuts, corrupt settings and f
 
 ## Resource and stability checks
 
-The build runs the [HTTP resource test](../tests/http_resources_test.cpp) against the firmware handlers, monitor and pinned cJSON. Look for `HTTP host` and `HTTP virtual` in the build log. The full fixture fills 10 registrations, 24 operations and 32 candidates. Its regression limits are 24 KiB of live response allocations and 1 KiB per allocation. See the [host measurements](NOTES.md#2026-12-15---http-resource-validation) for the method and limitations.
+The build runs the [HTTP resource test](../tests/http_resources_test.cpp) against the firmware handlers, monitor and pinned cJSON. Look for `HTTP host` and `HTTP virtual` in the build log. The full fixture fills 10 registrations, 24 operations and 32 candidates. Its regression limits are 24 KiB of live response allocations and 1 KiB per allocation. See the [host fixture results](VERIFICATION.md#integration-baseline) for the scope and limitations.
 
-From 0.6.4, large JSON responses use HTTP chunked transfer. Read the whole response, including the terminating chunk. The monitor assembles the response under its lock and releases the lock before sending. If it cannot finish building the JSON, it frees the partial buffers and returns HTTP 503 with `{"error":"out_of_memory"}`. A connection lost mid-transfer still requires a fresh request.
+Large JSON responses use HTTP chunked transfer. Read the whole response, including the terminating chunk. The monitor assembles the response under its lock and releases the lock before sending. If it cannot finish building the JSON, it frees the partial buffers and returns HTTP 503 with `{"error":"out_of_memory"}`. A connection lost mid-transfer still requires a fresh request.
 
 ### USB heap measurements
 
@@ -202,9 +202,9 @@ For a separate recording host, copy `tools/soak.py`, `tools/ota.py`, `tools/devi
 | `http_stack_min`, `https_stack_min`, `ble_stack_min`, `main_stack_min` | Minimum unused stack bytes reported by the HTTP, HTTPS, BLE worker and main tasks. Unsampled values are null in status and omitted from the recording. |
 | `ble_busy_polls`, `mixed_polls`, `verified_retained` | Polls during BLE work, polls with both good and failed checks, and failed pack observations matching the preceding sample time within 100 ms and all three summary readings. |
 | `http.ble_faulted` | Whether BLE work is blocked pending cleanup. A poll with this flag counts as a failed poll even if both requests succeeded. |
-| `http.ble_cleanup_error` | Last unresolved cleanup stage since boot, if any, from 0.6.5. Possible stages are `scan_cancel_failed`, `connect_cancel_timeout`, `disconnect_start_failed` and `disconnect_timeout`. The value survives recovery. |
+| `http.ble_cleanup_error` | Last failed cleanup stage since boot, if any. Possible stages are `scan_cancel_failed`, `connect_cancel_timeout`, `disconnect_start_failed` and `disconnect_timeout`. The value survives recovery. |
 | `http.operation_errors` | Newly observed completed failures and retried operations, including successful retries. The first poll can include older jobs. The device retains only 24 jobs, so polling can miss events. Unknown error text becomes `other_error`. |
 
-The stack and state metrics start with 0.6.4. On 0.6.3 the recorder still collects the earlier diagnostics. Inspect the coverage counts even if the command succeeds. Concurrent requests alone cannot establish exact overlap on the board. `observed_resets` counts decreases in HTTPS uptime and can miss a restart between samples. A later sample may reflect an intervening successful read.
+Inspect the coverage counts even if the command succeeds. Older firmware may omit metrics. Concurrent requests alone cannot establish exact overlap on the board. `observed_resets` counts decreases in HTTPS uptime and can miss a restart between samples. A later sample may reflect an intervening successful read.
 
 Exit code 1 indicates a failed poll, an observed restart, new state build failures, or dropped or changed retained samples. A normal final battery error is expected during an outage. HTTPS rejection stops the run. **Ctrl+C** ends it early and preserves completed lines.

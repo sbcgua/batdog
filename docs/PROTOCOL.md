@@ -1,6 +1,6 @@
 # Redodo BLE status protocol
 
-Batdog reads telemetry from Redodo 12.8 V RG24 packs with four cells in series (4S). Its only battery command requests status. It never changes battery settings. The [hardware checks](NOTES.md#session-resumed-room-change-and-fourth-battery-tested-2026-10-20) covered four packs, including nominal 50 Ah and 100 Ah models. Other profiles and hardware revisions may differ.
+Batdog reads telemetry from Redodo 12.8 V RG24 packs with four cells in series (4S). Its only battery command requests status. It never changes battery settings. The [hardware checks](VERIFICATION.md#battery-protocol) covered four packs, including nominal 50 Ah and 100 Ah models. All four responded without pairing or a PIN. Other profiles and hardware revisions may differ.
 
 ## Discovery and GATT exchange
 
@@ -12,7 +12,7 @@ The [BLE worker](../main/battery_ble.cpp) runs an eight-second active scan. It m
 
 Reports for the same identity update its existing slot. The latest report supplies RSSI. A nonempty name or a complete manufacturer ID replaces the previous value. Connectability and the FFE0 hint persist for the scan. USB lists up to eight distinct services per device, but FFE0 still counts if it arrives after that list fills.
 
-At 32 entries, a new candidate replaces the first non-candidate in place. Other new reports are dropped. USB lists all retained devices in slot order. The dashboard lists only candidates. Registration requires a connectable candidate and a successful status read. Subsequent refreshes use the saved address and type directly.
+At 32 entries, a new candidate replaces the first non-candidate in place. Other new reports are dropped. USB lists all retained devices in slot order. The dashboard lists only candidates. Registration requires a connectable candidate and a successful status read. Subsequent refreshes use the saved address and type directly. User-defined Redodo app names did not appear in the observed advertisements or decoded status fields. Batdog stores its own labels separately.
 
 For each read, Batdog opens one connection and discovers the handles again.
 
@@ -21,7 +21,7 @@ For each read, Batdog opens one connection and discovers the handles again.
 3. Write the [status request](../main/redodo_protocol.hpp) `00 00 04 01 13 55 AA 17` to `FFE2`. Prefer a write with response. Use a write without response when that is the only supported mode.
 4. Wait up to eight seconds after the write for a complete status frame from `FFE1`. Decode the first frame that passes the framing checks, then disconnect. See [firmware architecture](ARCHITECTURE.md) for worker ownership and cleanup after errors.
 
-**Keep incoming ATT MTU exchange enabled.** The tested batteries initiated negotiation. The [pinned SDK configuration](../sdkconfig.defaults) enables the peripheral role and GATT server so NimBLE can answer, even though Batdog only initiates connections. The [first successful hardware run](NOTES.md#firmware-021-mtu-exchange-and-real-telemetry-verified-2026-10-18) observed an ATT MTU of 131 and one 105-byte notification per successful read. The decoder accepts fragmented frames too.
+**Keep incoming ATT MTU exchange enabled.** The tested batteries initiated negotiation. The [pinned SDK configuration](../sdkconfig.defaults) enables the peripheral role and GATT server so NimBLE can answer, even though Batdog only initiates connections. The decoder accepts both a single notification and fragmented frames. See the [measured exchange](VERIFICATION.md#battery-protocol).
 
 ## Response framing
 
@@ -54,6 +54,6 @@ The decoder accepts 8–16.8 V, −1,000 to +1,000 A and 0–100% SOC. Each of t
 ## Measurement confidence
 
 - **Compared with the Redodo app.** SOC matched for three packs. Pack voltage matched at the app’s one-decimal precision.
-- **Current direction.** The [known-discharge test](NOTES.md#user-app-comparison-aliases-and-current-direction-test-2026-10-18) confirmed negative current under load on one pack. Positive charging and current magnitude still need comparison. HTTP details reflect this distinction in `current_sign_verification`. USB `battery_sample` still reports `current_sign` as `unverified`.
+- **Current direction.** The [known-discharge test](VERIFICATION.md#battery-protocol) confirmed negative current under load on one pack. Positive charging and current magnitude still need comparison. HTTP details reflect this distinction in `current_sign_verification`. USB `battery_sample` still reports `current_sign` as `unverified`.
 - **Provisional.** Reported capacity has exceeded nominal capacity and raw health has exceeded 100. Temperature slot assignments, cycle count and flag meanings lack independent verification. Zero slots alone cannot identify how many sensors are present. See [capacity and measurement limits](ANALYTICS.md#capacity-and-measurement-limits) for how Batdog uses these readings.
 - **Synthetic tests.** The [decoder fixture](../tests/redodo_protocol_test.cpp) exercises signed values, every split of a 104-byte frame, corruption, resynchronization and profile rejection. The [discovery cases](../tests/battery_discovery_cases.hpp) inject parsed advertising fields. The [BLE fixture](../tests/battery_ble_test.cpp) simulates incomplete GATT profiles, both write modes, fragmented notifications, late callbacks and cleanup failures. It drives callbacks synchronously, so actual radio behavior and task timing still require [hardware checks](DEVELOPMENT.md#ble-diagnostics-on-hardware). Keep identities and raw captures out of Git.

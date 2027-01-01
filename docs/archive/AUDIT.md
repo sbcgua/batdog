@@ -1,4 +1,6 @@
-# Batdog — Architecture and code quality audit
+# Original architecture and code quality audit
+
+> Historical review of firmware 0.6.2. Paths and line numbers refer to revision `3347984`. For example, use `git show 3347984:main/battery_ble.cpp` to inspect the scan timeout. Findings describe that revision. See the [follow-up plan](AUDIT-v2.md), [current architecture](../ARCHITECTURE.md) and [roadmap](../../ROADMAP.md).
 
 I reviewed the current **0.6.2** source, starting with the README and its referenced documentation, then examined the firmware, web application, simulator, deployment tools and tests.
 
@@ -28,7 +30,7 @@ These are qualitative engineering judgments based on the code and documented req
 
 ## 2. Current architecture
 
-The implemented architecture closely follows the original design in [PLAN.md](docs/PLAN.md).
+The implemented architecture closely follows the original design in [initial plan](INITIAL-PLAN.md).
 
 ```text
               Browser
@@ -75,7 +77,7 @@ These choices provide a good foundation for a standalone ESP32 appliance.
 
 ### SDK-independent domain logic
 
-[monitor_core.cpp](main/monitor_core.cpp), [battery_analytics.hpp](main/battery_analytics.hpp) and [redodo_protocol.cpp](main/redodo_protocol.cpp) are the strongest parts of the project.
+`main/monitor_core.cpp`, `main/battery_analytics.hpp` and `main/redodo_protocol.cpp` are the strongest parts of the project.
 
 They isolate important behavior from ESP-IDF, enabling native tests without physical hardware.
 
@@ -129,7 +131,7 @@ The distinction in the documentation between synthetic verification, hardware ev
 
 ### H1. BLE scan cancellation can unnecessarily disable monitoring until reboot
 
-[main/battery_ble.cpp:394–397](main/battery_ble.cpp#L394)
+`main/battery_ble.cpp:394–397`
 
 When a scan times out, the implementation calls `ble_gap_disc_cancel()` and then waits for another completion event.
 
@@ -151,9 +153,11 @@ Add tests covering cancellation success, already-completed discovery, host reset
 
 ### H2. OTA can confirm a firmware image before BLE is operational
 
-[main/main.cpp:154–179](main/main.cpp#L154)  
-[main/battery_ble.cpp:348–357](main/battery_ble.cpp#L348)  
-[main/ota_service.cpp:227–247](main/ota_service.cpp#L227)
+`main/main.cpp:154–179`
+
+`main/battery_ble.cpp:348–357`
+
+`main/ota_service.cpp:227–247`
 
 The OTA health check currently considers BLE healthy when initialization returns successfully and no cleanup fault exists.
 
@@ -180,8 +184,9 @@ BLE host synchronization should be required. Battery availability, internet conn
 
 ### H3. HTTP response generation is the largest unverified memory risk
 
-[main/monitor_service.cpp:268–320](main/monitor_service.cpp#L268)  
-[main/web_server.cpp:23–32](main/web_server.cpp#L23)
+`main/monitor_service.cpp:268–320`
+
+`main/web_server.cpp:23–32`
 
 The firmware carefully bounds persistent runtime structures, but HTTP responses are constructed through dynamically allocated cJSON trees.
 
@@ -217,7 +222,7 @@ This is a significant scaling risk. I have not established that the current devi
 
 ### M1. One invalid capacity override can disable all monitoring
 
-[main/monitor_service.cpp:213–240](main/monitor_service.cpp#L213)
+`main/monitor_service.cpp:213–240`
 
 During startup, failure to load a single battery's nominal capacity causes monitor initialization to fail.
 
@@ -233,7 +238,7 @@ Apply a similar review to other optional settings.
 
 ### M2. Internal connection retries temporarily appear as completed failures
 
-[main/monitor_core.cpp:202–215](main/monitor_core.cpp#L202)
+`main/monitor_core.cpp:202–215`
 
 The completion handler updates `attempted_ms` and the cached error before deciding whether to retry a failed connection.
 
@@ -252,8 +257,9 @@ This conflicts with the documented distinction between internal retries and comp
 
 ### M3. Diagnostic logging can cause otherwise successful reads to fail
 
-[main/battery_ble.cpp:251–269](main/battery_ble.cpp#L251)  
-[main/battery_ble.cpp:486–520](main/battery_ble.cpp#L486)
+`main/battery_ble.cpp:251–269`
+
+`main/battery_ble.cpp:486–520`
 
 Routine monitoring still performs extensive development-oriented logging, including:
 
@@ -266,13 +272,13 @@ Some of this happens inside the NimBLE callback while holding the receive mutex.
 
 More importantly, failure to allocate diagnostic JSON can cause `query()` to return `out_of_memory`, even when a valid response has already been received or decoded.
 
-This also conflicts with the explicit logging intention in [PLAN.md:249](docs/PLAN.md#L249).
+This also conflicts with the explicit logging intention in `docs/PLAN.md:249`.
 
 **Recommendation:** Make raw BLE diagnostics opt-in, move expensive formatting outside callbacks, and allow successful telemetry processing to survive diagnostic failures.
 
 ### M4. The monitor service mutex protects too much work
 
-[main/monitor_service.cpp](main/monitor_service.cpp)
+`main/monitor_service.cpp`
 
 The same mutex protects registry changes, analytics access, JSON construction, NVS writes and some serial formatting.
 
@@ -289,8 +295,9 @@ The current workload probably makes this acceptable, but the coupling will becom
 
 ### M5. Serial BLE diagnostics lack operation correlation
 
-[tools/device.py:180–214](tools/device.py#L180)  
-[main/battery_ble.cpp:571–587](main/battery_ble.cpp#L571)
+`tools/device.py:180–214`
+
+`main/battery_ble.cpp:571–587`
 
 The serial capture helper associates incoming BLE events with its current command primarily through operation type.
 
@@ -304,9 +311,11 @@ Consequently, overlapping background monitoring can contaminate diagnostic captu
 
 ### M6. Browser freshness handling is inconsistent during failures
 
-[main/web/app.js:182–220](main/web/app.js#L182)  
-[main/web/app.js:263–310](main/web/app.js#L263)  
-[main/web/app.js:449–459](main/web/app.js#L449)
+`main/web/app.js:182–220`
+
+`main/web/app.js:263–310`
+
+`main/web/app.js:449–459`
 
 The browser recalculates reading age and card estimates every second. Other freshness-dependent visual state is applied during larger rendering operations.
 
@@ -324,7 +333,7 @@ This is where I would invest most of the longer-term development effort.
 
 ## 5.1. Split the BLE implementation
 
-[main/battery_ble.cpp](main/battery_ble.cpp) — 657 lines.
+`main/battery_ble.cpp` — 657 lines.
 
 This is the most complicated file in the repository.
 
@@ -359,7 +368,7 @@ Keep the single-worker architecture. Introducing multiple simultaneous battery c
 
 ## 5.2. Separate the monitor service responsibilities
 
-[main/monitor_service.cpp](main/monitor_service.cpp) — 428 lines.
+`main/monitor_service.cpp` — 428 lines.
 
 This file has become the application's central integration point. It currently contains business operations, persistence, synchronization, HTTP request interpretation, JSON serialization and console commands.
 
@@ -390,7 +399,7 @@ This would benefit future display support, additional boards and any eventual in
 
 ## 5.3. Replace string-based internal error handling
 
-Examples appear throughout [monitor_core.cpp](main/monitor_core.cpp), [monitor_service.cpp](main/monitor_service.cpp) and [web_server.cpp](main/web_server.cpp).
+Examples appear throughout `main/monitor_core.cpp`, `main/monitor_service.cpp` and `main/web_server.cpp`.
 
 Internal decisions currently depend on strings such as:
 
@@ -409,7 +418,7 @@ Keep existing external error strings stable for compatibility.
 
 ## 5.4. Improve encapsulation of the domain model
 
-[main/monitor_core.hpp:53–89](main/monitor_core.hpp#L53)
+`main/monitor_core.hpp:53–89`
 
 `Store` publicly exposes most of its internal state.
 
@@ -462,11 +471,11 @@ Several modules use a very compressed writing style. Multiple assignments, valid
 
 The most affected files are:
 
-- [monitor_core.cpp](main/monitor_core.cpp)
-- [monitor_service.cpp](main/monitor_service.cpp)
-- [ota_service.cpp](main/ota_service.cpp)
-- [network_services.cpp](main/network_services.cpp)
-- [battery_analytics.hpp](main/battery_analytics.hpp)
+- `main/monitor_core.cpp`
+- `main/monitor_service.cpp`
+- `main/ota_service.cpp`
+- `main/network_services.cpp`
+- `main/battery_analytics.hpp`
 
 The code is relatively small, but the density increases the effort required to review subtle state transitions.
 
@@ -521,7 +530,7 @@ I would make this the first target for additional native tests.
 
 ### The simulator duplicates business logic
 
-[tools/dev_server.mjs](tools/dev_server.mjs) and [tools/analytics.mjs](tools/analytics.mjs) reproduce substantial parts of the firmware's behavior.
+`tools/dev_server.mjs` and `tools/analytics.mjs` reproduce substantial parts of the firmware's behavior.
 
 This is understandable and currently useful. It creates a long-term risk of the simulator drifting from the device.
 
@@ -664,5 +673,3 @@ The two most important areas are BLE lifecycle recovery and OTA startup validati
 ---
 
 **Audit scope:** I reviewed the source and documentation, checked relevant SDK behavior, and ran all 65 Python host tests successfully. I did not rebuild the firmware, rerun native or browser suites, contact the physical device or perform hardware stress testing. Hardware conclusions rely on the existing recorded evidence.
-
-**No code, documentation or configuration was changed. The Git working tree remains clean.**

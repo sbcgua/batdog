@@ -1,41 +1,82 @@
 # Roadmap
 
-Continue on the TTGO T8. Batdog already supports local battery monitoring, automatic checks, analytics, and authenticated updates on this board. See the [changelog](CHANGELOG.md) for implementation and verification milestones.
+The next feature is lightweight dashboard diagnostics on the TTGO T8. Use the
+everyday measurements as a baseline for the M5Stamp C3 evaluation. See the
+[changelog](CHANGELOG.md) for releases and [verification](docs/VERIFICATION.md)
+for the evidence behind these priorities.
 
-## Phase 0 · Documentation (complete)
+## Next priorities
 
-The [README](README.md) covers everyday use and the demo. The [setup guide](docs/SETUP.md) and [development guide](docs/DEVELOPMENT.md) cover installation and diagnostics. The [original plan](docs/PLAN.md) and [verification log](docs/NOTES.md) preserve design decisions and hardware evidence.
+### Dashboard diagnostics
 
-## Phase 1 · Reliability
+The tentative target is **0.6.7**. Add a collapsed **Diagnostics** section under
+**Settings** so users can check device health without an external recorder.
 
-The five reliability changes are implemented in [0.6.3](CHANGELOG.md#063--reliability). The user confirmed a successful OTA boot on the T8. The remaining hardware checks cover recovery.
+- Show firmware, uptime, reset reason, free heap, minimum free heap since boot,
+  largest free block, BLE health, last cleanup fault and failed state builds.
+  Explain that the heap minimum combines regional low points.
+- Reuse [existing measurements](docs/DEVELOPMENT.md#read-only-hardware-run)
+  through normal dashboard polling or an on-demand HTTP request. Preserve the
+  [response budgets](docs/ARCHITECTURE.md#resource-limits-and-board-assumptions).
+- Keep stack headroom and maximum state build time optional. Skip maximum free
+  heap, history charts, new tasks, continuous logging, flash writes and automatic
+  restarts. Evaluate an allocation failure counter separately after reviewing
+  callback safety and overhead.
 
-- With USB recovery available, verify failed-startup rollback and interrupted-update recovery. Check that an unavailable battery or access point does not trigger rollback.
-- On the T8, verify that a cancelled scan can be followed by another scan and read. Compare an explicit USB capture with routine monitoring, and check the dashboard during a retry and after a final failure.
-- Verify that repairing an interval or capacity warning survives restart and leaves other batteries and settings intact.
+### Phase 4 · M5Stamp C3
 
-## Phase 2 · Resource and stability validation
+Follow the [porting checklist](docs/PORTING.md). Establish USB recovery, isolate
+target-specific builds and verify image rejection, persistence and rollback.
+Compare ordinary and concurrent workloads against the T8 before claiming support.
 
-The [local 0.6.4 checks](docs/NOTES.md#2026-12-15---http-resource-validation) cover a full registry and histories, allocation failures, simulated mixed availability and browser recovery. The [15-minute T8 run](docs/NOTES.md#2026-12-15---dashboard-reloads-and-battery-recovery) covered four packs, 24 operations and four candidates. Two periods of failed reads showed retained samples and recovery.
+## Outstanding hardware validation
 
-The [72-hour T8 run on 0.6.5](docs/NOTES.md#2026-12-21---four-pack-monitoring-on-065) completed with four packs. All 72 observed periods of failed checks ended in recovery. The [earlier cleanup fault](docs/NOTES.md#2026-12-18---automatic-monitoring-on-064) did not recur. If it returns, capture the cleanup stage and check for recovery on the next scheduled read before restarting.
+### Reliability and recovery
 
-- Compare ordinary monitoring with paired HTTP and HTTPS polling under similar BLE load. The reported minimum reached 2,136 bytes on 0.6.4, 8,956 on 0.6.5 and [2,004 on 0.6.6](docs/NOTES.md#heap-pressure-during-paired-polling). Use the [USB comparison](docs/NOTES.md#2026-12-15---usb-heap-comparison-on-064) as a baseline. Check heap, largest free block, stack headroom, response times, failed state builds and resets with up to ten batteries and 32 candidates where available.
-- Isolate the connection failures during repeated dashboard reloads. Compare timed reloads with quiet periods during [paired polling](docs/DEVELOPMENT.md#read-only-hardware-run). Correlate server accept and TLS errors over [USB serial](docs/DEVELOPMENT.md#usb-serial) with the recorder before changing socket limits.
-- Complete hardware checks for positive charging and current magnitude. Keep unverified capacity, health, temperature, and flag meanings explicit while gathering comparisons.
+- Complete any unobserved [T8 acceptance checks](docs/DEVELOPMENT.md#t8-acceptance-after-an-update),
+  including saved settings, dashboard recovery with details open and repeated
+  USB reads. Compare explicit USB capture with routine monitoring.
+- Verify a fresh scan and read after scan cancellation. If a cleanup fault
+  recurs, record the stage and check for recovery on the next request before
+  restarting. [Cleanup recovery](docs/VERIFICATION.md#ble-cleanup-and-retries)
+  has only been exercised in simulation.
+- Reserve failed-startup rollback, interrupted updates and corrupt-setting tests
+  for an approved session with USB recovery. Check that unreachable batteries
+  or Wi-Fi do not trigger rollback. Verify interval and capacity repairs survive
+  restart without changing other settings or registrations.
 
-## Phase 3 · Maintainability
+### Resource and stability
 
-The [Phase 3 plan](AUDIT-v2.md) breaks this work into independently verifiable increments. The [development checks](docs/DEVELOPMENT.md#local-development-checks) and [CI jobs](docs/DEVELOPMENT.md#continuous-integration) cover formatting, static analysis and regression tests. The [firmware architecture](docs/ARCHITECTURE.md), [dashboard API](docs/API.md) and [Redodo protocol](docs/PROTOCOL.md) describe the behavior to preserve during refactoring.
+**Defer deeper heap investigation for four packs.** The [2,004-byte reported minimum](docs/VERIFICATION.md#heap-and-stack-headroom) occurred during paired
+polling. Daily medians remained stable and no state build failed. Revisit if
+ordinary use shows repeated lows, allocation failures or instability, or before
+substantially increasing load.
 
-Phase 3 implementation passed [local integration checks on 0.6.6](docs/NOTES.md#2026-12-23---phase-37-integration-on-066). The [short T8 run](docs/NOTES.md#2026-12-23---short-t8-run-on-066) confirmed the deployed image and four successful last checks throughout.
+- Compare normal use with [paired polling](docs/DEVELOPMENT.md#read-only-hardware-run)
+  under similar BLE activity. Track heap, largest block, stack headroom,
+  response times, state failures and resets. Check up to ten batteries and
+  32 candidates on hardware when available.
+- If connection failures become disruptive, compare timed dashboard reloads
+  with quiet periods. Correlate [USB logs](docs/DEVELOPMENT.md#usb-serial)
+  with HTTP and TLS failures before changing socket limits.
 
-- Verify hosted CI for the integrated revision. Record any outstanding [manual acceptance checks](docs/DEVELOPMENT.md#t8-acceptance-after-an-update), including saved settings, dashboard recovery with details open and repeated USB reads.
-- [Extended monitoring on 0.6.6](docs/NOTES.md#2026-12-27---four-pack-monitoring-on-066) completed with no observed restarts, cleanup faults or lost readings. Follow up on transient heap pressure under Phase 2.
+### Battery protocol
 
-## Phase 4 · Future ports
+Verify positive charging current and current magnitude against a known load
+or reference. Check capacity, health, temperature slots, cycle count and flags
+before relying on their [provisional meanings](docs/PROTOCOL.md#measurement-confidence).
 
-- Follow the [porting checklist](docs/PORTING.md) for build boundaries, USB recovery, image compatibility, persisted formats and rollback.
-- Revisit additional boards when needed. Candidates include M5Stamp C3, an as-yet-unspecified LILYGO T-Display, and the optional Stamp Pico. Validate each chosen target independently.
+## Engineering follow-up
 
-MQTT and Home Assistant remain deferred.
+Confirm [all three hosted CI jobs](docs/DEVELOPMENT.md#continuous-integration)
+for the integrated firmware revision. The recorded hosted result covers an
+earlier baseline.
+
+## Deferred features
+
+- Revisit Home Assistant or MQTT when there is a concrete consumer. A client
+  can poll [cached state](docs/API.md#read-monitor-state) by stable battery ID.
+  A future publisher should distinguish gateway availability from battery
+  freshness and keep broker outages from blocking monitoring.
+- Revisit LILYGO T-Display once a specific model and use case are selected.
+  Stamp Pico remains optional. Validate each board independently.

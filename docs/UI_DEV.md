@@ -11,7 +11,7 @@ node tools/dev_server.mjs
 ```
 
 1. Open [the local preview](http://127.0.0.1:8080/). The saved list starts empty.
-2. Choose **+ Add** to scan, then **Add** beside a battery. Choose a name and save. The card appears after a simulated read.
+2. Choose **+ Add** to scan, then **Add** beside a battery. Choose a name and select **Save**. The card appears after a simulated read.
 3. Open a card to check power and other details, refresh, rename or remove it. Under **Settings**, change the five-minute interval or turn automatic checks off.
 4. Edit files in `main/web/` and reload the browser to see changes. All tabs share one simulated device.
 5. Try **Settings → Restart device**. Confirming clears readings, history, jobs and scan results while keeping registrations and settings. Stopping Node with **Ctrl+C** clears everything.
@@ -23,7 +23,7 @@ node tools/dev_server.mjs
 | Demo Load | 80% | −4 A | Discharging |
 | Demo Charge | 30% | +5 A | Charging |
 
-The readings stay constant so you can compare layouts. A successful refresh renews the timestamp. These values are synthetic. See [measurement limits](ANALYTICS.md#capacity-and-measurement-limits) for what has been verified on real packs.
+The readings stay constant so you can compare layouts. A successful refresh renews the timestamp. These values are synthetic. See [measurement confidence](PROTOCOL.md#measurement-confidence) for what has been verified on real packs.
 
 ## Try other scenarios
 
