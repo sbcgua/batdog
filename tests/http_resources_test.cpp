@@ -259,6 +259,40 @@ const cJSON *field(const cJSON *parent, const char *name) {
     assert(value);
     return value;
 }
+void check_diagnostics() {
+    constexpr auto path = "/api/diagnostics";
+    const auto saved_writes = writes;
+    const auto failures = resource_metrics::state_failures.load();
+    const auto before = get("/api/state").response;
+    assert(before.find("heap_min") == std::string::npos);
+    assert(get(path, 1).status == "503 Service Unavailable");
+    assert(resource_metrics::state_failures == failures);
+    const auto response = get(path);
+    assert(response.status == "200 OK" && costs.calls == 1 && costs.peak == 1024 && !response.chunks);
+    auto *root = cJSON_ParseWithOpts(response.response.c_str(), nullptr, true);
+    assert(cJSON_GetArraySize(root) == 10);
+    assert(!std::strcmp(field(root, "firmware")->valuestring, esp_app_get_description()->version));
+    assert(field(root, "uptime_ms")->valuedouble == now);
+    assert(!std::strcmp(field(root, "reset_cause")->valuestring, "software"));
+    assert(field(root, "heap_free")->valueint == 60000);
+    assert(field(root, "heap_min")->valueint == 2004);
+    assert(field(root, "largest_free_block")->valueint == 32768);
+    assert(field(root, "state_failures")->valuedouble == failures);
+    assert(cJSON_IsTrue(field(root, "ble_synced")) && cJSON_IsFalse(field(root, "ble_busy")));
+    assert(cJSON_IsFalse(field(root, "ble_faulted")));
+    cJSON_Delete(root);
+    cleanup_error = "disconnect_timeout";
+    busy = true;
+    measure(path);
+    assert(costs.calls == 1);
+    root = cJSON_Parse(get(path).response.c_str());
+    assert(cJSON_IsTrue(field(root, "ble_busy")) && cJSON_IsFalse(field(root, "ble_faulted")));
+    assert(!std::strcmp(field(root, "ble_cleanup_error")->valuestring, cleanup_error));
+    cJSON_Delete(root);
+    cleanup_error = nullptr;
+    busy = false;
+    assert(get("/api/state").response == before && writes == saved_writes);
+}
 void check_full() {
     auto response = get("/api/state");
     auto *root = cJSON_ParseWithOpts(response.response.c_str(), nullptr, true);
@@ -512,6 +546,7 @@ int main(int argc, char **argv) {
     const auto state_blocks = costs.calls;
     check_failures("/api/state");
     assert(resource_metrics::state_failures == state_blocks);
+    check_diagnostics();
     measure("/api/batteries/020000000001-0");
     check_failures("/api/batteries/020000000001-0");
     assert(resource_metrics::state_failures == state_blocks);

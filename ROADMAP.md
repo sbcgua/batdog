@@ -1,27 +1,19 @@
 # Roadmap
 
-The next feature is lightweight dashboard diagnostics on the TTGO T8. Use the
-everyday measurements as a baseline for the M5Stamp C3 evaluation. See the
-[changelog](CHANGELOG.md) for releases and [verification](docs/VERIFICATION.md)
+Check [dashboard diagnostics](docs/SETUP.md#check-device-health) on the TTGO T8
+before using its everyday measurements as a baseline for the M5Stamp C3.
+See the [changelog](CHANGELOG.md) for releases and [verification](docs/VERIFICATION.md)
 for the evidence behind these priorities.
 
 ## Next priorities
 
-### Dashboard diagnostics
+### T8 diagnostics acceptance
 
-The tentative target is **0.6.7**. Add a collapsed **Diagnostics** section under
-**Settings** so users can check device health without an external recorder.
-
-- Show firmware, uptime, reset reason, free heap, minimum free heap since boot,
-  largest free block, BLE health, last cleanup fault and failed state builds.
-  Explain that the heap minimum combines regional low points.
-- Reuse [existing measurements](docs/DEVELOPMENT.md#read-only-hardware-run)
-  through normal dashboard polling or an on-demand HTTP request. Preserve the
-  [response budgets](docs/ARCHITECTURE.md#resource-limits-and-board-assumptions).
-- Keep stack headroom and maximum state build time optional. Skip maximum free
-  heap, history charts, new tasks, continuous logging, flash writes and automatic
-  restarts. Evaluate an allocation failure counter separately after reviewing
-  callback safety and overhead.
+After an approved update, compare the snapshot with USB or authenticated status
+on the same boot. Record ordinary monitoring with four packs before starting
+an external recorder. Check uptime, minimum heap, largest block, Bluetooth
+health and failed state builds after normal use. Keep optional stack and
+build-time measurements in the [existing tools](docs/DEVELOPMENT.md#read-only-hardware-run).
 
 ### Phase 4 · M5Stamp C3
 
@@ -50,7 +42,8 @@ Compare ordinary and concurrent workloads against the T8 before claiming support
 **Defer deeper heap investigation for four packs.** The [2,004-byte reported minimum](docs/VERIFICATION.md#heap-and-stack-headroom) occurred during paired
 polling. Daily medians remained stable and no state build failed. Revisit if
 ordinary use shows repeated lows, allocation failures or instability, or before
-substantially increasing load.
+substantially increasing load. If allocation failure tracking becomes useful,
+review callback safety and overhead first.
 
 - Compare normal use with [paired polling](docs/DEVELOPMENT.md#read-only-hardware-run)
   under similar BLE activity. Track heap, largest block, stack headroom,

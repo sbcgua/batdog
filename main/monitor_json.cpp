@@ -2,6 +2,7 @@
 #include "json_response.hpp"
 #include "battery_ble.hpp"
 #include "network_services.hpp"
+#include "resource_metrics.hpp"
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,7 @@
 #include "monitor_test_sdk.hpp"
 #else
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #endif
@@ -167,7 +169,31 @@ void battery_json(JsonResponse &json, monitor::Store &store, size_t index, View 
     json.number("balancing_raw", sample.balancing_raw);
     json.number("heater_raw", sample.heater_raw);
 }
+
+void ble_status(JsonResponse &json) {
+    json.boolean("ble_busy", battery_ble::is_busy());
+    json.boolean("ble_faulted", battery_ble::is_faulted());
+    if (const char *reason = battery_ble::last_cleanup_failure())
+        json.string("ble_cleanup_error", reason);
+}
 } // namespace
+
+void diagnostics(JsonResponse &json) {
+    // Sample all three heap values before allocating the response block.
+    multi_heap_info_t heap{};
+    heap_caps_get_info(&heap, MALLOC_CAP_8BIT);
+    json.object();
+    json.string("firmware", esp_app_get_description()->version);
+    json.number("uptime_ms", now_ms());
+    json.string("reset_cause", resource_metrics::reset_name());
+    json.number("heap_free", heap.total_free_bytes);
+    json.number("heap_min", heap.minimum_free_bytes);
+    json.number("largest_free_block", heap.largest_free_block);
+    json.number("state_failures", resource_metrics::state_failures.load());
+    json.boolean("ble_synced", battery_ble::is_synced());
+    ble_status(json);
+    json.end_object();
+}
 
 void snapshot(JsonResponse &json, monitor::Store &store, bool serial, const char *storage_error,
               bool interval_error) {
@@ -177,10 +203,7 @@ void snapshot(JsonResponse &json, monitor::Store &store, bool serial, const char
     json.number("heap_free", esp_get_free_heap_size());
     json.boolean("available", !storage_error);
     json.string("error", storage_error ? storage_error : "");
-    json.boolean("ble_busy", battery_ble::is_busy());
-    json.boolean("ble_faulted", battery_ble::is_faulted());
-    if (const char *reason = battery_ble::last_cleanup_failure())
-        json.string("ble_cleanup_error", reason);
+    ble_status(json);
     json.number("capacity", monitor::kMaxBatteries);
     json.number("freshness_ms", store.freshness_ms());
     json.number("stale_after_ms", store.stale_ms());

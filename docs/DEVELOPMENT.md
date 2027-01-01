@@ -139,7 +139,7 @@ Build logs, screenshots, captures, and the private inventory are ignored by Git.
 
 Reserve 30–45 minutes for a first pass. Record the current slot, version, digest, registrations, interval and capacity overrides before an approved update. Keep USB recovery available. Stop any existing recorder before using the OTA helper.
 
-1. Check [OTA confirmation](OTA.md#upload-an-update) against the intended build. Verify the opposite slot, expected image digest, confirmed boot and HTTPS availability. Check saved settings after restart. Readings and history start empty.
+1. Check [OTA confirmation](OTA.md#upload-an-update) against the intended build. Verify the opposite slot, expected image digest, confirmed boot and HTTPS availability. Check saved settings after restart. Readings and history start empty. Open **Settings → Diagnostics** and compare the version and uptime with OTA status. Update the snapshot after a scheduled check.
 2. Check the dashboard on a phone. Let automatic checks run, open details, refresh one battery and then all batteries. Compare cards, details, chart, signed power and activity. Check the next scheduled cycle.
 3. Use **+ Add** and **Scan again**. Verify known packs appear as saved. If a spare pack is available and a new registration is wanted, verify the read completes before the battery is saved. Keep existing registrations intact.
 4. With a previously read pack temporarily unavailable, watch for a retry. A final failure should retain the sample, show its age and hide estimates. Restore reachability and check recovery with details open. Record any unobserved steps as untested.
@@ -149,6 +149,8 @@ Reserve 30–45 minutes for a first pass. Record the current slot, version, dige
 Keep deliberate rollback, interrupted writes, power cuts, corrupt settings and forced BLE faults for a separate recovery session with explicit approval and USB access.
 
 ## Resource and stability checks
+
+For a quick check without USB or an OTA enrollment, use [Settings → Diagnostics](SETUP.md#check-device-health). Compare snapshots taken after similar workloads. The panel does not record a time series.
 
 The build runs the [HTTP resource test](../tests/http_resources_test.cpp) against the firmware handlers, monitor and pinned cJSON. Look for `HTTP host` and `HTTP virtual` in the build log. The full fixture fills 10 registrations, 24 operations and 32 candidates. Its regression limits are 24 KiB of live response allocations and 1 KiB per allocation. See the [host fixture results](VERIFICATION.md#integration-baseline) for the scope and limitations.
 

@@ -10,6 +10,9 @@
 #endif
 
 namespace resource_metrics {
+// Same reset label as the boot banner.
+const char *reset_name();
+
 // One writer per counter. Status can read these from the other server or USB.
 struct Metric {
     std::atomic<int> value{-1};

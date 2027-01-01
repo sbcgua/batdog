@@ -14,7 +14,8 @@ node tools/dev_server.mjs
 2. Choose **+ Add** to scan, then **Add** beside a battery. Choose a name and select **Save**. The card appears after a simulated read.
 3. Open a card to check power and other details, refresh, rename or remove it. Under **Settings**, change the five-minute interval or turn automatic checks off.
 4. Edit files in `main/web/` and reload the browser to see changes. All tabs share one simulated device.
-5. Try **Settings → Restart device**. Confirming clears readings, history, jobs and scan results while keeping registrations and settings. Stopping Node with **Ctrl+C** clears everything.
+5. Open **Settings → Diagnostics**. The simulator supplies synthetic heap values and a simulated reset cause. **Update snapshot** reads the simulator again without starting a battery check.
+6. Try **Settings → Restart device**. Confirming clears readings, history, jobs and scan results while keeping registrations and settings. Stopping Node with **Ctrl+C** clears everything.
 
 | Battery | Charge | Current | Activity |
 | --- | ---: | ---: | --- |

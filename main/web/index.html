@@ -19,6 +19,12 @@
   <form id="monitoring-form"><label for="interval">Automatic checks</label><select id="interval" disabled></select><button id="save-interval" type="submit" disabled>Save</button></form>
   <p class="muted">Checks run on the monitor even with this page closed. Off stops scheduled checks; an active read finishes. Refresh is always available.</p>
   <p id="monitoring-message" role="status"></p>
+  <details id="diagnostics">
+    <summary>Diagnostics</summary>
+    <div class="actions"><button type="button" class="quiet" id="update-diagnostics">Update snapshot</button><span id="diagnostics-status" class="muted" role="status"></span></div>
+    <dl id="diagnostics-values"></dl>
+    <p class="muted">The heap minimum adds each memory region’s lowest free space since boot. The regions may have reached their lows at different times.</p>
+  </details>
   <div class="actions"><button id="restart" type="button" class="quiet danger" disabled>Restart device</button><span id="restart-message" class="muted" role="status"></span></div>
 </details>
 <details id="activity"><summary>Recent activity <span id="activity-status" role="status"></span></summary><ol id="jobs"></ol></details>

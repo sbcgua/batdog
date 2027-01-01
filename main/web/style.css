@@ -62,6 +62,9 @@ header button { font-size: .875rem; white-space: nowrap; }
 #monitoring { margin-block: 2px; }
 #monitoring summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
 #monitoring-summary { color: var(--muted); font-size: .85em; }
+#diagnostics { margin-bottom: 12px; border-block: 1px solid var(--line); }
+#diagnostics-values { max-width: 32rem; grid-template-columns: 1fr 1fr; font-variant-numeric: tabular-nums; }
+#diagnostics-values dd { text-align: right; }
 #monitoring-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 10px; }
 #interval { font: inherit; min-height: 44px; max-width: 100%; padding: 4px 8px; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 

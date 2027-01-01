@@ -67,6 +67,17 @@ try {
   await start();
   assert.equal((await state()).batteries.length, 0);
   assert.equal((await state()).scan_generation, 0);
+  const diagnostics = await request('/api/diagnostics');
+  assert.equal(diagnostics.firmware, 'dev-simulator');
+  assert.equal(diagnostics.reset_cause, 'simulated');
+  assert.equal(diagnostics.ble_synced, true);
+  assert.equal(diagnostics.ble_faulted, false);
+  assert.equal(diagnostics.state_failures, 0);
+  assert(diagnostics.heap_min > 0 && diagnostics.heap_min <= diagnostics.heap_free);
+  assert(diagnostics.largest_free_block > 0 && diagnostics.largest_free_block <= diagnostics.heap_free);
+  assert.equal((await state()).operations.length, 0);
+  await request('/api/diagnostics', {}, 404);
+  await request('/api/diagnostics/', undefined, 404);
   for (const [url, file] of [
     ['/', 'index.html'],
     ['/app.js', 'app.js'],

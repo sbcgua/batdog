@@ -1,9 +1,13 @@
 // Exercise the actual firmware handlers with SDK I/O seams and real cJSON.
 // These assertions verify request consumption/lifecycle, not physical TCP timing.
 #include "http_fixture.hpp"
+#include "monitor_json.hpp"
 #include "json_response.hpp"
 #include <cstdlib>
 int actions = 0;
+void monitor_json::diagnostics(JsonResponse &) {
+    std::abort(); // Covered with the real serializer by the HTTP resource suite.
+}
 int64_t esp_timer_get_time() {
     return clock_us;
 }

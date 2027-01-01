@@ -112,6 +112,12 @@ The [state build timer](../main/web_server.cpp) includes waiting for the
 mutex and constructing the response. It ends before the first socket send,
 so it cannot isolate lock contention.
 
+The HTTP server asks the serializer for [diagnostics](API.md#device-diagnostics)
+directly. The request reads the heap, BLE flags and existing state failure
+counter without accessing the store or taking its mutex. The flags can change
+between reads. The snapshot fits in one response block and has no background
+sampling task.
+
 The worker owns one [discovery table](../main/battery_discovery.hpp). During
 a scan, the current GAP callback [merges reports](../main/battery_discovery.cpp)
 under the callback mutex. The table copies UUIDs out of NimBLE's temporary

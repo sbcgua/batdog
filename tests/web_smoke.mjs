@@ -16,6 +16,7 @@ const edge = process.env.BATDOG_EDGE_PATH || 'C:/Program Files (x86)/Microsoft/E
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let nativeReading,
   fixture,
+  diagnosticsRequests = 0,
   sequence = 1;
 const requests = [],
   browserErrors = [],
@@ -135,6 +136,22 @@ const server = http.createServer(async (req, res) => {
   if (nativeReading && req.method === 'GET') {
     if (url.pathname === '/api/state') return send(nativeReading.state);
     if (url.pathname === '/api/batteries/' + nativeReading.detail.id) return send(nativeReading.detail);
+  }
+  if (req.method === 'GET' && url.pathname === '/api/diagnostics') {
+    diagnosticsRequests++;
+    return send({
+      firmware: fixture.firmware,
+      uptime_ms: fixture.uptime_ms,
+      reset_cause: 'power_on',
+      heap_free: 60000,
+      heap_min: 2004,
+      largest_free_block: 32768,
+      state_failures: 0,
+      ble_synced: true,
+      ble_busy: fixture.ble_busy,
+      ble_faulted: fixture.ble_faulted,
+      ble_cleanup_error: 'disconnect_timeout',
+    });
   }
   if (req.method === 'GET' && url.pathname === '/api/state')
     return send({
@@ -625,6 +642,55 @@ try {
   console.log(JSON.stringify(await cdp('Browser.getVersion')));
   await cdp('Page.enable');
   await cdp('Runtime.enable');
+  await cdp('Emulation.setDeviceMetricsOverride', {
+    width: 320,
+    height: 760,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  fixture.uptime_ms = 267420000;
+  await reload(0);
+  await evaluate("document.getElementById('monitoring').open = true; load()");
+  assert.equal(diagnosticsRequests, 0);
+  await evaluate("document.querySelector('#diagnostics summary').click()");
+  const diagnosticText = "document.getElementById('diagnostics-values').textContent";
+  await waitFor(`${diagnosticText}.includes('Ready')`);
+  assert.deepEqual(
+    await evaluate(
+      "Array.from(document.querySelectorAll('#diagnostics-values dd'), el => el.textContent.replace(/[^a-zA-Z0-9 ]/g, ''))"
+    ),
+    [
+      'fixture',
+      '3d 2h 17m 0s',
+      'power on',
+      '60000 B',
+      '2004 B',
+      '32768 B',
+      'Ready',
+      'disconnect timeout',
+      '0',
+    ]
+  );
+  assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+  await evaluate("document.getElementById('diagnostics').scrollIntoView()");
+  const diagnosticsImage = await cdp('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(output, 'diagnostics-320.png'), Buffer.from(diagnosticsImage.data, 'base64'));
+  await evaluate('load()');
+  assert.equal(diagnosticsRequests, 1, 'Normal polls never request another snapshot');
+  fixture.ble_faulted = true;
+  await evaluate("document.getElementById('update-diagnostics').click()");
+  await waitFor(`${diagnosticText}.includes('Cleanup pending')`);
+  assert.equal(diagnosticsRequests, 2);
+  await evaluate(`const realFetch = window.fetch;
+    window.fetch = (url, options) => url === '/api/diagnostics' ? Promise.reject(new Error()) : realFetch(url, options);
+    document.getElementById('update-diagnostics').click()`);
+  await waitFor("document.getElementById('diagnostics-status').textContent.includes('Try again')");
+  assert.equal(await evaluate(diagnosticText), '');
+  assert(await evaluate("document.getElementById('monitor-status').classList.contains('online')"));
+  await evaluate('window.fetch = realFetch');
+  setFleet(0);
+  await evaluate('load()');
+  assert(await evaluate("!document.getElementById('diagnostics').open"), 'Restart drops the snapshot');
   await cdp('Emulation.setDeviceMetricsOverride', {
     width: 1280,
     height: 900,
@@ -1216,6 +1282,7 @@ try {
     ],
     requests: requests.map((request) => request.path),
     screenshots: [
+      'diagnostics-320.png',
       'compact-4-1280.png',
       'compact-4-390.png',
       'compact-4-320.png',

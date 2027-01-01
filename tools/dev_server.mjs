@@ -133,14 +133,17 @@ export function createDeviceServer({
     }
     return result;
   };
-  const state = () => ({
+  const deviceStatus = () => ({
     firmware: 'dev-simulator',
     uptime_ms: now(),
     heap_free: 92620,
-    available: true,
-    error: '',
     ble_busy: jobs.some((job) => job.state === 'running'),
     ble_faulted: false,
+  });
+  const state = () => ({
+    ...deviceStatus(),
+    available: true,
+    error: '',
     capacity: 10,
     freshness_ms: freshness(),
     stale_after_ms: staleAfter(),
@@ -384,6 +387,15 @@ export function createDeviceServer({
           );
         }
         if (url === '/api/state') return send(state());
+        if (url === '/api/diagnostics')
+          return send({
+            ...deviceStatus(),
+            reset_cause: 'simulated',
+            heap_min: 32128,
+            largest_free_block: 65536,
+            state_failures: 0,
+            ble_synced: true,
+          });
         const entry = url.startsWith('/api/batteries/') && registry.get(url.slice(15));
         if (entry) return send(snapshotBattery(entry, true));
         fail('not_found', 404);

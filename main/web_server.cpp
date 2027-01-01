@@ -1,6 +1,7 @@
 #include "resource_metrics.hpp"
 #include "web_server.hpp"
 #include "monitor_service.hpp"
+#include "monitor_json.hpp"
 #include "json_response.hpp"
 #include "ota_service.hpp"
 #include <cstdio>
@@ -110,6 +111,10 @@ esp_err_t api_get(httpd_req_t *request) {
         const int64_t start = esp_timer_get_time();
         monitor_service::snapshot(json);
         resource_metrics::state_built(json.first() != nullptr, esp_timer_get_time() - start);
+        return send_json(request, json);
+    }
+    if (std::strcmp(request->uri, "/api/diagnostics") == 0) {
+        monitor_json::diagnostics(json);
         return send_json(request, json);
     }
     if (std::strncmp(request->uri, "/api/batteries/", 15) == 0 &&

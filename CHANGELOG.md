@@ -2,6 +2,12 @@
 
 Firmware milestones for the TTGO T8. Device checks and user reports are identified where recorded.
 
+## 0.6.7 · Dashboard diagnostics
+
+- Open [Settings → Diagnostics](docs/SETUP.md#check-device-health) for a timestamped snapshot of firmware, uptime, reset reason, heap, Bluetooth health and failed state builds. The last cleanup fault stays visible after recovery.
+- The [read-only endpoint](docs/API.md#device-diagnostics) runs on demand. Routine dashboard polling, automatic checks and saved settings are unchanged.
+- [Local validation](docs/VERIFICATION.md#dashboard-diagnostics-on-067) passed with unchanged static RAM and full-state response costs. T8 acceptance is pending.
+
 ## 0.6.6 · Dashboard consistency and USB diagnostics
 
 - A delayed dashboard request can no longer override a newer result. Accepted actions survive a failed reload. Cards and open details use their own reading ages and update estimates and colors as data becomes stale.

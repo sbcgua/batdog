@@ -26,13 +26,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-namespace {
-constexpr char kTag[] = "batdog";
-constexpr auto kUart = UART_NUM_0;
-constexpr size_t kMaxToken = 48;
-
-const char *reset_name(esp_reset_reason_t reason) {
-    switch (reason) {
+const char *resource_metrics::reset_name() {
+    switch (esp_reset_reason()) {
         case ESP_RST_POWERON:
             return "power_on";
         case ESP_RST_EXT:
@@ -57,6 +52,11 @@ const char *reset_name(esp_reset_reason_t reason) {
             return "unknown";
     }
 }
+
+namespace {
+constexpr char kTag[] = "batdog";
+constexpr auto kUart = UART_NUM_0;
+constexpr size_t kMaxToken = 48;
 
 void reply(const char *text) {
     std::printf("%s\n", text);
@@ -161,7 +161,7 @@ extern "C" void app_main() {
              static_cast<int>(chip.model), chip.revision, chip.cores, flash_bytes);
     ESP_LOGI(kTag, "Configured flash limit=%" PRIu32 " bytes; UART0=115200 8N1", configured_flash_bytes);
     ESP_LOGI(kTag, "Reset: %s (%d); free_heap=%" PRIu32 "; PSRAM is not required",
-             reset_name(esp_reset_reason()), static_cast<int>(esp_reset_reason()), esp_get_free_heap_size());
+             resource_metrics::reset_name(), static_cast<int>(esp_reset_reason()), esp_get_free_heap_size());
     if (flash_bytes < 4U * 1024U * 1024U) {
         ESP_LOGE(kTag, "This partition layout requires at least 4 MiB flash");
         reply("error flash_too_small");

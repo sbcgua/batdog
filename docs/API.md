@@ -4,12 +4,13 @@ Batdog serves JSON on the dashboard origin, normally `http://batdog.local` on po
 
 ## Requests
 
-Use the exact paths below without query parameters or trailing slashes. Both GETs read cached data and return HTTP 200 on success. Polling them never starts a Bluetooth read. Responses use `Cache-Control: no-store` and may use chunked transfer. Discard incomplete responses.
+Use the exact paths below without query parameters or trailing slashes. GETs return HTTP 200 on success. State and battery details use cached readings. No GET starts a Bluetooth read. Responses use `Cache-Control: no-store` and may use chunked transfer. Discard incomplete responses.
 
 | GET path | Result |
 | --- | --- |
 | `/api/state` | Monitor status, battery summaries, recent operations and scan results |
 | `/api/batteries/<id>` | One battery with detailed readings and analytics |
+| `/api/diagnostics` | [On-demand device snapshot](#device-diagnostics) |
 
 Send both headers on every POST, including requests with no parameters. The marker prevents ordinary cross-origin form submissions. It provides no authentication.
 
@@ -86,7 +87,7 @@ Two top-level thresholds serve different purposes. `only_stale` can request a re
 
 Pending jobs are shared before applying this filter. With checks off, the dashboard can issue one filtered refresh on page load. Only JSON boolean `true` enables filtering.
 
-Both GETs expose these battery fields.
+Both state and detail responses expose these battery fields.
 
 | Fields | Meaning |
 | --- | --- |
@@ -109,6 +110,18 @@ The `analytics` object groups four more sets of fields.
 - `discharge_session`, `discharge_hours`, `discharge_paused`, `discharge_interrupted` and `missed_checks` (capped at three).
 - `nominal_capacity_ah`, `capacity_source` and `estimate_observations`.
 - `history.slot_ms` is 600,000. `history.end_age_ms` gives the age of the newest slot's start. Decode `history.soc_hex` as 144 ten-minute slots oldest first, two hex digits per percentage and `ff` for a gap. See [analytics and measurement limits](ANALYTICS.md).
+
+## Device diagnostics
+
+`GET /api/diagnostics` reads system counters independently of the registry. The dashboard requests it when **Diagnostics** opens and on **Update snapshot**. It sends no extra periodic requests.
+
+| Fields | Meaning |
+| --- | --- |
+| `firmware`, `uptime_ms`, `reset_cause` | Running version, milliseconds since boot and the boot banner’s reset label, such as `power_on`, `software`, `brownout` or `unknown`. OTA status uses a separate numeric `reset_reason`. |
+| `heap_free`, `heap_min`, `largest_free_block` | Free bytes, sum of per-region minima since boot and largest contiguous block in the byte-addressable heap, sampled before allocating the reply. |
+| `ble_synced`, `ble_busy`, `ble_faulted` | Host synchronization, worker or maintenance reservation, and unresolved cleanup. |
+| Optional `ble_cleanup_error` | Most recent failed cleanup stage since boot. Check `ble_faulted` to see whether it is still blocking work. |
+| `state_failures` | Failed builds of `/api/state` across clients since boot. Excludes failed sends, failed reads and diagnostics requests. |
 
 ## Failures and recovery
 

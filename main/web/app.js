@@ -131,6 +131,48 @@ function renderMonitoring() {
   $('save-interval').disabled =
     $('interval').disabled || (!intervalDirty && !state.monitoring?.interval_error);
 }
+let diagnosticsSequence = 0;
+async function loadDiagnostics() {
+  const sequence = ++diagnosticsSequence;
+  const values = $('diagnostics-values');
+  values.replaceChildren();
+  if (!$('diagnostics').open) return;
+  $('update-diagnostics').disabled = true;
+  setStatus('diagnostics-status', 'Reading device…');
+  try {
+    const d = await api('/api/diagnostics');
+    if (sequence !== diagnosticsSequence) return;
+    const add = (label, value) => values.append(node('dt', label), node('dd', value));
+    const seconds = Math.floor(d.uptime_ms / 1000);
+    const bytes = (n) => n.toLocaleString() + ' B';
+    let ble = d.ble_busy ? 'Busy' : 'Ready';
+    if (!d.ble_synced) ble = 'Not synchronized';
+    if (d.ble_faulted) ble = 'Cleanup pending';
+    add('Firmware', d.firmware);
+    add(
+      'Uptime',
+      `${Math.floor(seconds / 86400)}d ${Math.floor(seconds / 3600) % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`
+    );
+    add('Reset reason', friendly(d.reset_cause));
+    add('Free heap', bytes(d.heap_free));
+    add('Minimum since boot', bytes(d.heap_min));
+    add('Largest free block', bytes(d.largest_free_block));
+    add('Bluetooth', ble);
+    add('Last cleanup fault', friendly(d.ble_cleanup_error) || 'None');
+    add('Failed state builds', d.state_failures);
+    setStatus('diagnostics-status', 'Snapshot · ' + new Date().toLocaleString());
+  } catch (_) {
+    if (sequence === diagnosticsSequence)
+      setStatus('diagnostics-status', 'Could not read diagnostics. Try again.');
+  } finally {
+    if (sequence === diagnosticsSequence) $('update-diagnostics').disabled = false;
+  }
+}
+$('diagnostics').addEventListener('toggle', loadDiagnostics);
+$('update-diagnostics').addEventListener('click', loadDiagnostics);
+$('monitoring').addEventListener('toggle', () => {
+  if (!$('monitoring').open) $('diagnostics').open = false;
+});
 function detailBattery() {
   return state?.batteries.find((battery) => battery.id === detailId);
 }
@@ -275,6 +317,7 @@ async function load(acknowledgement = '') {
   }
   if (sequence !== loadSequence) return;
   pendingAcknowledgement = '';
+  if (result.uptime_ms < state?.uptime_ms) $('diagnostics').open = false;
   state = result;
   loadedAt = performance.now();
   if (checkingRestart) {
@@ -680,6 +723,7 @@ $('restart').addEventListener('click', async () => {
   setStatus('restart-message', 'Requesting restart…');
   try {
     await api('/api/restart', { confirm: true });
+    $('diagnostics').open = false;
     // Allow the delayed reboot to begin before trusting another state poll.
     reconnectAfter = performance.now() + 2000;
     setStatus('restart-message', 'Restart accepted. Waiting for the monitor…');

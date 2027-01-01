@@ -16,6 +16,11 @@ int xSemaphoreTake(SemaphoreHandle_t, int);
 int xSemaphoreGive(SemaphoreHandle_t);
 int64_t esp_timer_get_time();
 uint32_t esp_get_free_heap_size();
+constexpr int MALLOC_CAP_8BIT = 4;
+struct multi_heap_info_t {
+    size_t total_free_bytes, minimum_free_bytes, largest_free_block;
+};
+void heap_caps_get_info(multi_heap_info_t *, int);
 const esp_app_desc_t *esp_app_get_description();
 const char *esp_err_to_name(int);
 esp_err_t nvs_flash_init();

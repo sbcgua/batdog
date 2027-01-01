@@ -1,5 +1,6 @@
 #pragma once
 #include "../main/monitor_service.cpp"
+#include "resource_metrics.hpp"
 #include <cassert>
 #include <map>
 #include <string>
@@ -38,6 +39,13 @@ int64_t esp_timer_get_time() {
 uint32_t esp_get_free_heap_size() {
     assert(locked); // Sampled during state and serial status construction.
     return 90000;
+}
+void heap_caps_get_info(multi_heap_info_t *info, int caps) {
+    assert(!locked && caps == MALLOC_CAP_8BIT);
+    *info = {60000, 2004, 32768};
+}
+const char *resource_metrics::reset_name() {
+    return "software";
 }
 const esp_app_desc_t *esp_app_get_description() {
     static esp_app_desc_t value{"0.5.0"};
@@ -117,6 +125,9 @@ void nvs_close(nvs_handle_t h) {
     nvs.handle = 0;
 }
 namespace battery_ble {
+bool is_synced() {
+    return true;
+}
 bool is_busy() {
     return busy;
 }

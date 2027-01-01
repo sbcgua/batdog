@@ -99,6 +99,17 @@ For access problems or missing readings, see [serial and BLE diagnostics](DEVELO
 
 After setup, the board only needs power to keep monitoring over Wi-Fi and Bluetooth.
 
+## Check device health
+
+Open **Settings → Diagnostics** for a snapshot. Choose **Update snapshot** to take another. The timestamp comes from your browser. You can close the page between checks. The device keeps its counters until restart.
+
+- **Uptime** and **Reset reason** help identify an unexpected restart.
+- **Free heap** shows memory available now. **Largest free block** shows how much is available in one piece. **Minimum since boot** adds each memory region’s low point. Those lows can occur at different times, so a low value alone does not prove that an allocation failed.
+- **Bluetooth** shows the current worker status. **Busy** can also mean the device is preparing an update or restart. **Last cleanup fault** stays visible after recovery.
+- **Failed state builds** counts failures to construct the dashboard summary. Battery read errors and dropped connections are separate.
+
+If something looks wrong, save the snapshot before restarting. For a longer investigation, see [resource and stability checks](DEVELOPMENT.md#resource-and-stability-checks).
+
 ## Restart the monitor
 
 Open **Settings**, choose **Restart device** and confirm. This restarts the ESP32 and clears current readings, history, recent activity and diagnostics. Saved batteries, settings, Wi-Fi and OTA enrollment survive. The page reconnects automatically. With automatic checks off, use **Refresh all** to collect fresh readings.

@@ -65,3 +65,11 @@ On 0.6.6, [all three new lows](archive/DEVELOPMENT-LOG-2026.md#heap-pressure-dur
 The [host fixture](archive/DEVELOPMENT-LOG-2026.md#2026-12-15---http-resource-validation) fills ten batteries, 24 operations and 32 candidates. Peak tracked allocations fell from 116,364 bytes to 21,504 with the response rewrite. This excludes allocator overhead, transport, TLS, BLE and stacks. The virtual 72-hour exercise used simulated time and completed 4,320 polls, 11,170 attempts and 2,550 terminal failures.
 
 **Hosted CI.** [GitHub Actions run 51108704926](archive/DEVELOPMENT-LOG-2026.md#hosted-windows-path-failure-and-ci-split) passed all three jobs on `4486169`. That result applies to the earlier automation baseline. Hosted verification of the integrated revision remains open.
+
+## Dashboard diagnostics on 0.6.7
+
+**Local T8 build, January 1, 2027.** The application grew by 3,120 bytes from the [integration baseline](#integration-baseline) to 1,323,072 bytes, with 33% of the slot free. Static DRAM stayed at 72,412 bytes. Offline image validation returned digest `43dd9bd8b35148cdb448b6076afbfaa5a024a9ed32ddf224dad9a4f8bc819cc1`. All four embedded assets matched the checkout.
+
+The [HTTP fixture](../tests/http_resources_test.cpp) measured a 243-byte diagnostics reply including a retained cleanup error. It used one 1,024-byte block. Failing that allocation returned HTTP 503 without incrementing the state failure counter. The full state fixture remained at 19,934 JSON bytes and 21,504 peak tracked bytes. The simulated 72-hour counts matched the baseline. The HTTP suite passed AddressSanitizer and UndefinedBehaviorSanitizer.
+
+Formatting, lint, 99 Python tests, the simulator, ten native suites and the SSH build passed. Edge timed out at startup on the first run. The separate rerun passed with the native readings replay and a 320-pixel diagnostics layout. No hosted CI or hardware result is recorded for this build.
