@@ -20,12 +20,14 @@ Keep the generated `.tools/ota/device.json`. It holds the public certificate pin
 
 ## Upload an update
 
-[Build the firmware](SETUP.md#install-the-tools-and-build) and check that the build succeeded. Replace `<device-ip>` with the T8's current address. Run each command separately and enter the administrator password when prompted.
+[Build the firmware](SETUP.md#install-the-tools-and-build) and check that the build succeeded. Replace `<device-ip>` with the T8's current address. `status` is optional. You can run `upload` directly because it checks the running device before sending the image.
 
 ```powershell
 ./.tools/venv/Scripts/python.exe tools/ota.py status --url https://<device-ip>
 ./.tools/venv/Scripts/python.exe tools/ota.py upload --url https://<device-ip>
 ```
+
+Each command checks the device certificate against the selected trust file **before asking for the administrator password**. If you run both, each prompts separately. The helper closes that TLS connection while you type, freeing the T8’s single HTTPS slot. It checks the certificate again on every authenticated connection. The initial check sends no HTTP request and needs no dashboard access.
 
 The default image is `build/ttgo-t8/batdog.bin`. To select another application build, pass `--image <application.bin>`. Use USB for bootloader or partition changes. A merged flash image cannot be used for OTA.
 
@@ -37,10 +39,11 @@ The default image is `build/ttgo-t8/batdog.bin`. To select another application b
 
 | Symptom | What to do |
 | --- | --- |
+| No password prompt and the OTA service is unreachable | Check the address, Wi-Fi and HTTPS enrollment. Stop any active recorder before retrying. |
 | HTTP 409 | Wait for any Bluetooth read or scan to finish. Check `status` for an unconfirmed boot or pending restart before retrying. |
 | HTTP 401 or 429 | Check the administrator password and device selection. After five failed authentication attempts, wait 30 seconds. |
 | Connection interrupted or confirmation timed out | Run `status` again and check the running version, partition, digest and `boot_confirmed`. The device may already have accepted the image. |
-| Certificate mismatch | Verify the address and device identity. If the board was re-enrolled, obtain the new public pin over USB. |
+| Certificate mismatch | Verify the address and that `--trust` selects the right device. If the board was re-enrolled, obtain the new public pin over USB. |
 | Device unavailable after restart | Check its address and use USB diagnostics below. If the application cannot boot or accept updates, recover with [USB installation](SETUP.md). |
 
 ## USB recovery

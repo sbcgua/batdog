@@ -72,4 +72,6 @@ The [host fixture](archive/DEVELOPMENT-LOG-2026.md#2026-12-15---http-resource-va
 
 The [HTTP fixture](../tests/http_resources_test.cpp) measured a 243-byte diagnostics reply including a retained cleanup error. It used one 1,024-byte block. Failing that allocation returned HTTP 503 without incrementing the state failure counter. The full state fixture remained at 19,934 JSON bytes and 21,504 peak tracked bytes. The simulated 72-hour counts matched the baseline. The HTTP suite passed AddressSanitizer and UndefinedBehaviorSanitizer.
 
-Formatting, lint, 99 Python tests, the simulator, ten native suites and the SSH build passed. Edge timed out at startup on the first run. The separate rerun passed with the native readings replay and a 320-pixel diagnostics layout. No hosted CI or hardware result is recorded for this build.
+Formatting, lint, 99 Python tests, the simulator, ten native suites and the SSH build passed. Edge timed out at startup on the first run. The separate rerun passed with the native readings replay and a 320-pixel diagnostics layout. Hosted CI for this build remains unverified.
+
+**User-reported deployment.** The user flashed 0.6.7 on the T8 and reported that the dashboard diagnostics looked good and worked in initial use. No status capture or extended recording accompanied this report. The running image digest and longer-term measurements remain unverified.

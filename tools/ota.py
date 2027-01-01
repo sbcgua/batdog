@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import getpass
 import hashlib
@@ -247,13 +248,13 @@ def validate_image(data):
 
 
 class Client:
-    def __init__(self, url, trust, password, timeout=8):
+    def __init__(self, url, trust, password=None, timeout=8):
         origin = urllib.parse.urlsplit(url)
         if (
             origin.scheme != 'https'
             or not origin.hostname
-            or origin.username
-            or origin.password
+            or origin.username is not None
+            or origin.port == 0
             or origin.path not in ('', '/')
             or origin.query
             or origin.fragment
@@ -261,10 +262,23 @@ class Client:
             raise OtaError('Use a plain HTTPS origin without credentials or a path.')
         self.host, self.port = origin.hostname, origin.port or 443
         self.cert = base64.b64decode(trust['certificate_der'], validate=True)
-        self.authorization = 'Bearer ' + derive(password, bytes.fromhex(trust['salt'])).hex()
         self.timeout = timeout
+        if password is None:
+            print('Checking the device certificate...', file=sys.stderr, flush=True)
+            try:
+                # Release the T8's only TLS slot before waiting for input.
+                with self._pinned_connection():
+                    pass
+            except (OSError, http.client.HTTPException) as error:
+                raise OtaError(
+                    f'Cannot reach the OTA service ({type(error).__name__}). Check the address and HTTPS availability.'
+                ) from None
+            print('Device certificate verified.', file=sys.stderr, flush=True)
+            password = password_prompt()
+        self.authorization = 'Bearer ' + derive(password, bytes.fromhex(trust['salt'])).hex()
 
-    def request(self, method, path, data=None, extra=None, progress=None):
+    @contextmanager
+    def _pinned_connection(self):
         # Exact DER pinning replaces CA/hostname trust: connect and compare the
         # USB-enrolled certificate BEFORE sending any HTTP header or credential.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -276,8 +290,14 @@ class Client:
             connection.connect()
             if not hmac.compare_digest(connection.sock.getpeercert(binary_form=True), self.cert):
                 raise OtaError(
-                    'Device certificate differs from the USB pin. Re-enroll through USB after investigating.'
+                    'Device certificate differs from the USB pin. Check the address and selected trust file.'
                 )
+            yield connection
+        finally:
+            connection.close()
+
+    def request(self, method, path, data=None, extra=None, progress=None):
+        with self._pinned_connection() as connection:
             connection.putrequest(method, path)
             connection.putheader('Authorization', self.authorization)
             connection.putheader('Connection', 'close')
@@ -310,8 +330,6 @@ class Client:
             if not isinstance(value, dict):
                 raise OtaError('Invalid device response.')
             return value
-        finally:
-            connection.close()
 
     def status(self):
         return self.request('GET', '/ota/status')
@@ -403,7 +421,7 @@ def main(argv=None):
             data = args.image.read_bytes() if args.command == 'upload' else None
             if data is not None:
                 validate_image(data)  # Reject wrong files before prompting/network I/O.
-            client = Client(args.url, trust, password_prompt())
+            client = Client(args.url, trust)
             if data is not None:
                 progress = UploadProgress()
                 try:

@@ -102,11 +102,64 @@ class OtaToolsTests(unittest.TestCase):
         for url in (
             'http://localhost',
             'https://admin:password@localhost',
+            'https://@localhost',
+            'https://localhost:0',
             'https://localhost/path',
             'https://localhost?x=1',
         ):
             with self.assertRaises(ota.OtaError):
                 ota.Client(url, trust, 'Synthetic password 123')
+
+    def test_cli_rejects_bad_inputs_and_unreachable_device_before_password(self):
+        _, trust = ota.make_identity('Synthetic password 123')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            ota, 'password_prompt'
+        ) as prompt, patch.object(ota.http.client, 'HTTPSConnection') as connect, contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            pin = Path(tmp) / 'trust.json'
+            pin.write_text(json.dumps(trust))
+            binary = Path(tmp) / 'app.bin'
+            binary.write_bytes(b'invalid')
+            args = ['--trust', str(pin), '--image', str(binary), '--url']
+            self.assertEqual(ota.main(['upload', *args, 'https://localhost']), 1)
+            self.assertEqual(ota.main(['status', *args, 'http://localhost']), 1)
+            connect.assert_not_called()
+            binary.write_bytes(image())
+            connect.return_value.connect.side_effect = ConnectionRefusedError()
+            for command in ('status', 'upload'):
+                connect.reset_mock()
+                self.assertEqual(ota.main([command, *args, 'https://localhost']), 1)
+                connect.return_value.connect.assert_called_once()
+                connect.return_value.close.assert_called_once()
+                connect.return_value.putrequest.assert_not_called()
+            prompt.assert_not_called()
+
+    def test_cli_closes_probe_and_rechecks_pin_after_prompt(self):
+        _, trust = ota.make_identity('Synthetic password 123')
+        probe, changed = Mock(), Mock()
+        probe.sock.getpeercert.return_value = base64.b64decode(trust['certificate_der'])
+        changed.sock.getpeercert.return_value = b'different certificate'
+
+        def enter_password():
+            probe.sock.getpeercert.assert_called_once_with(binary_form=True)
+            probe.putrequest.assert_not_called()
+            probe.close.assert_called_once()
+            changed.connect.assert_not_called()
+            return 'Synthetic password 123'
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            ota.http.client, 'HTTPSConnection', side_effect=[probe, changed]
+        ), patch.object(
+            ota, 'password_prompt', side_effect=enter_password
+        ) as prompt, contextlib.redirect_stderr(io.StringIO()) as errors:
+            pin = Path(tmp) / 'trust.json'
+            pin.write_text(json.dumps(trust))
+            self.assertEqual(ota.main(['status', '--trust', str(pin), '--url', 'https://localhost']), 1)
+            prompt.assert_called_once_with()
+            self.assertIn('certificate', errors.getvalue())
+            changed.putrequest.assert_not_called()
+            changed.close.assert_called_once()
 
     def test_usb_setup_exact_chunks_trust_and_reboot(self):
         wire, trust = ota.make_identity('Synthetic password 123')
@@ -223,6 +276,34 @@ class OtaToolsTests(unittest.TestCase):
                 )
                 with self.assertRaises(ota.OtaError):
                     ota.Client(url, trust, 'Wrong password 123').status()
+                # Exercise both CLI paths against real loopback TLS. A probe must
+                # neither send an HTTP request nor count as a failed login.
+                pin, binary = folder / 'trust.json', folder / 'app.bin'
+                binary.write_bytes(image())
+                args = ['--url', url, '--trust', str(pin), '--image', str(binary)]
+                _, other = ota.make_identity('Another device password')
+                pin.write_text(json.dumps(other))
+                count = len(observed)
+                with patch.object(ota, 'password_prompt') as prompt, contextlib.redirect_stderr(
+                    io.StringIO()
+                ):
+                    for command in ('status', 'upload'):
+                        self.assertEqual(ota.main([command, *args]), 1)
+                    prompt.assert_not_called()
+                self.assertEqual(len(observed), count)
+                pin.write_text(json.dumps(trust))
+                with patch.object(
+                    ota, 'password_prompt', return_value='Synthetic password 123'
+                ) as prompt, contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(
+                    io.StringIO()
+                ) as stderr:
+                    self.assertEqual(ota.main(['status', *args]), 0)
+                    self.assertTrue(json.loads(stdout.getvalue())['boot_confirmed'])
+                    self.assertEqual(ota.main(['upload', *args]), 0)
+                    self.assertEqual(prompt.call_count, 2)
+                    self.assertNotIn(token, stderr.getvalue() + stdout.getvalue())
+                self.assertEqual([method for method, _ in observed[count:]], ['GET', 'GET', 'POST', 'GET'])
+                state['partition'] = 'ota_0'
                 output = io.StringIO()
                 data = image(65536)
                 result = ota.upload(client, data, wait=5, progress=ota.UploadProgress(output))

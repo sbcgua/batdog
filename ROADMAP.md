@@ -1,19 +1,19 @@
 # Roadmap
 
-Check [dashboard diagnostics](docs/SETUP.md#check-device-health) on the TTGO T8
-before using its everyday measurements as a baseline for the M5Stamp C3.
+Use [dashboard diagnostics](docs/SETUP.md#check-device-health) on the TTGO T8
+to establish an everyday baseline for the M5Stamp C3.
 See the [changelog](CHANGELOG.md) for releases and [verification](docs/VERIFICATION.md)
 for the evidence behind these priorities.
 
 ## Next priorities
 
-### T8 diagnostics acceptance
+### T8 monitoring baseline
 
-After an approved update, compare the snapshot with USB or authenticated status
-on the same boot. Record ordinary monitoring with four packs before starting
-an external recorder. Check uptime, minimum heap, largest block, Bluetooth
-health and failed state builds after normal use. Keep optional stack and
-build-time measurements in the [existing tools](docs/DEVELOPMENT.md#read-only-hardware-run).
+Compare the snapshot with USB or authenticated status on the same boot.
+Before starting an external recorder, note uptime, minimum heap, largest free
+block, Bluetooth health and failed state builds after ordinary use with four
+packs. Keep optional stack and build-time measurements in the
+[existing tools](docs/DEVELOPMENT.md#read-only-hardware-run).
 
 ### Phase 4 · M5Stamp C3
 
